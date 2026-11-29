@@ -14,6 +14,7 @@ COPY backend/config config
 COPY backend/database database
 COPY backend/public public
 COPY backend/routes routes
+COPY docs/api/openapi.yaml docs/api/openapi.yaml
 RUN mkdir -p storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs storage/app/private bootstrap/cache \
     && composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader \
     && chown -R www-data:www-data storage bootstrap/cache \

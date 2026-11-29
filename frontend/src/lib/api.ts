@@ -80,16 +80,28 @@ export async function apiRequest<T>(
       headers,
     });
 
-    let body: ApiResponse<T>;
+    if (res.status === 204) {
+      clearFrontendApiCache();
+      return {
+        success: true,
+        message: 'Action completed.',
+        data: null as T,
+        meta: null,
+      };
+    }
+
+    let body: ApiResponse<T> & { error?: { code?: string; message?: string; details?: Array<{ field: string; message: string }> } };
     try {
-      body = (await res.json()) as ApiResponse<T>;
+      body = (await res.json()) as ApiResponse<T> & {
+        error?: { code?: string; message?: string; details?: Array<{ field: string; message: string }> };
+      };
     } catch {
       throw new ApiError('Server returned an unreadable response.', res.status);
     }
 
     if (!res.ok || !body.success) {
       throw new ApiError(
-        body.message || `Request failed (${res.status})`,
+        body.error?.message || body.message || `Request failed (${res.status})`,
         res.status,
         body.errors,
         body.data

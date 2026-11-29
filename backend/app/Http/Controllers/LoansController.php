@@ -138,6 +138,17 @@ class LoansController extends Controller
         }, 3);
     }
 
+    public function patchApplicationStatus(Request $request, string $id): JsonResponse
+    {
+        $input = $request->validate([
+            'status' => ['required', 'in:approved,rejected'],
+            'remarks' => ['nullable', 'string'],
+        ]);
+        $request->merge(['decision' => $input['status'], 'remarks' => $input['remarks'] ?? null]);
+
+        return $this->review($request, $id);
+    }
+
     public function review(Request $request, string $id): JsonResponse
     {
         $validation = Validator::make($request->all(), [

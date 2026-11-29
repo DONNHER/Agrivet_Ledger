@@ -11,6 +11,7 @@ Route::middleware('argivit.auth')->group(function (): void {
     Route::post('/orders', [CommerceController::class, 'createOrder']);
     Route::get('/orders/me', [CommerceController::class, 'myOrders']);
     Route::get('/orders/{id}', [CommerceController::class, 'showOrder']);
+    Route::patch('/orders/{id}', [CommerceController::class, 'patchOrderStatus']);
     Route::post('/orders/{id}/confirm', [CommerceController::class, 'confirmOrder']);
     Route::post('/orders/{id}/cancel', [CommerceController::class, 'cancelOrder']);
 

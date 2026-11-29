@@ -15,6 +15,7 @@ Route::middleware('argivit.auth')->group(function () {
         Route::get('documents/{id}/download', 'downloadDocument');
         Route::post('documents/{id}/review', 'reviewDocument')->middleware('argivit.role:admin,manager');
         Route::post('shareholders/{id}/verify', 'verify')->middleware('argivit.role:admin,manager');
+        Route::patch('shareholders/{id}', 'patchStatus')->middleware('argivit.role:admin,manager');
         Route::post('shareholders/{id}/share-capital/payments', 'recordCapitalPayment')->middleware('argivit.role:admin,manager');
         Route::get('share-capital/me', 'capital');
         Route::post('share-capital/payments', 'submitCapitalPayment');
@@ -27,6 +28,7 @@ Route::middleware('argivit.auth')->group(function () {
         Route::get('applications/me', 'myApplications');
         Route::post('applications', 'apply');
         Route::post('applications/{id}/review', 'review')->middleware('argivit.role:admin,manager');
+        Route::patch('applications/{id}', 'patchApplicationStatus')->middleware('argivit.role:admin,manager');
         Route::post('{id}/disburse', 'disburse')->middleware('argivit.role:admin,manager');
         Route::get('{id}/schedule', 'schedule');
         Route::get('{id}/history', 'history');

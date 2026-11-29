@@ -8,6 +8,7 @@ use App\Support\SiteSettings;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Symfony\Component\HttpFoundation\Response;
 
 final class SiteSettingsController extends Controller
 {
@@ -180,7 +181,7 @@ final class SiteSettingsController extends Controller
         ], null, 201);
     }
 
-    public function revokeApiKey(Request $request, string $id): JsonResponse
+    public function revokeApiKey(Request $request, string $id): Response
     {
         $actor = Api::actor($request);
         $updated = DB::table('api_keys')->where('id', $id)->whereNull('revoked_at')->update(['revoked_at' => Api::now()]);
@@ -189,6 +190,6 @@ final class SiteSettingsController extends Controller
         }
         Api::audit($actor, 'api_key.revoked', 'api_key', $id);
 
-        return Api::ok('API key revoked.');
+        return response()->noContent();
     }
 }

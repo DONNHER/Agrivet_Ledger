@@ -78,17 +78,14 @@ final class ObservabilityController extends Controller
             $query->where('created_at', '<', CarbonImmutable::parse($input['before'], 'UTC')->addDay()->toDateString());
         }
 
-        if ($request->query->has('page') || $request->query->has('per_page')) {
+        if (Api::hasPagination($request)) {
             $total = (int) (clone $query)->count();
-            $perPage = min(100, max(1, (int) $request->query('per_page', 15) ?: 15));
+            $perPage = Api::resolveLimit($request, 15, 100);
             $page = max(1, (int) $request->query('page', 1));
             $offset = ($page - 1) * $perPage;
             $rows = $query->orderByDesc('created_at')->offset($offset)->limit($perPage)->get();
 
-            return Api::ok('Error logs retrieved.', $rows, [
-                'page' => $page, 'per_page' => $perPage, 'total' => $total,
-                'total_pages' => max(1, (int) ceil($total / $perPage)), 'has_more' => $offset + $rows->count() < $total,
-            ]);
+            return Api::ok('Error logs retrieved.', $rows, Api::paginationMeta($page, $perPage, $total, $rows->count()));
         }
 
         return Api::ok('Error logs retrieved.', $query->orderByDesc('created_at')->limit(200)->get());
@@ -117,17 +114,14 @@ final class ObservabilityController extends Controller
             $query->where('created_at', '<', CarbonImmutable::parse($input['before'], 'UTC')->addDay()->toDateString());
         }
 
-        if ($request->query->has('page') || $request->query->has('per_page')) {
+        if (Api::hasPagination($request)) {
             $total = (int) (clone $query)->count();
-            $perPage = min(100, max(1, (int) $request->query('per_page', 15) ?: 15));
+            $perPage = Api::resolveLimit($request, 15, 100);
             $page = max(1, (int) $request->query('page', 1));
             $offset = ($page - 1) * $perPage;
             $rows = $query->orderByDesc('created_at')->offset($offset)->limit($perPage)->get();
 
-            return Api::ok('Access logs retrieved.', $rows, [
-                'page' => $page, 'per_page' => $perPage, 'total' => $total,
-                'total_pages' => max(1, (int) ceil($total / $perPage)), 'has_more' => $offset + $rows->count() < $total,
-            ]);
+            return Api::ok('Access logs retrieved.', $rows, Api::paginationMeta($page, $perPage, $total, $rows->count()));
         }
 
         return Api::ok('Access logs retrieved.', $query->orderByDesc('created_at')->limit(250)->get());

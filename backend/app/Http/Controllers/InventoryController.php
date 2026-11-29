@@ -10,6 +10,7 @@ use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Validator;
+use Symfony\Component\HttpFoundation\Response;
 
 final class InventoryController
 {
@@ -19,7 +20,7 @@ final class InventoryController
     {
         $rawQuery = $request->query('q');
         $query = is_string($rawQuery) ? trim($rawQuery) : '';
-        $perPage = min(30, max(1, (int) $request->query('per_page', 10) ?: 10));
+        $perPage = Api::resolveLimit($request, 10, 30);
         $page = max(1, (int) $request->query('page', 1));
         $offset = ($page - 1) * $perPage;
 
@@ -96,26 +97,28 @@ final class InventoryController
             array_push($bindings, $like, $like, $like, $like);
         }
         $where = $clauses === [] ? '' : ' WHERE '.implode(' AND ', $clauses);
-        $hasPagination = $request->query->has('page') || $request->query->has('per_page');
-        $query = Catalog::SELECT_WITH_STOCK.$where.' ORDER BY p.name ASC, p.id ASC';
+        $hasPagination = Api::hasPagination($request);
+        $orderBy = Api::resolveOrderBy($request, [
+            'name' => 'p.name',
+            'sku' => 'p.sku',
+            'cost_price' => 'p.cost_price',
+            'stock_base' => 'COALESCE(ib.quantity_base, 0)',
+            'created_at' => 'p.created_at',
+            'updated_at' => 'p.updated_at',
+        ], 'p.name ASC, p.id ASC');
+        $query = Catalog::SELECT_WITH_STOCK.$where.' ORDER BY '.$orderBy;
 
         if (!$hasPagination) {
             return Api::ok('Products retrieved.', Catalog::hydrate(Sql::all($query, $bindings)));
         }
 
         $total = (int) (Sql::one('SELECT COUNT(*) AS count FROM products p JOIN categories c ON c.id = p.category_id LEFT JOIN inventory_balances ib ON ib.product_id = p.id'.$where, $bindings)['count'] ?? 0);
-        $perPage = min(100, max(1, (int) $request->query('per_page', 10) ?: 10));
+        $perPage = Api::resolveLimit($request, 10, 100);
         $page = max(1, (int) $request->query('page', 1));
         $offset = ($page - 1) * $perPage;
         $rows = Sql::all($query.' LIMIT ? OFFSET ?', [...$bindings, $perPage, $offset]);
 
-        return Api::ok('Products retrieved.', Catalog::hydrate($rows), [
-            'page' => $page,
-            'per_page' => $perPage,
-            'total' => $total,
-            'total_pages' => max(1, (int) ceil($total / $perPage)),
-            'has_more' => $offset + count($rows) < $total,
-        ]);
+        return Api::ok('Products retrieved.', Catalog::hydrate($rows), Api::paginationMeta($page, $perPage, $total, count($rows)));
     }
 
     public function show(string $id): JsonResponse
@@ -170,7 +173,7 @@ final class InventoryController
         ]);
     }
 
-    public function destroy(Request $request, string $id): JsonResponse
+    public function destroy(Request $request, string $id): Response
     {
         $input = $request->validate(['confirm_password' => 'required|string']);
         $actor = Api::actor($request);
@@ -179,7 +182,7 @@ final class InventoryController
             return Api::fail('Incorrect password. Deletion aborted.', 403, ['confirm_password' => ['Password verification failed.']]);
         }
 
-        return Sql::serialized(Sql::REGISTER_WRITES, function () use ($id, $actor): JsonResponse {
+        return Sql::serialized(Sql::REGISTER_WRITES, function () use ($id, $actor): Response {
             $product = $this->product($id);
             if ($product === null || !empty($product['deleted_at'])) {
                 return Api::fail('Product not found.', 404);
@@ -197,7 +200,7 @@ final class InventoryController
                 'deleted_at' => $now,
             ]);
 
-            return Api::ok('Product moved to deleted items (soft deleted).', ['id' => $id, 'deleted_at' => $now]);
+            return response()->noContent();
         });
     }
 
@@ -512,52 +515,64 @@ final class InventoryController
     {
         $includeDeleted = $request->boolean('include_deleted') && (Api::actor($request)['role'] ?? '') === 'admin';
         $where = $includeDeleted ? '' : ' WHERE p.deleted_at IS NULL';
-        $hasPagination = $request->query->has('page') || $request->query->has('per_page');
+        $hasPagination = Api::hasPagination($request);
         $total = (int) Sql::one('SELECT COUNT(*) AS count FROM products p'.$where)['count'];
-        $query = Catalog::SELECT_WITH_STOCK.$where.' ORDER BY stock_base ASC, p.id ASC';
+        $orderBy = Api::resolveOrderBy($request, [
+            'stock_base' => 'stock_base',
+            'name' => 'p.name',
+            'sku' => 'p.sku',
+            'cost_price' => 'p.cost_price',
+        ], 'stock_base ASC, p.id ASC');
+        $query = Catalog::SELECT_WITH_STOCK.$where.' ORDER BY '.$orderBy;
         if (!$hasPagination) {
-            return Api::ok('Inventory balances retrieved.', Catalog::hydrate(Sql::all($query)), [
-                'page' => 1, 'per_page' => $total ?: 1, 'total' => $total, 'total_pages' => 1, 'has_more' => false,
-            ]);
+            return Api::ok('Inventory balances retrieved.', Catalog::hydrate(Sql::all($query)), Api::paginationMeta(1, $total ?: 1, $total, $total));
         }
 
-        $perPage = min(50, max(1, (int) $request->query('per_page', 8) ?: 8));
+        $perPage = Api::resolveLimit($request, 8, 50);
         $page = min(intdiv(PHP_INT_MAX, $perPage), max(1, (int) $request->query('page', 1)));
         $offset = ($page - 1) * $perPage;
         $rows = Sql::all($query.' LIMIT ? OFFSET ?', [$perPage, $offset]);
 
-        return Api::ok('Inventory balances retrieved.', Catalog::hydrate($rows), [
-            'page' => $page, 'per_page' => $perPage, 'total' => $total,
-            'total_pages' => max(1, (int) ceil($total / $perPage)), 'has_more' => $offset + count($rows) < $total,
-        ]);
+        return Api::ok('Inventory balances retrieved.', Catalog::hydrate($rows), Api::paginationMeta($page, $perPage, $total, count($rows)));
     }
 
     public function movements(Request $request): JsonResponse
     {
-        $hasPagination = $request->query->has('page') || $request->query->has('per_page');
-        $baseSelect = <<<'SQL'
-            SELECT m.*, p.name AS product_name, p.sku AS product_sku, p.base_unit, u.name AS created_by_name
-            FROM inventory_movements m JOIN products p ON p.id = m.product_id JOIN users u ON u.id = m.created_by
-            ORDER BY m.created_at DESC, m.id DESC
-            SQL;
+        $hasPagination = Api::hasPagination($request);
+        $clauses = [];
+        $bindings = [];
+        $type = trim((string) $request->query('movement_type', $request->query('status', '')));
+        if ($type !== '') {
+            $clauses[] = 'm.movement_type = ?';
+            $bindings[] = $type;
+        }
+        $q = trim((string) $request->query('q', ''));
+        if ($q !== '') {
+            $like = '%'.mb_strtolower($q).'%';
+            $clauses[] = "(lower(p.name) LIKE ? OR lower(p.sku) LIKE ? OR lower(coalesce(m.notes, '')) LIKE ? OR lower(u.name) LIKE ?)";
+            array_push($bindings, $like, $like, $like, $like);
+        }
+        $where = $clauses === [] ? '' : ' WHERE '.implode(' AND ', $clauses);
+        $orderBy = Api::resolveOrderBy($request, [
+            'created_at' => 'm.created_at',
+            'quantity_base' => 'm.quantity_base',
+            'movement_type' => 'm.movement_type',
+            'product_name' => 'p.name',
+        ], 'm.created_at DESC, m.id DESC');
+
+        $baseSelect = "SELECT m.*, p.name AS product_name, p.sku AS product_sku, p.base_unit, u.name AS created_by_name FROM inventory_movements m JOIN products p ON p.id = m.product_id JOIN users u ON u.id = m.created_by{$where} ORDER BY {$orderBy}";
 
         if (!$hasPagination) {
-            return Api::ok('Inventory movements retrieved.', Sql::all($baseSelect.' LIMIT 100'));
+            return Api::ok('Inventory movements retrieved.', Sql::all($baseSelect.' LIMIT 100', $bindings));
         }
 
-        $total = (int) (Sql::one('SELECT COUNT(*) AS count FROM inventory_movements m JOIN products p ON p.id = m.product_id JOIN users u ON u.id = m.created_by')['count'] ?? 0);
-        $perPage = min(100, max(1, (int) $request->query('per_page', 10) ?: 10));
+        $total = (int) (Sql::one("SELECT COUNT(*) AS count FROM inventory_movements m JOIN products p ON p.id = m.product_id JOIN users u ON u.id = m.created_by{$where}", $bindings)['count'] ?? 0);
+        $perPage = Api::resolveLimit($request, 10, 100);
         $page = max(1, (int) $request->query('page', 1));
         $offset = ($page - 1) * $perPage;
-        $rows = Sql::all($baseSelect.' LIMIT ? OFFSET ?', [$perPage, $offset]);
+        $rows = Sql::all($baseSelect.' LIMIT ? OFFSET ?', [...$bindings, $perPage, $offset]);
 
-        return Api::ok('Inventory movements retrieved.', $rows, [
-            'page' => $page,
-            'per_page' => $perPage,
-            'total' => $total,
-            'total_pages' => max(1, (int) ceil($total / $perPage)),
-            'has_more' => $offset + count($rows) < $total,
-        ]);
+        return Api::ok('Inventory movements retrieved.', $rows, Api::paginationMeta($page, $perPage, $total, count($rows)));
     }
 
     public function receive(Request $request): JsonResponse

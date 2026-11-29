@@ -18,26 +18,40 @@ class ShareholdersController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        $hasPagination = $request->query->has('page') || $request->query->has('per_page');
-        $base = <<<'SQL'
-            SELECT sp.*, u.email, u.name AS user_name
-            FROM shareholder_profiles sp JOIN users u ON u.id = sp.user_id
-            ORDER BY sp.created_at DESC, sp.id DESC
-            SQL;
+        $hasPagination = Api::hasPagination($request);
+        $clauses = [];
+        $bindings = [];
+        $status = trim((string) $request->query('status', ''));
+        if ($status !== '') {
+            $clauses[] = 'sp.status = ?';
+            $bindings[] = $status;
+        }
+        $q = trim((string) $request->query('q', ''));
+        if ($q !== '') {
+            $like = '%'.mb_strtolower($q).'%';
+            $clauses[] = '(lower(sp.full_name) LIKE ? OR lower(sp.membership_number) LIKE ? OR lower(u.email) LIKE ?)';
+            array_push($bindings, $like, $like, $like);
+        }
+        $where = $clauses === [] ? '' : ' WHERE '.implode(' AND ', $clauses);
+        $orderBy = Api::resolveOrderBy($request, [
+            'created_at' => 'sp.created_at',
+            'full_name' => 'sp.full_name',
+            'membership_number' => 'sp.membership_number',
+            'status' => 'sp.status',
+        ], 'sp.created_at DESC, sp.id DESC');
+
+        $base = "SELECT sp.*, u.email, u.name AS user_name FROM shareholder_profiles sp JOIN users u ON u.id = sp.user_id{$where} ORDER BY {$orderBy}";
 
         $meta = null;
         if ($hasPagination) {
-            $total = (int) (Sql::one('SELECT COUNT(*) AS count FROM shareholder_profiles')['count'] ?? 0);
-            $perPage = min(50, max(1, (int) $request->query('per_page', 10) ?: 10));
+            $total = (int) (Sql::one("SELECT COUNT(*) AS count FROM shareholder_profiles sp JOIN users u ON u.id = sp.user_id{$where}", $bindings)['count'] ?? 0);
+            $perPage = Api::resolveLimit($request, 10, 50);
             $page = max(1, (int) $request->query('page', 1));
             $offset = ($page - 1) * $perPage;
-            $profiles = Sql::all($base.' LIMIT ? OFFSET ?', [$perPage, $offset]);
-            $meta = [
-                'page' => $page, 'per_page' => $perPage, 'total' => $total,
-                'total_pages' => max(1, (int) ceil($total / $perPage)), 'has_more' => $offset + count($profiles) < $total,
-            ];
+            $profiles = Sql::all($base.' LIMIT ? OFFSET ?', [...$bindings, $perPage, $offset]);
+            $meta = Api::paginationMeta($page, $perPage, $total, count($profiles));
         } else {
-            $profiles = Sql::all($base);
+            $profiles = Sql::all($base, $bindings);
         }
 
         foreach ($profiles as &$profile) {
@@ -45,6 +59,16 @@ class ShareholdersController extends Controller
         }
 
         return Api::ok('Shareholders retrieved.', $profiles, $meta);
+    }
+
+    public function patchStatus(Request $request, string $id): JsonResponse
+    {
+        $input = $request->validate(['status' => 'required|in:verified']);
+        if ($input['status'] === 'verified') {
+            return $this->verify($request, $id);
+        }
+
+        return Api::fail('Unsupported shareholder status transition.', 422);
     }
 
     public function register(Request $request): JsonResponse

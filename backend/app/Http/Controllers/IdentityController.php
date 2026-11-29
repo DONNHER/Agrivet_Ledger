@@ -380,18 +380,15 @@ final class IdentityController extends Controller
         if (isset($input['before'])) {
             $query->where('created_at', '<', \Carbon\CarbonImmutable::parse($input['before'], 'UTC')->addDay()->toDateString());
         }
-        $hasPagination = $request->query->has('page') || $request->query->has('per_page');
+        $hasPagination = Api::hasPagination($request);
         $meta = null;
         if ($hasPagination) {
             $total = (int) (clone $query)->count();
-            $perPage = min(100, max(1, (int) $request->query('per_page', 15) ?: 15));
+            $perPage = Api::resolveLimit($request, 15, 100);
             $page = max(1, (int) $request->query('page', 1));
             $offset = ($page - 1) * $perPage;
             $rawRows = $query->orderByDesc('created_at')->orderByDesc('id')->offset($offset)->limit($perPage)->get();
-            $meta = [
-                'page' => $page, 'per_page' => $perPage, 'total' => $total,
-                'total_pages' => max(1, (int) ceil($total / $perPage)), 'has_more' => $offset + $rawRows->count() < $total,
-            ];
+            $meta = Api::paginationMeta($page, $perPage, $total, $rawRows->count());
         } else {
             $rawRows = $query->orderByDesc('created_at')->orderByDesc('id')->limit(200)->get();
         }

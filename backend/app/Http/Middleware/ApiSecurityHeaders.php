@@ -11,7 +11,7 @@ final class ApiSecurityHeaders
     public function handle(Request $request, Closure $next): Response
     {
         $response = $next($request);
-        if (!$request->is('api/v1', 'api/v1/*')) {
+        if (!$request->is('api/v1', 'api/v1/*', 'api/health', 'api/docs/openapi.yaml')) {
             return $response;
         }
 
@@ -19,8 +19,9 @@ final class ApiSecurityHeaders
         $response->headers->set('X-Content-Type-Options', 'nosniff');
         $response->headers->set('X-Frame-Options', 'DENY');
         $response->headers->set('Referrer-Policy', 'no-referrer');
-        if ($request->isSecure() && app()->environment('production')) {
-            $response->headers->set('Strict-Transport-Security', 'max-age=31536000');
+        $response->headers->set('Permissions-Policy', 'camera=(), microphone=(), geolocation=()');
+        if (($request->isSecure() || strtolower((string) $request->header('X-Forwarded-Proto')) === 'https') && app()->environment('production')) {
+            $response->headers->set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
         }
 
         return $response;

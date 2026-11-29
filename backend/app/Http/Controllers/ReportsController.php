@@ -9,6 +9,7 @@ use DateTimeZone;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Symfony\Component\HttpFoundation\Response;
 use Illuminate\Support\Facades\Validator;
 
 final class ReportsController
@@ -374,7 +375,7 @@ final class ReportsController
         return Api::ok('Report schedule saved.', ['id' => $id], null, 201);
     }
 
-    public function deleteSchedule(Request $request, string $id): JsonResponse
+    public function deleteSchedule(Request $request, string $id): Response
     {
         $deleted = DB::table('scheduled_reports')->where('id', $id)->delete();
         if ($deleted === 0) {
@@ -382,7 +383,7 @@ final class ReportsController
         }
         Api::audit(Api::actor($request), 'report.schedule_deleted', 'scheduled_report', $id);
 
-        return Api::ok('Report schedule removed.');
+        return response()->noContent();
     }
 
     public function emailReport(Request $request): JsonResponse

@@ -11,6 +11,7 @@ use App\Support\Sql;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Symfony\Component\HttpFoundation\Response;
 use Illuminate\Support\Facades\Validator;
 use Illuminate\Support\Str;
 use Illuminate\Validation\Rules\Password;
@@ -53,20 +54,24 @@ final class UserManagementController extends Controller
             array_push($bindings, $like, $like, $like);
         }
         $where = $clauses === [] ? '' : ' WHERE '.implode(' AND ', $clauses);
-        $hasPagination = $request->query->has('page') || $request->query->has('per_page');
-        $base = "SELECT id, auth_user_id, name, email, phone, role, account_status, permissions_json, version, last_active_at, deleted_at, created_at, updated_at FROM users{$where} ORDER BY created_at DESC, id DESC";
+        $hasPagination = Api::hasPagination($request);
+        $orderBy = Api::resolveOrderBy($request, [
+            'created_at' => 'created_at',
+            'name' => 'name',
+            'email' => 'email',
+            'role' => 'role',
+            'status' => 'account_status',
+        ], 'created_at DESC, id DESC');
+        $base = "SELECT id, auth_user_id, name, email, phone, role, account_status, permissions_json, version, last_active_at, deleted_at, created_at, updated_at FROM users{$where} ORDER BY {$orderBy}";
 
         $meta = null;
         if ($hasPagination) {
             $total = (int) (Sql::one("SELECT COUNT(*) AS count FROM users{$where}", $bindings)['count'] ?? 0);
-            $perPage = min(100, max(1, (int) $request->query('per_page', 10) ?: 10));
+            $perPage = Api::resolveLimit($request, 10, 100);
             $page = max(1, (int) $request->query('page', 1));
             $offset = ($page - 1) * $perPage;
             $rows = Sql::all($base.' LIMIT ? OFFSET ?', [...$bindings, $perPage, $offset]);
-            $meta = [
-                'page' => $page, 'per_page' => $perPage, 'total' => $total,
-                'total_pages' => max(1, (int) ceil($total / $perPage)), 'has_more' => $offset + count($rows) < $total,
-            ];
+            $meta = Api::paginationMeta($page, $perPage, $total, count($rows));
         } else {
             $rows = Sql::all($base, $bindings);
         }
@@ -231,7 +236,7 @@ final class UserManagementController extends Controller
         ]);
     }
 
-    public function destroy(Request $request, string $id): JsonResponse
+    public function destroy(Request $request, string $id): Response
     {
         $input = $request->validate(['confirm_password' => 'required|string']);
         $actor = Api::actor($request);
@@ -243,7 +248,7 @@ final class UserManagementController extends Controller
             return Api::fail('Incorrect password. Deletion aborted.', 403, ['confirm_password' => ['Password verification failed.']]);
         }
 
-        return DB::transaction(function () use ($id, $actor): JsonResponse {
+        return DB::transaction(function () use ($id, $actor): Response {
             $user = $this->findUser($id);
             if (!$user || !empty($user['deleted_at'])) {
                 return Api::fail('User not found.', 404);
@@ -258,7 +263,7 @@ final class UserManagementController extends Controller
             Sessions::revokeAll($id);
             Api::audit($actor, 'user.soft_deleted', 'user', $id, ['email' => $user['email'], 'name' => $user['name']]);
 
-            return Api::ok('User soft deleted and signed out of all devices.', ['id' => $id, 'deleted_at' => $now]);
+            return response()->noContent();
         });
     }
 

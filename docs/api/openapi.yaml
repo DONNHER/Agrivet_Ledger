@@ -1,0 +1,5622 @@
+# Argivit Store REST API Specification (OpenAPI 3.0.3)
+openapi: 3.0.3
+info:
+  title: "Argivit Store Cooperative ERP, POS & Lending API"
+  version: 1.0.0
+  description: "REST API for the Argivit Store Agrivet Cooperative platform (Dual-unit Inventory, Online Pre-Orders, Offline-first POS Terminal, Admin-Verified Returns, Shareholder Capital, Cooperative Lending, BIR Accounting & AI Analytics). All timestamps are ISO 8601 UTC."
+servers:
+  - url: "https://agrivet-store.agrivet-ledger.workers.dev"
+    description: Production HTTPS (Cloudflare Edge Reverse Proxy)
+  - url: "http://localhost:8081"
+    description: Local Development Server
+components:
+  securitySchemes:
+    bearerAuth:
+      type: http
+      scheme: bearer
+      bearerFormat: JWT
+      description: "HS256 JWT obtained from POST /api/v1/auth/login. Expires after 12h (or 7d remembered) with 30m idle timeout for non-cashiers."
+  parameters:
+    PageParam:
+      name: page
+      in: query
+      description: "1-based page number"
+      schema:
+        type: integer
+        minimum: 1
+        default: 1
+    LimitParam:
+      name: limit
+      in: query
+      description: "Items per page (alias: per_page)"
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 10
+    PerPageParam:
+      name: per_page
+      in: query
+      description: Legacy alias for limit
+      schema:
+        type: integer
+        minimum: 1
+        maximum: 100
+        default: 10
+    QueryParam:
+      name: q
+      in: query
+      description: "Case-insensitive search filter"
+      schema:
+        type: string
+    StatusParam:
+      name: status
+      in: query
+      description: Filter by resource status
+      schema:
+        type: string
+    SortParam:
+      name: sort
+      in: query
+      description: "Sort column (prefix with - for descending, e.g. -created_at)"
+      schema:
+        type: string
+        example: "-created_at"
+  schemas:
+    PaginationMeta:
+      type: object
+      properties:
+        page:
+          type: integer
+          example: 1
+        limit:
+          type: integer
+          example: 10
+        per_page:
+          type: integer
+          example: 10
+        total:
+          type: integer
+          example: 100
+        total_pages:
+          type: integer
+          example: 10
+        has_more:
+          type: boolean
+          example: true
+    ApiSuccess:
+      type: object
+      properties:
+        success:
+          type: boolean
+          example: true
+        message:
+          type: string
+        data: {}
+        meta:
+          nullable: true
+    ApiError:
+      type: object
+      required:
+        - error
+      properties:
+        success:
+          type: boolean
+          example: false
+        message:
+          type: string
+        error:
+          type: object
+          required:
+            - code
+            - message
+            - details
+          properties:
+            code:
+              type: string
+              example: VALIDATION_ERROR
+            message:
+              type: string
+              example: The submitted data is invalid.
+            details:
+              type: array
+              items:
+                type: object
+                properties:
+                  field:
+                    type: string
+                    example: email
+                  message:
+                    type: string
+                    example: Must be a valid email address.
+  responses:
+    BadRequest:
+      description: 400 Invalid input or malformed request
+      content:
+        "application/json":
+          schema:
+            "$ref": "#/components/schemas/ApiError"
+          example:
+            success: false
+            message: Invalid request parameters.
+            error:
+              code: BAD_REQUEST
+              message: Invalid request parameters.
+              details: []
+    Unauthorized:
+      description: "401 Missing, invalid, or expired Bearer token"
+      content:
+        "application/json":
+          schema:
+            "$ref": "#/components/schemas/ApiError"
+          example:
+            success: false
+            message: Authentication required.
+            error:
+              code: UNAUTHORIZED
+              message: Authentication required.
+              details: []
+    Forbidden:
+      description: 403 Authenticated user lacks required role or permission
+      content:
+        "application/json":
+          schema:
+            "$ref": "#/components/schemas/ApiError"
+          example:
+            success: false
+            message: You do not have permission to perform this action.
+            error:
+              code: FORBIDDEN
+              message: You do not have permission to perform this action.
+              details: []
+    NotFound:
+      description: 404 Requested resource does not exist
+      content:
+        "application/json":
+          schema:
+            "$ref": "#/components/schemas/ApiError"
+          example:
+            success: false
+            message: Resource not found.
+            error:
+              code: NOT_FOUND
+              message: Resource not found.
+              details: []
+    Conflict:
+      description: 409 Duplicate resource or invalid state transition
+      content:
+        "application/json":
+          schema:
+            "$ref": "#/components/schemas/ApiError"
+          example:
+            success: false
+            message: A record with that unique value already exists.
+            error:
+              code: CONFLICT
+              message: A record with that unique value already exists.
+              details:
+                - field: email
+                  message: Email is already registered.
+    ValidationError:
+      description: 422 Validation failed on business or input rules
+      content:
+        "application/json":
+          schema:
+            "$ref": "#/components/schemas/ApiError"
+          example:
+            success: false
+            message: The submitted data is invalid.
+            error:
+              code: VALIDATION_ERROR
+              message: The submitted data is invalid.
+              details:
+                - field: email
+                  message: Must be a valid email address.
+    RateLimited:
+      description: "429 Too many requests (check Retry-After header)"
+      content:
+        "application/json":
+          schema:
+            "$ref": "#/components/schemas/ApiError"
+          example:
+            success: false
+            message: Rate limit exceeded for auth tier. Try again in 42s.
+            error:
+              code: RATE_LIMIT_EXCEEDED
+              message: Rate limit exceeded for auth tier. Try again in 42s.
+              details: []
+    ServerError:
+      description: 500 Unexpected server error (stack traces suppressed in production)
+      content:
+        "application/json":
+          schema:
+            "$ref": "#/components/schemas/ApiError"
+          example:
+            success: false
+            message: An unexpected server error occurred.
+            error:
+              code: INTERNAL_SERVER_ERROR
+              message: An unexpected server error occurred.
+              details: []
+paths:
+  "/api/health":
+    get:
+      tags:
+        - Health
+      summary: Service health check
+      description: "Required role: **Public**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security: []
+      responses:
+        "200":
+          description: API server is healthy and reachable.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                status: ok
+                application: Argivit Store API
+                version: a0149a4611d190f1fd091b51d1bc88945b9388e3
+                timestamp: "2026-11-29T12:00:00.000Z"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/health":
+    get:
+      tags:
+        - Health
+      summary: Versioned API health check
+      description: "Required role: **Public**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security: []
+      responses:
+        "200":
+          description: API v1 server is online.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                application: Argivit Store API
+                status: online
+                version: a0149a4611d190f1fd091b51d1bc88945b9388e3
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/auth/config":
+    get:
+      tags:
+        - Authentication
+      summary: Get authentication provider configuration
+      description: "Required role: **Public**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: Auth configuration loaded.
+                data:
+                  local_password: true
+                  email_mfa: false
+                meta: null
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/auth/captcha":
+    get:
+      tags:
+        - Authentication
+      summary: Generate arithmetic CAPTCHA challenge
+      description: "Required role: **Public**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: CAPTCHA generated.
+                data:
+                  captcha_id: "cap-12ab"
+                  prompt: "4 + 7 = ?"
+                meta: null
+        "429":
+          "$ref": "#/components/responses/RateLimited"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/auth/login":
+    post:
+      tags:
+        - Authentication
+      summary: Authenticate with email and password to obtain Bearer JWT
+      description: "Required role: **Public**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - email
+                - password
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  format: password
+                remember:
+                  type: boolean
+            example:
+              email: "admin@argivitstore.com"
+              password: "Argivit2026!"
+              remember: true
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: Signed in successfully.
+                data:
+                  token: eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9...
+                  user:
+                    id: "usr-admin"
+                    name: Elena Rostova
+                    email: "admin@argivitstore.com"
+                    role: admin
+                  session:
+                    id: "sess-9a8b"
+                    expires_at: "2026-12-06T12:00:00.000Z"
+                    remembered: true
+                    idle_timeout: true
+                meta: null
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/auth/register":
+    post:
+      tags:
+        - Authentication
+      summary: Register a new shareholder account
+      description: "Required role: **Public**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - name
+                - email
+                - password
+              properties:
+                name:
+                  type: string
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  minLength: 8
+            example:
+              name: Juan Dela Cruz
+              email: "juan@argivitstore.com"
+              password: "StrongPassword2026!"
+      responses:
+        "201":
+          description: Request succeeded.
+          headers:
+            Location:
+              description: Canonical URL of the newly created resource.
+              schema:
+                type: string
+                example: "/api/v1/products/prod-a1b2c3d4"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: Account created.
+                data:
+                  token: eyJ...
+                  user:
+                    id: "usr-a1b2"
+                    name: Juan Dela Cruz
+                    role: shareholder
+                meta: null
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "409":
+          "$ref": "#/components/responses/Conflict"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/auth/mfa/verify":
+    post:
+      tags:
+        - Authentication
+      summary: Verify email MFA challenge code
+      description: "Required role: **Public (with pending challenge)**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - challenge_id
+                - code
+              properties:
+                challenge_id:
+                  type: string
+                code:
+                  type: string
+            example:
+              challenge_id: "mfa-1234"
+              code: "482910"
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/auth/synchronize":
+    post:
+      tags:
+        - Authentication
+      summary: Synchronize external identity session
+      description: "Required role: **Public (with identity token)**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              properties:
+                token:
+                  type: string
+            example:
+              token: "external-jwt"
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/auth/password/forgot":
+    post:
+      tags:
+        - Authentication
+      summary: Request password reset email
+      description: "Required role: **Public**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - email
+              properties:
+                email:
+                  type: string
+                  format: email
+            example:
+              email: "mateo@argivitstore.com"
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/auth/password/reset":
+    post:
+      tags:
+        - Authentication
+      summary: Complete password reset using token
+      description: "Required role: **Public**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - token
+                - password
+              properties:
+                token:
+                  type: string
+                password:
+                  type: string
+            example:
+              token: "reset-token-abc"
+              password: "NewPassword2026!"
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/auth/me":
+    get:
+      tags:
+        - Authentication
+      summary: Get authenticated user profile and active session details
+      description: "Required role: **Authenticated (any role)**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: Session active.
+                data:
+                  user:
+                    id: "usr-admin"
+                    role: admin
+                  permissions:
+                    - "*"
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/auth/logout":
+    post:
+      tags:
+        - Authentication
+      summary: Revoke current Bearer token session
+      description: "Required role: **Authenticated (any role)**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: Signed out successfully.
+                data: null
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/auth/session/activity":
+    post:
+      tags:
+        - Authentication
+      summary: Extend active session idle timeout heartbeat
+      description: "Required role: **Authenticated (any role)**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/auth/sessions":
+    get:
+      tags:
+        - Authentication
+      summary: "List sign-in history and active device sessions for current user"
+      description: "Required role: **Authenticated (any role)**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/auth/sessions/{session}":
+    delete:
+      tags:
+        - Authentication
+      summary: Revoke a specific device session
+      description: "Required role: **Authenticated (owner)**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: session
+          in: path
+          required: true
+          description: Session ID to revoke
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/products":
+    get:
+      tags:
+        - "Products & Inventory"
+      summary: "List warehouse products (paginated, filterable, sortable)"
+      description: "Required role: **Authenticated (any role)**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - "$ref": "#/components/parameters/PageParam"
+        - "$ref": "#/components/parameters/LimitParam"
+        - "$ref": "#/components/parameters/PerPageParam"
+        - "$ref": "#/components/parameters/QueryParam"
+        - "$ref": "#/components/parameters/StatusParam"
+        - "$ref": "#/components/parameters/SortParam"
+        - name: category_id
+          in: query
+          schema:
+            type: string
+          description: Filter by category ID
+        - name: include_deleted
+          in: query
+          schema:
+            type: boolean
+          description: "Include soft-deleted records (Admin only)"
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: Products retrieved.
+                data:
+                  - id: "prod-1"
+                    sku: "AGR-FERT-001"
+                    name: "Complete Fertilizer NPK 14-14-14"
+                    stock_base: 500
+                    base_unit: kg
+                    status: active
+                meta:
+                  page: 1
+                  limit: 10
+                  per_page: 10
+                  total: 100
+                  total_pages: 10
+                  has_more: true
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+    post:
+      tags:
+        - "Products & Inventory"
+      summary: "Create a new dual-unit warehouse product"
+      description: "Required role: **Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - category_id
+                - sku
+                - name
+                - description
+                - base_unit
+                - cost_price
+                - units
+              properties:
+                category_id:
+                  type: string
+                sku:
+                  type: string
+                barcode:
+                  type: string
+                  nullable: true
+                name:
+                  type: string
+                description:
+                  type: string
+                base_unit:
+                  type: string
+                cost_price:
+                  type: number
+                initial_stock_base:
+                  type: number
+                units:
+                  type: array
+                  items:
+                    type: object
+            example:
+              category_id: "cat-fert"
+              sku: "AGR-FERT-099"
+              barcode: "480001001099"
+              name: "Urea 46-0-0 (50kg)"
+              description: "High-nitrogen granular fertilizer."
+              base_unit: kg
+              cost_price: 24
+              initial_stock_base: 500
+              units:
+                - unit_name: 50kg Sack
+                  conversion_factor: 50
+                  selling_price: 1380
+                  is_default: true
+      responses:
+        "201":
+          description: Request succeeded.
+          headers:
+            Location:
+              description: Canonical URL of the newly created resource.
+              schema:
+                type: string
+                example: "/api/v1/products/prod-a1b2c3d4"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: Product created successfully.
+                data:
+                  id: "prod-9f8e7d6c"
+                  sku: "AGR-FERT-099"
+                  name: "Urea 46-0-0 (50kg)"
+                  stock_base: 500
+                meta: null
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "409":
+          "$ref": "#/components/responses/Conflict"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/products/search":
+    get:
+      tags:
+        - "Products & Inventory"
+      summary: "Indexed paginated POS search by SKU prefix, exact barcode, or product name"
+      description: "Required role: **Authenticated (any role)**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - "$ref": "#/components/parameters/PageParam"
+        - "$ref": "#/components/parameters/LimitParam"
+        - "$ref": "#/components/parameters/PerPageParam"
+        - "$ref": "#/components/parameters/QueryParam"
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: Products retrieved successfully.
+                data:
+                  - id: "prod-1"
+                    sku: "AGR-FERT-001"
+                    barcode: "480001001001"
+                    name: "Complete Fertilizer NPK 14-14-14"
+                meta:
+                  query: ""
+                  limit: 10
+                  count: 10
+                  page: 1
+                  per_page: 10
+                  total: 100
+                  total_pages: 10
+                  has_more: true
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/products/{id}":
+    get:
+      tags:
+        - "Products & Inventory"
+      summary: Retrieve a single product by ID
+      description: "Required role: **Authenticated (any role)**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Product ID
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+    patch:
+      tags:
+        - "Products & Inventory"
+      summary: "Partially update product details, pricing, barcode, or status"
+      description: "Required role: **Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Product ID
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                cost_price:
+                  type: number
+                status:
+                  type: string
+                  enum:
+                    - active
+                    - inactive
+            example:
+              cost_price: 25.5
+              status: active
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "409":
+          "$ref": "#/components/responses/Conflict"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+    delete:
+      tags:
+        - "Products & Inventory"
+      summary: "Soft-delete a product (password-confirmed)"
+      description: "Required role: **Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Product ID
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - confirm_password
+              properties:
+                confirm_password:
+                  type: string
+                  format: password
+            example:
+              confirm_password: "Argivit2026!"
+      responses:
+        "204":
+          description: "Product soft-deleted successfully (No Content)."
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/products/{id}/history":
+    get:
+      tags:
+        - "Products & Inventory"
+      summary: "Get audit & movement history for a product"
+      description: "Required role: **Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/products/{id}/cascade":
+    get:
+      tags:
+        - "Products & Inventory"
+      summary: Preview relational deletion impact for a product
+      description: "Required role: **Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/products/{id}/restore":
+    post:
+      tags:
+        - "Products & Inventory"
+      summary: "Restore a soft-deleted product"
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/products/bulk":
+    post:
+      tags:
+        - "Products & Inventory"
+      summary: "Execute bulk activate, deactivate, or soft-delete on products"
+      description: "Required role: **Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - action
+                - ids
+              properties:
+                action:
+                  type: string
+                  enum:
+                    - activate
+                    - deactivate
+                    - delete
+                ids:
+                  type: array
+                  items:
+                    type: string
+            example:
+              action: activate
+              ids:
+                - "prod-1"
+                - "prod-2"
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/products/import":
+    post:
+      tags:
+        - "Products & Inventory"
+      summary: Bulk import validated product catalog rows from Excel/CSV
+      description: "Required role: **Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              properties:
+                filename:
+                  type: string
+                format:
+                  type: string
+                duplicate_mode:
+                  type: string
+                rows:
+                  type: array
+                  items:
+                    type: object
+            example:
+              filename: catalog.xlsx
+              format: xlsx
+              duplicate_mode: skip
+              rows: []
+      responses:
+        "201":
+          description: Request succeeded.
+          headers:
+            Location:
+              description: Canonical URL of the newly created resource.
+              schema:
+                type: string
+                example: "/api/v1/products/prod-a1b2c3d4"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/products/import-logs":
+    get:
+      tags:
+        - "Products & Inventory"
+      summary: List bulk product import audit logs
+      description: "Required role: **Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/inventory/meta":
+    get:
+      tags:
+        - "Products & Inventory"
+      summary: "Retrieve categories, suppliers, units, and warehouse locations"
+      description: "Required role: **Authenticated (any role)**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/inventory/balances":
+    get:
+      tags:
+        - "Products & Inventory"
+      summary: "List warehouse base-unit stock balances (paginated, sortable)"
+      description: "Required role: **Admin, Cashier**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - "$ref": "#/components/parameters/PageParam"
+        - "$ref": "#/components/parameters/LimitParam"
+        - "$ref": "#/components/parameters/PerPageParam"
+        - "$ref": "#/components/parameters/SortParam"
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/inventory/movements":
+    get:
+      tags:
+        - "Products & Inventory"
+      summary: "List append-only inventory movements ledger (paginated, filterable, sortable)"
+      description: "Required role: **Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - "$ref": "#/components/parameters/PageParam"
+        - "$ref": "#/components/parameters/LimitParam"
+        - "$ref": "#/components/parameters/PerPageParam"
+        - "$ref": "#/components/parameters/QueryParam"
+        - "$ref": "#/components/parameters/StatusParam"
+        - "$ref": "#/components/parameters/SortParam"
+        - name: movement_type
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/inventory/receipts":
+    post:
+      tags:
+        - "Products & Inventory"
+      summary: "Post a supplier stock receipt and increment base-unit balance"
+      description: "Required role: **Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - supplier_id
+                - product_id
+                - unit_id
+                - quantity
+              properties:
+                supplier_id:
+                  type: string
+                product_id:
+                  type: string
+                unit_id:
+                  type: string
+                quantity:
+                  type: number
+                notes:
+                  type: string
+            example:
+              supplier_id: "sup-1"
+              product_id: "prod-1"
+              unit_id: "unit-1"
+              quantity: 20
+              notes: "Waybill #WB-204"
+      responses:
+        "201":
+          description: Request succeeded.
+          headers:
+            Location:
+              description: Canonical URL of the newly created resource.
+              schema:
+                type: string
+                example: "/api/v1/products/prod-a1b2c3d4"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/inventory/adjustments":
+    post:
+      tags:
+        - "Products & Inventory"
+      summary: "Record an auditable base-unit inventory adjustment"
+      description: "Required role: **Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - product_id
+                - direction
+                - quantity_base
+                - notes
+              properties:
+                product_id:
+                  type: string
+                direction:
+                  type: string
+                  enum:
+                    - increase
+                    - decrease
+                quantity_base:
+                  type: number
+                notes:
+                  type: string
+            example:
+              product_id: "prod-1"
+              direction: decrease
+              quantity_base: 10
+              notes: "Damaged sack write-off"
+      responses:
+        "201":
+          description: Request succeeded.
+          headers:
+            Location:
+              description: Canonical URL of the newly created resource.
+              schema:
+                type: string
+                example: "/api/v1/products/prod-a1b2c3d4"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/shop/products":
+    get:
+      tags:
+        - "Shop & POS"
+      summary: "Browse active storefront catalog (paginated, filterable, sortable)"
+      description: "Required role: **Authenticated (any role)**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - "$ref": "#/components/parameters/PageParam"
+        - "$ref": "#/components/parameters/LimitParam"
+        - "$ref": "#/components/parameters/PerPageParam"
+        - "$ref": "#/components/parameters/QueryParam"
+        - "$ref": "#/components/parameters/StatusParam"
+        - "$ref": "#/components/parameters/SortParam"
+        - name: category
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/shop/assistance":
+    post:
+      tags:
+        - "Shop & POS"
+      summary: AI product assistant powered by live active inventory feed
+      description: "Required role: **Admin, Shareholder**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - question
+              properties:
+                question:
+                  type: string
+            example:
+              question: "What fertilizers do you have for lowland rice?"
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/orders":
+    get:
+      tags:
+        - "Shop & POS"
+      summary: "List all cooperative pre-orders (paginated, filterable, sortable)"
+      description: "Required role: **Admin, Cashier**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - "$ref": "#/components/parameters/PageParam"
+        - "$ref": "#/components/parameters/LimitParam"
+        - "$ref": "#/components/parameters/PerPageParam"
+        - "$ref": "#/components/parameters/QueryParam"
+        - "$ref": "#/components/parameters/StatusParam"
+        - "$ref": "#/components/parameters/SortParam"
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+    post:
+      tags:
+        - "Shop & POS"
+      summary: "Create a shareholder online pre-order with pickup token"
+      description: "Required role: **Authenticated (Shareholder / Admin)**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - items
+              properties:
+                items:
+                  type: array
+                  items:
+                    type: object
+            example:
+              items:
+                - product_id: "prod-1"
+                  unit_id: "unit-1"
+                  quantity: 2
+      responses:
+        "201":
+          description: Request succeeded.
+          headers:
+            Location:
+              description: Canonical URL of the newly created resource.
+              schema:
+                type: string
+                example: "/api/v1/products/prod-a1b2c3d4"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "409":
+          "$ref": "#/components/responses/Conflict"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/orders/me":
+    get:
+      tags:
+        - "Shop & POS"
+      summary: "List pre-orders owned by the authenticated shareholder"
+      description: "Required role: **Authenticated (Shareholder)**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - "$ref": "#/components/parameters/PageParam"
+        - "$ref": "#/components/parameters/LimitParam"
+        - "$ref": "#/components/parameters/PerPageParam"
+        - "$ref": "#/components/parameters/QueryParam"
+        - "$ref": "#/components/parameters/StatusParam"
+        - "$ref": "#/components/parameters/SortParam"
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/orders/{id}":
+    get:
+      tags:
+        - "Shop & POS"
+      summary: "Retrieve a single pre-order by ID"
+      description: "Required role: **Owner, Admin, Cashier**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+    patch:
+      tags:
+        - "Shop & POS"
+      summary: "Update pre-order state (confirmed or cancelled)"
+      description: "Required role: **Owner, Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - status
+              properties:
+                status:
+                  type: string
+                  enum:
+                    - confirmed
+                    - cancelled
+            example:
+              status: confirmed
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "409":
+          "$ref": "#/components/responses/Conflict"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/orders/{id}/confirm":
+    post:
+      tags:
+        - "Shop & POS"
+      summary: "Confirm a pending pre-order"
+      description: "Required role: **Owner, Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "409":
+          "$ref": "#/components/responses/Conflict"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/orders/{id}/cancel":
+    post:
+      tags:
+        - "Shop & POS"
+      summary: "Cancel an unfulfilled pre-order"
+      description: "Required role: **Owner, Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "409":
+          "$ref": "#/components/responses/Conflict"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/pos/orders/scan/{token}":
+    get:
+      tags:
+        - "Shop & POS"
+      summary: "Look up a pre-order by scanned 1D pickup token"
+      description: "Required role: **Admin, Cashier**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: token
+          in: path
+          required: true
+          description: "Pickup token (e.g. ARG-ORD-8821)"
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/pos/orders/{id}/fulfill":
+    post:
+      tags:
+        - "Shop & POS"
+      summary: "Fulfill a confirmed pre-order into a completed POS sale"
+      description: "Required role: **Admin, Cashier**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              properties:
+                terminal_id:
+                  type: string
+                payment_method:
+                  type: string
+                  enum:
+                    - cash
+                    - gcash
+                    - bank_transfer
+            example:
+              terminal_id: "TERMINAL-001"
+              payment_method: cash
+      responses:
+        "201":
+          description: Request succeeded.
+          headers:
+            Location:
+              description: Canonical URL of the newly created resource.
+              schema:
+                type: string
+                example: "/api/v1/products/prod-a1b2c3d4"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "409":
+          "$ref": "#/components/responses/Conflict"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/pos/checkout":
+    post:
+      tags:
+        - "Shop & POS"
+      summary: "Complete a POS checkout sale and deduct base-unit inventory"
+      description: "Required role: **Admin, Cashier**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - terminal_id
+                - payment_method
+                - items
+              properties:
+                terminal_id:
+                  type: string
+                client_sale_id:
+                  type: string
+                payment_method:
+                  type: string
+                  enum:
+                    - cash
+                    - gcash
+                    - bank_transfer
+                items:
+                  type: array
+                  items:
+                    type: object
+            example:
+              terminal_id: "TERMINAL-001"
+              payment_method: cash
+              items:
+                - product_id: "prod-1"
+                  unit_id: "unit-1"
+                  quantity: 2
+      responses:
+        "201":
+          description: Request succeeded.
+          headers:
+            Location:
+              description: Canonical URL of the newly created resource.
+              schema:
+                type: string
+                example: "/api/v1/products/prod-a1b2c3d4"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "409":
+          "$ref": "#/components/responses/Conflict"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/pos/sales":
+    get:
+      tags:
+        - "Shop & POS"
+      summary: "List POS sales ledger (paginated, filterable, sortable)"
+      description: "Required role: **Admin, Cashier**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - "$ref": "#/components/parameters/PageParam"
+        - "$ref": "#/components/parameters/LimitParam"
+        - "$ref": "#/components/parameters/PerPageParam"
+        - "$ref": "#/components/parameters/QueryParam"
+        - "$ref": "#/components/parameters/StatusParam"
+        - "$ref": "#/components/parameters/SortParam"
+        - name: payment_method
+          in: query
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/pos/returns":
+    get:
+      tags:
+        - "Shop & POS"
+      summary: List processed POS returns and stock restorations (paginated)
+      description: "Required role: **Admin, Cashier**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - "$ref": "#/components/parameters/PageParam"
+        - "$ref": "#/components/parameters/LimitParam"
+        - "$ref": "#/components/parameters/PerPageParam"
+        - "$ref": "#/components/parameters/QueryParam"
+        - "$ref": "#/components/parameters/SortParam"
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+    post:
+      tags:
+        - "Shop & POS"
+      summary: Process a full or partial POS return (requires Admin verification)
+      description: "Required role: **Admin, Cashier (with Admin approval)**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - sale_id
+                - reason
+                - items
+              properties:
+                sale_id:
+                  type: string
+                reason:
+                  type: string
+                approval_id:
+                  type: string
+                admin_password:
+                  type: string
+                items:
+                  type: array
+                  items:
+                    type: object
+            example:
+              sale_id: "sale-1234"
+              reason: Damaged packaging on delivery
+              approval_id: "retapr-abcd"
+              items:
+                - sale_item_id: "si-1"
+                  quantity: 1
+      responses:
+        "201":
+          description: Request succeeded.
+          headers:
+            Location:
+              description: Canonical URL of the newly created resource.
+              schema:
+                type: string
+                example: "/api/v1/products/prod-a1b2c3d4"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "409":
+          "$ref": "#/components/responses/Conflict"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/pos/returns/approvals":
+    post:
+      tags:
+        - "Shop & POS"
+      summary: "Request Administrator verification for a Cashier POS return (5-minute TTL)"
+      description: "Required role: **Admin, Cashier**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - sale_id
+                - reason
+                - items
+              properties:
+                sale_id:
+                  type: string
+                reason:
+                  type: string
+                items:
+                  type: array
+                  items:
+                    type: object
+            example:
+              sale_id: "sale-1234"
+              reason: Wrong selling unit
+              items:
+                - sale_item_id: "si-1"
+                  quantity: 1
+      responses:
+        "201":
+          description: Request succeeded.
+          headers:
+            Location:
+              description: Canonical URL of the newly created resource.
+              schema:
+                type: string
+                example: "/api/v1/products/prod-a1b2c3d4"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/pos/returns/approvals/pending":
+    get:
+      tags:
+        - "Shop & POS"
+      summary: List active pending return approval requests for Admin popup
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/pos/returns/approvals/{id}":
+    get:
+      tags:
+        - "Shop & POS"
+      summary: Poll status of a return approval request
+      description: "Required role: **Admin, Requesting Cashier**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/pos/returns/approvals/{id}/verify":
+    post:
+      tags:
+        - "Shop & POS"
+      summary: Approve a return request with Administrator credentials
+      description: "Required role: **Admin (remote) or Cashier register with Admin login**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - email
+                - password
+              properties:
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                  format: password
+            example:
+              email: "admin@argivitstore.com"
+              password: "Argivit2026!"
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "409":
+          "$ref": "#/components/responses/Conflict"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/pos/returns/approvals/{id}/reject":
+    post:
+      tags:
+        - "Shop & POS"
+      summary: Decline a pending return approval request
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              properties:
+                reason:
+                  type: string
+            example:
+              reason: Receipt does not match item
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "409":
+          "$ref": "#/components/responses/Conflict"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/pos/returns/approvals/{id}/cancel":
+    post:
+      tags:
+        - "Shop & POS"
+      summary: Cancel a pending return approval request
+      description: "Required role: **Admin, Requesting Cashier**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/sync/batches":
+    post:
+      tags:
+        - Offline Sync
+      summary: Upload an offline POS synchronization batch
+      description: "Required role: **Admin, Cashier**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              properties:
+                terminal_id:
+                  type: string
+                events:
+                  type: array
+                  items:
+                    type: object
+            example:
+              terminal_id: "TERMINAL-001"
+              events: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/sync/batches/{id}":
+    get:
+      tags:
+        - Offline Sync
+      summary: Get sync batch result by ID
+      description: "Required role: **Admin, Cashier**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/sync/events":
+    post:
+      tags:
+        - Offline Sync
+      summary: Submit a single offline POS event idempotently
+      description: "Required role: **Admin, Cashier**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+            example:
+              event_id: "evt-1"
+              event_type: pos.sale.completed
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/sync/changes":
+    get:
+      tags:
+        - Offline Sync
+      summary: Fetch incremental catalog changes since cursor
+      description: "Required role: **Admin, Cashier**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/sync/conflicts":
+    get:
+      tags:
+        - Offline Sync
+      summary: List offline sync inventory conflicts
+      description: "Required role: **Admin, Cashier**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/sync/conflicts/{id}/resolve":
+    post:
+      tags:
+        - Offline Sync
+      summary: Resolve an offline sync conflict
+      description: "Required role: **Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              properties:
+                resolution:
+                  type: string
+            example:
+              resolution: accept_and_adjust
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/shareholders":
+    get:
+      tags:
+        - "Shareholders & Loans"
+      summary: "List cooperative shareholders (paginated, filterable, sortable)"
+      description: "Required role: **Admin, Manager, Cashier**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - "$ref": "#/components/parameters/PageParam"
+        - "$ref": "#/components/parameters/LimitParam"
+        - "$ref": "#/components/parameters/PerPageParam"
+        - "$ref": "#/components/parameters/QueryParam"
+        - "$ref": "#/components/parameters/StatusParam"
+        - "$ref": "#/components/parameters/SortParam"
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/shareholders/register":
+    post:
+      tags:
+        - "Shareholders & Loans"
+      summary: Submit shareholder membership registration profile
+      description: "Required role: **Authenticated (Shareholder)**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - full_name
+                - phone
+                - address
+              properties:
+                full_name:
+                  type: string
+                phone:
+                  type: string
+                address:
+                  type: string
+            example:
+              full_name: Mateo Cruz
+              phone: "09171234567"
+              address: "Brgy. San Isidro, Nueva Ecija"
+      responses:
+        "201":
+          description: Request succeeded.
+          headers:
+            Location:
+              description: Canonical URL of the newly created resource.
+              schema:
+                type: string
+                example: "/api/v1/products/prod-a1b2c3d4"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "409":
+          "$ref": "#/components/responses/Conflict"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/shareholders/me":
+    get:
+      tags:
+        - "Shareholders & Loans"
+      summary: Get authenticated shareholder profile and capital status
+      description: "Required role: **Authenticated (Shareholder)**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+    patch:
+      tags:
+        - "Shareholders & Loans"
+      summary: Update authenticated shareholder profile contact info
+      description: "Required role: **Authenticated (Shareholder)**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              properties:
+                phone:
+                  type: string
+                address:
+                  type: string
+            example:
+              phone: "09179876543"
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/shareholders/{id}":
+    patch:
+      tags:
+        - "Shareholders & Loans"
+      summary: Update shareholder membership status (e.g. verified)
+      description: "Required role: **Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - status
+              properties:
+                status:
+                  type: string
+                  enum:
+                    - verified
+            example:
+              status: verified
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/shareholders/{id}/verify":
+    post:
+      tags:
+        - "Shareholders & Loans"
+      summary: Verify a shareholder membership profile
+      description: "Required role: **Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/shareholders/{id}/documents":
+    get:
+      tags:
+        - "Shareholders & Loans"
+      summary: List verification documents for a shareholder
+      description: "Required role: **Owner, Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/shareholder-documents":
+    post:
+      tags:
+        - "Shareholders & Loans"
+      summary: Upload a shareholder KYC verification document
+      description: "Required role: **Authenticated (Shareholder)**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              properties:
+                document_type:
+                  type: string
+            example:
+              document_type: government_id
+      responses:
+        "201":
+          description: Request succeeded.
+          headers:
+            Location:
+              description: Canonical URL of the newly created resource.
+              schema:
+                type: string
+                example: "/api/v1/products/prod-a1b2c3d4"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/documents/{id}/download":
+    get:
+      tags:
+        - "Shareholders & Loans"
+      summary: Download a shareholder verification document
+      description: "Required role: **Owner, Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/documents/{id}/review":
+    post:
+      tags:
+        - "Shareholders & Loans"
+      summary: Approve or reject a shareholder verification document
+      description: "Required role: **Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - status
+              properties:
+                status:
+                  type: string
+                  enum:
+                    - approved
+                    - rejected
+                notes:
+                  type: string
+            example:
+              status: approved
+              notes: ID verified
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/share-capital/me":
+    get:
+      tags:
+        - "Shareholders & Loans"
+      summary: Get authenticated shareholder share capital ledger
+      description: "Required role: **Authenticated (Shareholder)**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/share-capital/payments":
+    post:
+      tags:
+        - "Shareholders & Loans"
+      summary: Submit a share capital payment for verification
+      description: "Required role: **Authenticated (Shareholder)**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - amount
+              properties:
+                amount:
+                  type: number
+                reference_number:
+                  type: string
+            example:
+              amount: 5000
+              reference_number: "OR-2026-0091"
+      responses:
+        "201":
+          description: Request succeeded.
+          headers:
+            Location:
+              description: Canonical URL of the newly created resource.
+              schema:
+                type: string
+                example: "/api/v1/products/prod-a1b2c3d4"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/shareholders/{id}/share-capital/payments":
+    post:
+      tags:
+        - "Shareholders & Loans"
+      summary: Record a verified share capital payment for a shareholder
+      description: "Required role: **Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - amount
+              properties:
+                amount:
+                  type: number
+                reference_number:
+                  type: string
+            example:
+              amount: 5000
+              reference_number: "OR-2026-0092"
+      responses:
+        "201":
+          description: Request succeeded.
+          headers:
+            Location:
+              description: Canonical URL of the newly created resource.
+              schema:
+                type: string
+                example: "/api/v1/products/prod-a1b2c3d4"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/share-capital/{id}/verify-payment":
+    post:
+      tags:
+        - "Shareholders & Loans"
+      summary: Verify a submitted share capital payment
+      description: "Required role: **Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/loans/eligibility":
+    get:
+      tags:
+        - "Shareholders & Loans"
+      summary: Evaluate cooperative loan eligibility and 6x credit ceiling
+      description: "Required role: **Authenticated (Shareholder)**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/loans/dashboard":
+    get:
+      tags:
+        - "Shareholders & Loans"
+      summary: "Retrieve cooperative loan underwriting & active portfolio ledger"
+      description: "Required role: **Admin, Manager, Shareholder**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/loans/applications/me":
+    get:
+      tags:
+        - "Shareholders & Loans"
+      summary: List loan applications for authenticated shareholder
+      description: "Required role: **Authenticated (Shareholder)**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/loans/applications":
+    post:
+      tags:
+        - "Shareholders & Loans"
+      summary: Submit a new cooperative loan application
+      description: "Required role: **Authenticated (Verified Shareholder)**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - amount
+                - term_months
+                - purpose
+              properties:
+                amount:
+                  type: number
+                term_months:
+                  type: integer
+                purpose:
+                  type: string
+            example:
+              amount: 15000
+              term_months: 6
+              purpose: "Wet-season fertilizer inputs"
+      responses:
+        "201":
+          description: Request succeeded.
+          headers:
+            Location:
+              description: Canonical URL of the newly created resource.
+              schema:
+                type: string
+                example: "/api/v1/products/prod-a1b2c3d4"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "409":
+          "$ref": "#/components/responses/Conflict"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/loans/applications/{id}":
+    patch:
+      tags:
+        - "Shareholders & Loans"
+      summary: Approve or reject a loan application (RESTful state change)
+      description: "Required role: **Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - status
+              properties:
+                status:
+                  type: string
+                  enum:
+                    - approved
+                    - rejected
+                remarks:
+                  type: string
+            example:
+              status: approved
+              remarks: Eligible under 6x capital rule
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "409":
+          "$ref": "#/components/responses/Conflict"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/loans/applications/{id}/review":
+    post:
+      tags:
+        - "Shareholders & Loans"
+      summary: Review a loan application (approve or reject)
+      description: "Required role: **Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - decision
+              properties:
+                decision:
+                  type: string
+                  enum:
+                    - approved
+                    - rejected
+                remarks:
+                  type: string
+            example:
+              decision: approved
+              remarks: Approved
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "409":
+          "$ref": "#/components/responses/Conflict"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/loans/{id}/disburse":
+    post:
+      tags:
+        - "Shareholders & Loans"
+      summary: Disburse an approved loan and generate monthly repayment schedule
+      description: "Required role: **Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "409":
+          "$ref": "#/components/responses/Conflict"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/loans/{id}/schedule":
+    get:
+      tags:
+        - "Shareholders & Loans"
+      summary: Retrieve amortization schedule for a loan
+      description: "Required role: **Owner, Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/loans/{id}/history":
+    get:
+      tags:
+        - "Shareholders & Loans"
+      summary: "Retrieve payment & lifecycle history for a loan"
+      description: "Required role: **Owner, Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/loans/{id}/payments":
+    post:
+      tags:
+        - "Shareholders & Loans"
+      summary: Post a loan repayment installment
+      description: "Required role: **Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - amount
+              properties:
+                amount:
+                  type: number
+                reference_number:
+                  type: string
+            example:
+              amount: 2650
+              reference_number: "LP-2026-014"
+      responses:
+        "201":
+          description: Request succeeded.
+          headers:
+            Location:
+              description: Canonical URL of the newly created resource.
+              schema:
+                type: string
+                example: "/api/v1/products/prod-a1b2c3d4"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/loans/{id}/simulate-overdue":
+    post:
+      tags:
+        - "Shareholders & Loans"
+      summary: Simulate overdue installment status for testing
+      description: "Required role: **Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/dashboard/analytics":
+    get:
+      tags:
+        - "Reports & Analytics"
+      summary: "Fetch real-time dashboard analytics, user stats, and system health"
+      description: "Required role: **Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/reports/overview":
+    get:
+      tags:
+        - "Reports & Analytics"
+      summary: "Retrieve financial, POS, inventory, and loan report overview"
+      description: "Required role: **Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: period
+          in: query
+          schema:
+            type: string
+            enum:
+              - daily
+              - weekly
+              - monthly
+              - annually
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/reports/bir-accounting":
+    get:
+      tags:
+        - "Reports & Analytics"
+      summary: "Retrieve BIR tax & cooperative accounting summary (VAT/Non-VAT, Sales/Purchases Journals)"
+      description: "Required role: **Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/reports/user-activity":
+    get:
+      tags:
+        - "Reports & Analytics"
+      summary: Retrieve staff and shareholder activity summary report
+      description: "Required role: **Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/reports/system-usage":
+    get:
+      tags:
+        - "Reports & Analytics"
+      summary: "Retrieve API traffic, rate-limit, and latency usage metrics"
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/reports/custom":
+    post:
+      tags:
+        - "Reports & Analytics"
+      summary: "Generate a custom multi-domain report dataset"
+      description: "Required role: **Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              properties:
+                domain:
+                  type: string
+                start:
+                  type: string
+                end:
+                  type: string
+            example:
+              domain: sales
+              start: "2026-11-01"
+              end: "2026-11-30"
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/reports/email":
+    post:
+      tags:
+        - "Reports & Analytics"
+      summary: Email a generated report summary to a recipient
+      description: "Required role: **Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - to
+                - subject
+                - summary
+              properties:
+                to:
+                  type: string
+                  format: email
+                subject:
+                  type: string
+                summary:
+                  type: string
+            example:
+              to: "board@argivitstore.com"
+              subject: Monthly Cooperative Summary
+              summary: "Gross sales PHP 185,400."
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/reports/export-logs":
+    get:
+      tags:
+        - "Reports & Analytics"
+      summary: List report export history logs
+      description: "Required role: **Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+    post:
+      tags:
+        - "Reports & Analytics"
+      summary: "Record a client-side report export event in audit trail"
+      description: "Required role: **Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              properties:
+                export_type:
+                  type: string
+                format:
+                  type: string
+                row_count:
+                  type: integer
+            example:
+              export_type: cooperative_pos_report
+              format: pdf
+              row_count: 25
+      responses:
+        "201":
+          description: Request succeeded.
+          headers:
+            Location:
+              description: Canonical URL of the newly created resource.
+              schema:
+                type: string
+                example: "/api/v1/products/prod-a1b2c3d4"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/reports/schedules":
+    get:
+      tags:
+        - "Reports & Analytics"
+      summary: List scheduled automated email reports
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+    post:
+      tags:
+        - "Reports & Analytics"
+      summary: Create a scheduled recurring report email
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                recipient_email:
+                  type: string
+                  format: email
+                cadence:
+                  type: string
+            example:
+              name: Weekly POS Digest
+              recipient_email: "admin@argivitstore.com"
+              cadence: weekly
+      responses:
+        "201":
+          description: Request succeeded.
+          headers:
+            Location:
+              description: Canonical URL of the newly created resource.
+              schema:
+                type: string
+                example: "/api/v1/products/prod-a1b2c3d4"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/reports/schedules/{id}":
+    delete:
+      tags:
+        - "Reports & Analytics"
+      summary: Delete a scheduled report
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      responses:
+        "204":
+          description: Report schedule removed.
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/users":
+    get:
+      tags:
+        - "Users & Admin"
+      summary: "List platform user accounts (paginated, filterable, sortable)"
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - "$ref": "#/components/parameters/PageParam"
+        - "$ref": "#/components/parameters/LimitParam"
+        - "$ref": "#/components/parameters/PerPageParam"
+        - "$ref": "#/components/parameters/QueryParam"
+        - "$ref": "#/components/parameters/StatusParam"
+        - "$ref": "#/components/parameters/SortParam"
+        - name: role
+          in: query
+          schema:
+            type: string
+            enum:
+              - admin
+              - manager
+              - cashier
+              - shareholder
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/users/{id}/status":
+    patch:
+      tags:
+        - "Users & Admin"
+      summary: Activate or disable a user account
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - account_status
+              properties:
+                account_status:
+                  type: string
+                  enum:
+                    - active
+                    - disabled
+            example:
+              account_status: active
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/users/{id}/role":
+    patch:
+      tags:
+        - "Users & Admin"
+      summary: Update a user role
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - role
+              properties:
+                role:
+                  type: string
+                  enum:
+                    - admin
+                    - manager
+                    - cashier
+                    - shareholder
+            example:
+              role: cashier
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/admin/users":
+    post:
+      tags:
+        - "Users & Admin"
+      summary: Create a new staff or shareholder user account
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - name
+                - email
+                - password
+                - role
+              properties:
+                name:
+                  type: string
+                email:
+                  type: string
+                  format: email
+                password:
+                  type: string
+                role:
+                  type: string
+            example:
+              name: Ana Reyes
+              email: "ana@argivitstore.com"
+              password: "Password2026!"
+              role: cashier
+      responses:
+        "201":
+          description: Request succeeded.
+          headers:
+            Location:
+              description: Canonical URL of the newly created resource.
+              schema:
+                type: string
+                example: "/api/v1/products/prod-a1b2c3d4"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "409":
+          "$ref": "#/components/responses/Conflict"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/admin/users/{id}":
+    patch:
+      tags:
+        - "Users & Admin"
+      summary: "Update user profile, role, or status"
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              properties:
+                name:
+                  type: string
+                phone:
+                  type: string
+                role:
+                  type: string
+            example:
+              name: "Ana Reyes-Cruz"
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "409":
+          "$ref": "#/components/responses/Conflict"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+    delete:
+      tags:
+        - "Users & Admin"
+      summary: "Soft-delete a user account and revoke all sessions"
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - confirm_password
+              properties:
+                confirm_password:
+                  type: string
+                  format: password
+            example:
+              confirm_password: "Argivit2026!"
+      responses:
+        "204":
+          description: "User soft-deleted and signed out of all devices."
+        "400":
+          "$ref": "#/components/responses/BadRequest"
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/admin/users/{id}/cascade":
+    get:
+      tags:
+        - "Users & Admin"
+      summary: Inspect deletion impact for a user
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/admin/users/{id}/restore":
+    post:
+      tags:
+        - "Users & Admin"
+      summary: "Restore a soft-deleted user"
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/admin/users/bulk":
+    post:
+      tags:
+        - "Users & Admin"
+      summary: Run bulk action on users
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              properties:
+                action:
+                  type: string
+                ids:
+                  type: array
+                  items:
+                    type: string
+            example:
+              action: activate
+              ids:
+                - "usr-1"
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/admin/users/import":
+    post:
+      tags:
+        - "Users & Admin"
+      summary: Bulk import users
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              properties:
+                rows:
+                  type: array
+                  items:
+                    type: object
+            example:
+              rows: []
+      responses:
+        "201":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/admin/users/{id}/analytics":
+    get:
+      tags:
+        - "Users & Admin"
+      summary: "Retrieve per-user operational analytics"
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/admin/users/{id}/password-reset":
+    post:
+      tags:
+        - "Users & Admin"
+      summary: Trigger administrative password reset for user
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/admin/users/{id}/force-logout":
+    post:
+      tags:
+        - "Users & Admin"
+      summary: Revoke all active sessions for a user
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/admin/users/{id}/sessions":
+    get:
+      tags:
+        - "Users & Admin"
+      summary: List active and historical sessions for a user
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/admin/impersonation":
+    post:
+      tags:
+        - "Users & Admin"
+      summary: Start user impersonation session
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - user_id
+              properties:
+                user_id:
+                  type: string
+            example:
+              user_id: "usr-cashier"
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+    delete:
+      tags:
+        - "Users & Admin"
+      summary: End impersonation and return to Admin session
+      description: "Required role: **Impersonating Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/settings/public":
+    get:
+      tags:
+        - "Settings & Governance"
+      summary: "Retrieve public portal branding & maintenance flags"
+      description: "Required role: **Public**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/admin/settings":
+    get:
+      tags:
+        - "Settings & Governance"
+      summary: "Retrieve cooperative capital & loan policy settings"
+      description: "Required role: **Authenticated (any role)**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+    patch:
+      tags:
+        - "Settings & Governance"
+      summary: "Update cooperative capital & loan policy settings"
+      description: "Required role: **Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              properties:
+                min_share_capital:
+                  type: number
+                max_loan_multiplier:
+                  type: number
+            example:
+              min_share_capital: 5000
+              max_loan_multiplier: 6
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/admin/site-settings":
+    get:
+      tags:
+        - "Settings & Governance"
+      summary: List all grouped site configuration categories
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/admin/site-settings/{category}":
+    patch:
+      tags:
+        - "Settings & Governance"
+      summary: Update settings for a specific category
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: category
+          in: path
+          required: true
+          description: Settings category key
+          schema:
+            type: string
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+            example:
+              global_rate_limit_per_min: 120
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/admin/site-settings/test-email":
+    post:
+      tags:
+        - "Settings & Governance"
+      summary: Send a test SMTP email
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - to
+              properties:
+                to:
+                  type: string
+                  format: email
+            example:
+              to: "admin@argivitstore.com"
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/admin/api-keys":
+    post:
+      tags:
+        - "Settings & Governance"
+      summary: Create a scoped integration API key
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - name
+              properties:
+                name:
+                  type: string
+            example:
+              name: Accounting Sync Key
+      responses:
+        "201":
+          description: Request succeeded.
+          headers:
+            Location:
+              description: Canonical URL of the newly created resource.
+              schema:
+                type: string
+                example: "/api/v1/products/prod-a1b2c3d4"
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/admin/api-keys/{id}":
+    delete:
+      tags:
+        - "Settings & Governance"
+      summary: Revoke an active API key
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      responses:
+        "204":
+          description: API key revoked.
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/admin/security/email-mfa":
+    get:
+      tags:
+        - "Settings & Governance"
+      summary: Get email MFA policy configuration
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+    patch:
+      tags:
+        - "Settings & Governance"
+      summary: Update email MFA policy configuration
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              properties:
+                enabled:
+                  type: boolean
+            example:
+              enabled: true
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/admin/security/email-mfa/challenge":
+    post:
+      tags:
+        - "Settings & Governance"
+      summary: Send verification code before changing email MFA policy
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/admin/audit-logs":
+    get:
+      tags:
+        - "Settings & Governance"
+      summary: "List immutable security & operational audit logs (paginated)"
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - "$ref": "#/components/parameters/PageParam"
+        - "$ref": "#/components/parameters/LimitParam"
+        - "$ref": "#/components/parameters/PerPageParam"
+        - "$ref": "#/components/parameters/QueryParam"
+        - "$ref": "#/components/parameters/StatusParam"
+        - "$ref": "#/components/parameters/SortParam"
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/admin/error-logs":
+    get:
+      tags:
+        - "Settings & Governance"
+      summary: "List captured server & client error logs (paginated)"
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - "$ref": "#/components/parameters/PageParam"
+        - "$ref": "#/components/parameters/LimitParam"
+        - "$ref": "#/components/parameters/PerPageParam"
+        - "$ref": "#/components/parameters/QueryParam"
+        - "$ref": "#/components/parameters/StatusParam"
+        - "$ref": "#/components/parameters/SortParam"
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/admin/access-logs":
+    get:
+      tags:
+        - "Settings & Governance"
+      summary: List API access logs (paginated)
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - "$ref": "#/components/parameters/PageParam"
+        - "$ref": "#/components/parameters/LimitParam"
+        - "$ref": "#/components/parameters/PerPageParam"
+        - "$ref": "#/components/parameters/QueryParam"
+        - "$ref": "#/components/parameters/StatusParam"
+        - "$ref": "#/components/parameters/SortParam"
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/admin/governance":
+    get:
+      tags:
+        - "Settings & Governance"
+      summary: "Retrieve backup snapshots, R2 status, and governance overview"
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/admin/backups/trigger":
+    post:
+      tags:
+        - "Settings & Governance"
+      summary: Trigger an immediate verified PostgreSQL backup snapshot
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      responses:
+        "201":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/admin/backups/test-r2":
+    post:
+      tags:
+        - "Settings & Governance"
+      summary: "Test Cloudflare R2 off-site backup connectivity"
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/admin/ai/context":
+    get:
+      tags:
+        - "AI & Telemetry"
+      summary: Retrieve live operational dataset summary for Admin AI Analyst
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/admin/ai/chat":
+    post:
+      tags:
+        - "AI & Telemetry"
+      summary: "Ask the Admin AI Analyst for financial/inventory explanations & exportable reports"
+      description: "Required role: **Admin**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              required:
+                - question
+              properties:
+                question:
+                  type: string
+                history:
+                  type: array
+                  items:
+                    type: object
+            example:
+              question: "Generate a low-stock replenishment report"
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "403":
+          "$ref": "#/components/responses/Forbidden"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "429":
+          "$ref": "#/components/responses/RateLimited"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/telemetry/page-visit":
+    post:
+      tags:
+        - "AI & Telemetry"
+      summary: Record frontend page load telemetry
+      description: "Required role: **Authenticated (any role)**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              properties:
+                path:
+                  type: string
+                load_ms:
+                  type: number
+            example:
+              path: /pos
+              load_ms: 145
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/telemetry/client-error":
+    post:
+      tags:
+        - "AI & Telemetry"
+      summary: Report uncaught frontend runtime error
+      description: "Required role: **Authenticated (any role)**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              properties:
+                message:
+                  type: string
+                route:
+                  type: string
+            example:
+              message: Network timeout
+              route: /pos
+      responses:
+        "201":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/notifications":
+    get:
+      tags:
+        - Notifications
+      summary: List user notifications inbox
+      description: "Required role: **Authenticated (any role)**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/notifications/events":
+    get:
+      tags:
+        - Notifications
+      summary: "Server-Sent Events (SSE) stream for live notifications"
+      description: "Required role: **Authenticated (any role)**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/notifications/read-all":
+    post:
+      tags:
+        - Notifications
+      summary: Mark all notifications as read
+      description: "Required role: **Authenticated (any role)**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/notifications/{id}":
+    delete:
+      tags:
+        - Notifications
+      summary: Dismiss a single notification
+      description: "Required role: **Authenticated (owner)**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: id
+          in: path
+          required: true
+          description: Resource identifier
+          schema:
+            type: string
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "404":
+          "$ref": "#/components/responses/NotFound"
+        "500":
+          "$ref": "#/components/responses/ServerError"
+  "/api/v1/notifications/preferences":
+    patch:
+      tags:
+        - Notifications
+      summary: Update notification delivery preferences
+      description: "Required role: **Authenticated (any role)**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      security:
+        - bearerAuth: []
+      requestBody:
+        required: true
+        content:
+          "application/json":
+            schema:
+              type: object
+              properties:
+                email_enabled:
+                  type: boolean
+            example:
+              email_enabled: true
+      responses:
+        "200":
+          description: Request succeeded.
+          content:
+            "application/json":
+              schema:
+                "$ref": "#/components/schemas/ApiSuccess"
+              example:
+                success: true
+                message: OK
+                data: {}
+                meta: null
+        "401":
+          "$ref": "#/components/responses/Unauthorized"
+        "422":
+          "$ref": "#/components/responses/ValidationError"
+        "500":
+          "$ref": "#/components/responses/ServerError"
