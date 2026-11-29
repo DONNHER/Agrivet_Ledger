@@ -1,6 +1,7 @@
 <?php
 
 use App\Http\Controllers\AccountSecurityController;
+use App\Http\Controllers\AdminAiController;
 use App\Http\Controllers\GovernanceController;
 use App\Http\Controllers\IdentityController;
 use App\Http\Controllers\ObservabilityController;
@@ -88,6 +89,8 @@ Route::middleware(['argivit.auth', 'argivit.role:admin'])->group(function (): vo
     Route::post('/admin/backups/test-r2', [GovernanceController::class, 'testR2']);
     Route::get('/admin/error-logs', [ObservabilityController::class, 'errorLogs']);
     Route::get('/admin/access-logs', [ObservabilityController::class, 'accessLogs']);
+    Route::get('/admin/ai/context', [AdminAiController::class, 'context']);
+    Route::post('/admin/ai/chat', [AdminAiController::class, 'chat'])->middleware('throttle:20,1');
 });
 Route::middleware(['argivit.auth', 'argivit.role:admin'])->controller(SecuritySettingsController::class)->group(function (): void {
     Route::get('/admin/security/email-mfa', 'show');

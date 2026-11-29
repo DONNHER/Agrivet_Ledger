@@ -33,6 +33,8 @@ interface ShopAssistance {
   explanation: string;
   products: Product[];
   fallback: boolean;
+  inventory_items_fed?: number;
+  sales_access?: boolean;
 }
 
 const SHOP_PAGE_SIZE = 8;
@@ -53,7 +55,9 @@ export function OnlineShopView() {
   } = useCartStore();
 
   const selectedCategory = useAppStore((s) => s.subTabs.shop);
-  const canAsk = useAppStore((s) => s.session?.user.role === 'shareholder');
+  const userRole = useAppStore((s) => s.session?.user.role);
+  const isAdmin = userRole === 'admin';
+  const canAsk = userRole === 'shareholder' || userRole === 'admin';
   const setWorkspaceSubTab = useAppStore((s) => s.setWorkspaceSubTab);
   const searchInput = useRef<HTMLInputElement>(null);
   const [searchQuery, setSearchQuery] = useState('');
@@ -223,7 +227,7 @@ export function OnlineShopView() {
       <div className="flex flex-col gap-3 rounded-xl border border-[#E2E8E4] bg-white p-4 lg:flex-row lg:items-center lg:justify-between">
         <form onSubmit={handleSearch} className="w-full space-y-1.5 lg:max-w-lg">
           <label htmlFor="shop-search" className="block text-sm font-semibold text-[#334155]">
-            {aiSearch ? 'Ask AI about supplies' : 'Search supplies'}
+            {aiSearch ? (isAdmin ? 'Ask AI about supplies or sales (Admin)' : 'Ask AI about supplies') : 'Search supplies'}
           </label>
           <div className="flex gap-2">
             <div className="relative min-w-0 flex-1">
@@ -240,7 +244,13 @@ export function OnlineShopView() {
                   const update = aiSearch ? setQuestionDraft : setSearchQuery;
                   update(event.target.value);
                 }}
-                placeholder={aiSearch ? 'e.g. What chicken feed is in stock?' : 'Search by name or SKU'}
+                placeholder={
+                  aiSearch
+                    ? isAdmin
+                      ? 'e.g. What are our total sales or low-stock fertilizers?'
+                      : 'e.g. What chicken feed is in stock?'
+                    : 'Search by name or SKU'
+                }
                 className={`min-h-11 w-full rounded-lg border py-2 pl-10 pr-4 text-base sm:text-sm focus:border-[#15803D] focus:outline-none focus:ring-2 focus:ring-[#15803D]/20 ${aiSearch ? 'border-emerald-400 bg-emerald-50' : 'border-[#CBD5E1] bg-white'}`}
               />
             </div>
@@ -259,7 +269,11 @@ export function OnlineShopView() {
           {aiSearch && (
             <>
               <button type="submit" hidden>Send question</button>
-              <p id="shop-ai-search-hint" className="text-xs text-[#475569]">Press Enter or Send to ask.</p>
+              <p id="shop-ai-search-hint" className="text-xs text-[#475569]">
+                {isAdmin
+                  ? 'Press Enter or Send to ask. Admin mode: full 1-by-1 inventory & sales access enabled.'
+                  : 'Press Enter or Send to ask about available farm supplies (sales insights are Admin-only).'}
+              </p>
             </>
           )}
         </form>
@@ -315,7 +329,19 @@ export function OnlineShopView() {
       {showingAssistance && (
         <section aria-label="AI shop assistance" className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 sm:p-5">
           <div className="flex flex-wrap items-center justify-between gap-2">
-            <h2 className="font-display text-base font-semibold text-emerald-950">AI shop assistance</h2>
+            <div className="flex flex-wrap items-center gap-2">
+              <h2 className="font-display text-base font-semibold text-emerald-950">AI shop assistance</h2>
+              {typeof assistance?.inventory_items_fed === 'number' && assistance.inventory_items_fed > 0 && (
+                <span className="rounded-full bg-emerald-200/80 px-2 py-0.5 text-[11px] font-semibold text-emerald-950">
+                  {assistance.inventory_items_fed} SKUs verified 1-by-1
+                </span>
+              )}
+              {assistance?.sales_access && (
+                <span className="rounded-full bg-[#14532D] px-2 py-0.5 text-[11px] font-semibold text-white">
+                  Admin Sales Access
+                </span>
+              )}
+            </div>
             <button type="button" onClick={cancelAiSearch}
               className="text-sm font-medium text-emerald-900 underline underline-offset-2">
               Show catalog results
