@@ -34,6 +34,7 @@ import type { AuthSession, UserRole } from '../../types/domain';
 import { AdminAiChatbot } from './AdminAiChatbot';
 import { AdminReturnApprovalPopup } from './AdminReturnApprovalPopup';
 import { NotificationBell } from './NotificationBell';
+import { DataPrivacyDialog } from '../ui/DataPrivacyDialog';
 
 interface SubNavItem {
   id: string;
@@ -124,7 +125,17 @@ function getNavIcon(item: NavItem, role: UserRole): typeof LayoutDashboard {
   return item.icon;
 }
 
-export function AppShell({ children, activeWorkspace, loanAccess }: { children: ReactNode; activeWorkspace: WorkspaceId; loanAccess: boolean }) {
+export function AppShell({
+  children,
+  activeWorkspace,
+  loanAccess,
+  membershipPending = false,
+}: {
+  children: ReactNode;
+  activeWorkspace: WorkspaceId;
+  loanAccess: boolean;
+  membershipPending?: boolean;
+}) {
   const t = useTranslate();
   const { language, setLanguage } = useLanguage();
   const {
@@ -145,6 +156,7 @@ export function AppShell({ children, activeWorkspace, loanAccess }: { children: 
   const [miniMenuId, setMiniMenuId] = useState<WorkspaceId | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<Partial<Record<WorkspaceId, boolean>>>({});
   const [sidebarMode, setSidebarMode] = useState<'shop' | 'loan'>('shop');
+  const [privacyDialogOpen, setPrivacyDialogOpen] = useState(false);
   const sidebarContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -219,7 +231,7 @@ export function AppShell({ children, activeWorkspace, loanAccess }: { children: 
               item.id === 'settings'
         )
       : loanPortal
-      ? baseAllowedItems.filter((item) => item.id === 'loans' || item.id === 'shareholders')
+      ? baseAllowedItems.filter((item) => item.id === 'loans' || item.id === 'shareholders' || item.id === 'settings')
       : baseAllowedItems.filter((item) => item.id !== 'profile');
   const activeItem = navItems.find((i) => i.id === activeWorkspace) || allowedItems[0];
   const miniMenuItem =
@@ -246,13 +258,28 @@ export function AppShell({ children, activeWorkspace, loanAccess }: { children: 
     }
   }
 
-  function handleSidebarModeChange(nextMode: 'shop' | 'loan') {
-    setSidebarMode(nextMode);
+  function proceedToLoanMode() {
+    setSidebarMode('loan');
     setMiniMenuId(null);
     setMobileOpen(false);
+    setActiveWorkspace(loanAccess ? 'loans' : 'shareholders');
+  }
+
+  function handleSidebarModeChange(nextMode: 'shop' | 'loan') {
     if (nextMode === 'loan') {
-      setActiveWorkspace(loanAccess ? 'loans' : 'shareholders');
-    } else if (nextMode === 'shop' && activeWorkspace !== 'shop' && activeWorkspace !== 'orders') {
+      if (user.role === 'shareholder' && membershipPending && effectiveSidebarMode !== 'loan') {
+        setMiniMenuId(null);
+        setMobileOpen(false);
+        setPrivacyDialogOpen(true);
+        return;
+      }
+      proceedToLoanMode();
+      return;
+    }
+    setSidebarMode('shop');
+    setMiniMenuId(null);
+    setMobileOpen(false);
+    if (activeWorkspace !== 'shop' && activeWorkspace !== 'orders') {
       setActiveWorkspace('shop');
     }
   }
@@ -977,6 +1004,14 @@ export function AppShell({ children, activeWorkspace, loanAccess }: { children: 
           <AdminReturnApprovalPopup />
         </>
       ) : null}
+      <DataPrivacyDialog
+        open={privacyDialogOpen}
+        onCancel={() => setPrivacyDialogOpen(false)}
+        onAgree={() => {
+          setPrivacyDialogOpen(false);
+          proceedToLoanMode();
+        }}
+      />
     </div>
   );
 }

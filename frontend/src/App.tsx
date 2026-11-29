@@ -214,6 +214,9 @@ function ArgivitRouter() {
   }
 
   const loanAccess = session.user.role !== 'shareholder' || (!membership.isError && membership.data?.loan_access === true);
+  const membershipPending =
+    session.user.role === 'shareholder' &&
+    (!loanAccess || membership.data?.profile?.verification_status !== 'approved');
   const loanPortal = import.meta.env.VITE_ARGIVET_ENTRY === 'loan';
   let workspace = offlineMode && session.user.role === 'cashier' ? 'pos' : activeWorkspace;
   if (!canAccessWorkspace(session.user.role, workspace)) {
@@ -249,7 +252,7 @@ function ArgivitRouter() {
   }
 
   return (
-    <AppShell activeWorkspace={workspace} loanAccess={loanAccess}>
+    <AppShell activeWorkspace={workspace} loanAccess={loanAccess} membershipPending={membershipPending}>
       {session.session && (
         <SessionGuard key={session.session.id} token={session.token} initial={session.session}
           offline={offlineMode} onExpired={expireSession} />
