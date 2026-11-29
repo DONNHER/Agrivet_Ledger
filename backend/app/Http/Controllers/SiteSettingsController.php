@@ -101,6 +101,19 @@ final class SiteSettingsController extends Controller
                 'global_rate_limit_per_min' => 'required|integer|between:10,1000',
                 'auth_rate_limit_per_min' => 'required|integer|between:5,200',
             ],
+            'bir' => [
+                'registered_name' => 'required|string|min:2|max:160',
+                'tin' => 'required|string|min:9|max:32',
+                'rdo_code' => 'required|string|min:2|max:16',
+                'registered_address' => 'required|string|min:4|max:300',
+                'tax_classification' => 'required|in:coop_vat_exempt,vat_registered,non_vat',
+                'vat_rate' => 'sometimes|numeric|between:0,0.3',
+                'percentage_tax_rate' => 'sometimes|numeric|between:0,0.2',
+                'bir_certificate_no' => 'sometimes|nullable|string|max:80',
+                'cas_ac_no' => 'sometimes|nullable|string|max:80',
+                'signatory_name' => 'sometimes|nullable|string|max:120',
+                'signatory_title' => 'sometimes|nullable|string|max:120',
+            ],
         };
 
         $input = $request->validate($rules);

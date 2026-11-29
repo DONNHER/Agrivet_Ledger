@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Controllers\BirAccountingController;
 use App\Http\Controllers\InventoryController;
 use App\Http\Controllers\ReportsController;
 use Illuminate\Support\Facades\Route;
@@ -25,6 +26,7 @@ Route::middleware('argivit.auth')->group(function (): void {
         Route::post('/inventory/adjustments', [InventoryController::class, 'adjust']);
 
         Route::get('/reports/overview', [ReportsController::class, 'overview']);
+        Route::get('/reports/bir-accounting', [BirAccountingController::class, 'summary']);
         Route::get('/reports/user-activity', [ReportsController::class, 'userActivity']);
         Route::post('/reports/custom', [ReportsController::class, 'customReport']);
         Route::post('/reports/email', [ReportsController::class, 'emailReport']);

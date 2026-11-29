@@ -74,6 +74,19 @@ final class SiteSettings
                 'global_rate_limit_per_min' => 100,
                 'auth_rate_limit_per_min' => 40,
             ],
+            'bir' => [
+                'registered_name' => 'Argivit Agricultural Supply Cooperative',
+                'tin' => '000-000-000-000',
+                'rdo_code' => '023B',
+                'registered_address' => 'Cabanatuan City, Nueva Ecija, Philippines',
+                'tax_classification' => 'coop_vat_exempt',
+                'vat_rate' => 0.12,
+                'percentage_tax_rate' => 0.03,
+                'bir_certificate_no' => 'CTE-2026-00001',
+                'cas_ac_no' => 'AC-CAS-2026-00001',
+                'signatory_name' => 'Elena Rostova',
+                'signatory_title' => 'Cooperative Administrator / Treasurer',
+            ],
         ];
     }
 

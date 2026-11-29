@@ -1,13 +1,13 @@
 import { useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bell, Copy, Database, KeyRound, Mail, Palette, Shield, Trash2, Wrench } from 'lucide-react';
+import { Bell, Copy, Database, FileSpreadsheet, KeyRound, Mail, Palette, Shield, Trash2, Wrench } from 'lucide-react';
 import { apiRequest, ApiError } from '../../lib/api';
 import { validateImageFile } from '../../lib/formUx';
 import { formatDateTime } from '../../lib/productAssets';
 import { toast } from '../../stores/toast-store';
 import { ErrorState, LoadingSkeleton, StatusLabel } from '../../components/ui/StateViews';
 
-type SettingsSection = 'branding' | 'email' | 'security' | 'backup' | 'notifications' | 'maintenance' | 'api';
+type SettingsSection = 'branding' | 'bir' | 'email' | 'security' | 'backup' | 'notifications' | 'maintenance' | 'api';
 
 interface SiteSettingsPayload {
   settings: {
@@ -69,6 +69,19 @@ interface SiteSettingsPayload {
     api: {
       global_rate_limit_per_min: number;
       auth_rate_limit_per_min: number;
+    };
+    bir: {
+      registered_name: string;
+      tin: string;
+      rdo_code: string;
+      registered_address: string;
+      tax_classification: 'coop_vat_exempt' | 'vat_registered' | 'non_vat';
+      vat_rate: number;
+      percentage_tax_rate: number;
+      bir_certificate_no: string;
+      cas_ac_no: string;
+      signatory_name: string;
+      signatory_title: string;
     };
   };
   api_keys: Array<{
@@ -193,6 +206,7 @@ export function SiteSettingsPanel() {
 
   const navItems: Array<{ id: SettingsSection; label: string; icon: typeof Palette }> = [
     { id: 'branding', label: 'Branding', icon: Palette },
+    { id: 'bir', label: 'BIR Tax Profile', icon: FileSpreadsheet },
     { id: 'email', label: 'Email & SMTP', icon: Mail },
     { id: 'security', label: 'Security Policy', icon: Shield },
     { id: 'backup', label: 'Backup Config', icon: Database },
@@ -305,6 +319,129 @@ export function SiteSettingsPanel() {
                     accept="image/png,image/svg+xml,image/webp"
                     onChange={(e) => void handleImageUpload('favicon_data_url', e.target.files?.[0])}
                     className="mt-1 text-xs"
+                  />
+                </div>
+              </div>
+            </>
+          ) : null}
+
+          {section === 'bir' ? (
+            <>
+              <div>
+                <h3 className="font-display text-base font-semibold text-[#0F172A]">
+                  BIR Taxpayer Profile & Accounting Classification (Philippines)
+                </h3>
+                <p className="text-xs text-[#64748B]">
+                  Stamped automatically onto all BIR Sales Journals, POS Z-Readings, RMC 57-2015 Annex A Inventory Lists, Cash Books, and Financial Statements
+                </p>
+              </div>
+              <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-[#334155]">
+                    Registered Taxpayer / Cooperative Name <span className="text-[#DC2626]">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={draft.bir.registered_name}
+                    onChange={(e) => setDraft({ ...draft, bir: { ...draft.bir, registered_name: e.target.value } })}
+                    className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#334155]">
+                    TIN (Taxpayer Identification Number) <span className="text-[#DC2626]">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={draft.bir.tin}
+                    onChange={(e) => setDraft({ ...draft, bir: { ...draft.bir, tin: e.target.value } })}
+                    placeholder="000-000-000-000"
+                    className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#334155]">
+                    RDO Code <span className="text-[#DC2626]">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={draft.bir.rdo_code}
+                    onChange={(e) => setDraft({ ...draft, bir: { ...draft.bir, rdo_code: e.target.value } })}
+                    placeholder="023B"
+                    className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-sm"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-[#334155]">
+                    Registered Business Address <span className="text-[#DC2626]">*</span>
+                  </label>
+                  <input
+                    type="text"
+                    required
+                    value={draft.bir.registered_address}
+                    onChange={(e) => setDraft({ ...draft, bir: { ...draft.bir, registered_address: e.target.value } })}
+                    className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-sm"
+                  />
+                </div>
+                <div className="sm:col-span-2">
+                  <label className="block text-xs font-medium text-[#334155]">
+                    Tax Classification <span className="text-[#DC2626]">*</span>
+                  </label>
+                  <select
+                    value={draft.bir.tax_classification}
+                    onChange={(e) =>
+                      setDraft({
+                        ...draft,
+                        bir: {
+                          ...draft.bir,
+                          tax_classification: e.target.value as SiteSettingsPayload['settings']['bir']['tax_classification'],
+                        },
+                      })
+                    }
+                    className="mt-1 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-sm"
+                  >
+                    <option value="coop_vat_exempt">CDA Agricultural Cooperative — VAT-Exempt (RA 9520 / NIRC Sec. 109)</option>
+                    <option value="vat_registered">VAT-Registered Enterprise (12% Output VAT)</option>
+                    <option value="non_vat">Non-VAT Enterprise (3% Percentage Tax)</option>
+                  </select>
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#334155]">BIR Certificate of Tax Exemption / COR No.</label>
+                  <input
+                    type="text"
+                    value={draft.bir.bir_certificate_no}
+                    onChange={(e) => setDraft({ ...draft, bir: { ...draft.bir, bir_certificate_no: e.target.value } })}
+                    className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#334155]">BIR CAS Acknowledgment Certificate (AC) No.</label>
+                  <input
+                    type="text"
+                    value={draft.bir.cas_ac_no}
+                    onChange={(e) => setDraft({ ...draft, bir: { ...draft.bir, cas_ac_no: e.target.value } })}
+                    className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#334155]">Authorized Sworn Signatory Name</label>
+                  <input
+                    type="text"
+                    value={draft.bir.signatory_name}
+                    onChange={(e) => setDraft({ ...draft, bir: { ...draft.bir, signatory_name: e.target.value } })}
+                    className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label className="block text-xs font-medium text-[#334155]">Authorized Signatory Title</label>
+                  <input
+                    type="text"
+                    value={draft.bir.signatory_title}
+                    onChange={(e) => setDraft({ ...draft, bir: { ...draft.bir, signatory_title: e.target.value } })}
+                    className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-sm"
                   />
                 </div>
               </div>

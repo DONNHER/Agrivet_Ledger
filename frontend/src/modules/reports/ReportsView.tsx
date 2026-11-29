@@ -31,6 +31,7 @@ import {
   SystemUsageReportPanel,
   UserActivityReportPanel,
 } from './AdvancedReportsPanel';
+import { BirAccountingReportPanel } from './BirAccountingReportPanel';
 
 const PERIOD_OPTIONS: Array<{ id: ReportPeriod; label: string }> = [
   { id: 'daily', label: 'Daily' },
@@ -39,7 +40,7 @@ const PERIOD_OPTIONS: Array<{ id: ReportPeriod; label: string }> = [
   { id: 'annually', label: 'Annually' },
 ];
 
-type ExtendedReportTab = ReportTabView | 'user_activity' | 'system_usage' | 'custom_builder' | 'schedules';
+type ExtendedReportTab = ReportTabView | 'bir_accounting' | 'user_activity' | 'system_usage' | 'custom_builder' | 'schedules';
 
 const REPORT_TABS: Array<{ id: ReportTabView; label: string }> = [
   { id: 'overview', label: 'Overview' },
@@ -333,6 +334,19 @@ function ReportWorkspace({ userId, isAdmin }: { userId: string; isAdmin: boolean
           <button
             type="button"
             role="tab"
+            aria-selected={extendedTab === 'bir_accounting'}
+            onClick={() => setExtendedTab('bir_accounting')}
+            className={`rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+              extendedTab === 'bir_accounting'
+                ? 'bg-[#15803D] text-white'
+                : 'text-[#475569] hover:text-[#0F172A]'
+            }`}
+          >
+            BIR Accounting
+          </button>
+          <button
+            type="button"
+            role="tab"
             aria-selected={extendedTab === 'user_activity'}
             onClick={() => setExtendedTab('user_activity')}
             className={`rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
@@ -391,6 +405,7 @@ function ReportWorkspace({ userId, isAdmin }: { userId: string; isAdmin: boolean
         </span>
       </div>
 
+      {extendedTab === 'bir_accounting' ? <BirAccountingReportPanel /> : null}
       {extendedTab === 'user_activity' ? <UserActivityReportPanel /> : null}
       {extendedTab === 'system_usage' && isAdmin ? <SystemUsageReportPanel /> : null}
       {extendedTab === 'custom_builder' ? <CustomReportBuilderPanel isAdmin={isAdmin} /> : null}
