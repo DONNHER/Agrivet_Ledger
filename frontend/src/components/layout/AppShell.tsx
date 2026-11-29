@@ -15,6 +15,7 @@ import {
   ShoppingBag,
   ShoppingCart,
   User as UserIcon,
+  UserCog,
   Users,
   Wifi,
   WifiOff,
@@ -98,11 +99,11 @@ const NAV_ITEMS: NavItem[] = [
     label: 'Settings & Admin',
     icon: Settings,
     subItems: [
-      { id: 'users', label: 'Users & Roles' },
-      { id: 'policy', label: 'Capital & Loan Policy' },
-      { id: 'sync', label: 'Offline Sync & Conflicts' },
-      { id: 'audit', label: 'Audit Logs' },
-      { id: 'data', label: 'Data & Backups' },
+      { id: 'users', label: 'Users & Roles', roles: ['admin'] },
+      { id: 'policy', label: 'Capital & Loan Policy', roles: ['admin'] },
+      { id: 'sync', label: 'Offline Sync & Conflicts', roles: ['admin'] },
+      { id: 'audit', label: 'Audit Logs', roles: ['admin'] },
+      { id: 'data', label: 'Data & Backups', roles: ['admin'] },
     ],
   },
   { id: 'profile', label: 'Profile', icon: UserIcon },
@@ -111,6 +112,16 @@ const NAV_ITEMS: NavItem[] = [
 function getVisibleSubItems(item: NavItem, role: UserRole): SubNavItem[] {
   if (!item.subItems) return [];
   return item.subItems.filter((sub) => !sub.roles || sub.roles.includes(role));
+}
+
+function getNavLabel(item: NavItem, role: UserRole): MessageKey {
+  if (item.id === 'settings' && role === 'manager') return 'User Management';
+  return item.label;
+}
+
+function getNavIcon(item: NavItem, role: UserRole): typeof LayoutDashboard {
+  if (item.id === 'settings' && role === 'manager') return UserCog;
+  return item.icon;
 }
 
 export function AppShell({ children, activeWorkspace, loanAccess }: { children: ReactNode; activeWorkspace: WorkspaceId; loanAccess: boolean }) {
@@ -324,7 +335,7 @@ export function AppShell({ children, activeWorkspace, loanAccess }: { children: 
           <div className="rounded-lg bg-white/10 px-3 py-2.5">
             <div className="text-[11px] font-medium text-emerald-200">{t('Active Workspace')}</div>
             <div className="mt-0.5 text-xs font-semibold text-white capitalize">
-              {t('{role} Portal', { role: t(user.role) })}
+              {t('{role} Portal', { role: t(user.role === 'manager' ? 'Loan Processor' : user.role) })}
             </div>
           </div>
         </div>
@@ -405,7 +416,8 @@ export function AppShell({ children, activeWorkspace, loanAccess }: { children: 
 
         <nav className="space-y-1 px-3 py-2" aria-label={t('Workspace navigation')}>
           {allowedItems.map((item) => {
-            const Icon = item.icon;
+            const Icon = getNavIcon(item, user.role);
+            const itemLabel = getNavLabel(item, user.role);
             const active = activeWorkspace === item.id;
             const subItems = getVisibleSubItems(item, user.role);
             const hasSub = subItems.length > 0;
@@ -432,7 +444,7 @@ export function AppShell({ children, activeWorkspace, loanAccess }: { children: 
                   >
                     <span className="flex items-center gap-2.5">
                       <Icon className="h-4 w-4 shrink-0" />
-                      <span>{t(item.label)}</span>
+                      <span>{t(itemLabel)}</span>
                     </span>
                     {item.id === 'pos' && offlineOutbox.length > 0 ? (
                       <span
@@ -447,7 +459,7 @@ export function AppShell({ children, activeWorkspace, loanAccess }: { children: 
                   {hasSub ? (
                     <button
                       type="button"
-                      aria-label={t('Toggle {item} sub-directory', { item: t(item.label) })}
+                      aria-label={t('Toggle {item} sub-directory', { item: t(itemLabel) })}
                       aria-expanded={groupOpen}
                       onClick={() =>
                         setExpandedGroups((prev) => ({ ...prev, [item.id]: !groupOpen }))
@@ -629,7 +641,8 @@ export function AppShell({ children, activeWorkspace, loanAccess }: { children: 
           aria-label={t('Workspace icon rail')}
         >
           {allowedItems.map((item) => {
-            const Icon = item.icon;
+            const Icon = getNavIcon(item, user.role);
+            const itemLabel = getNavLabel(item, user.role);
             const active = activeWorkspace === item.id;
             const isMiniOpen = miniMenuId === item.id;
             const hasSub = getVisibleSubItems(item, user.role).length > 0;
@@ -638,8 +651,8 @@ export function AppShell({ children, activeWorkspace, loanAccess }: { children: 
               <button
                 key={item.id}
                 type="button"
-                aria-label={t(item.label)}
-                title={t(item.label)}
+                aria-label={t(itemLabel)}
+                title={t(itemLabel)}
                 aria-expanded={isMiniOpen}
                 onClick={() => handleRailIconClick(item)}
                 className={`relative flex h-10 w-10 items-center justify-center rounded-lg transition-colors ${
@@ -872,7 +885,7 @@ export function AppShell({ children, activeWorkspace, loanAccess }: { children: 
         {impersonated_by ? (
           <div className="flex shrink-0 items-center justify-between gap-4 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-[#92400E] sm:px-6">
             <span>
-              {t('Impersonating {user} ({role}) · Admin: {admin}', { user: user.name, role: t(user.role), admin: impersonated_by.name })}
+              {t('Impersonating {user} ({role}) · Admin: {admin}', { user: user.name, role: t(user.role === 'manager' ? 'Loan Processor' : user.role), admin: impersonated_by.name })}
             </span>
             <button
               type="button"
@@ -906,7 +919,9 @@ export function AppShell({ children, activeWorkspace, loanAccess }: { children: 
                   ? effectiveAdminMode === 'loan'
                     ? 'Loan Reports'
                     : 'POS Reports'
-                  : t(activeItem?.label ?? 'Workspace')}
+                  : activeItem
+                  ? t(getNavLabel(activeItem, user.role))
+                  : t('Workspace')}
               </h1>
             </div>
           </div>

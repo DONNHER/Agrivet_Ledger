@@ -127,7 +127,7 @@ export function LoanApplicationForm({ availableCredit, interestRate, isPending, 
                 </div>
               ))}
             </dl>
-            <p className="text-sm text-slate-600">Your application goes to the cooperative manager for approval.</p>
+            <p className="text-sm text-slate-600">Your application goes to the cooperative loan processor for approval.</p>
           </>
         )}
 

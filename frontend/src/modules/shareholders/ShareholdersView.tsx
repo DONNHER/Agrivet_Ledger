@@ -254,7 +254,7 @@ export function ShareholdersView() {
           {
             docId: pendingTx.docId,
             decision: pendingTx.decision,
-            remarks: isApprove ? 'Verified by cooperative manager.' : 'Please upload a clearer scan.',
+            remarks: isApprove ? 'Verified by cooperative loan processor.' : 'Please upload a clearer scan.',
           },
           { onSettled: () => setPendingTx(null) }
         );
@@ -420,7 +420,7 @@ export function ShareholdersView() {
             {!activeMember ? (
               <EmptyState
                 title="No shareholders registered"
-                description="Shareholder profiles will appear here for manager verification."
+                description="Shareholder profiles will appear here for loan processor verification."
               />
             ) : (
               <>
@@ -703,8 +703,8 @@ export function ShareholdersView() {
           <h1 className="text-2xl font-bold tracking-tight text-slate-950">Membership verification</h1>
           <p className="mt-1 text-sm text-slate-600">
             {loan_access ? 'Your membership and required share capital are verified.' : approved
-              ? 'Loans unlock when your manager records the required share capital.'
-              : 'Submit your land paper for review. After approval, your manager records your share capital.'}
+              ? 'Loans unlock when your loan processor records the required share capital.'
+              : 'Submit your land paper for review. After approval, your loan processor records your share capital.'}
           </p>
         </div>
         {loan_access ? (
@@ -812,7 +812,7 @@ export function ShareholdersView() {
             </h3>
           </div>
 
-          <p className="text-sm text-slate-600">Your cooperative manager records contributions after membership approval.</p>
+          <p className="text-sm text-slate-600">Your cooperative loan processor records contributions after membership approval.</p>
           {capital_payments.length === 0 && <p className="text-sm text-slate-600">No contributions recorded yet.</p>}
 
           <div className="divide-y divide-[#E2E8E4]">

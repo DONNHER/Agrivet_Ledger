@@ -851,7 +851,7 @@ export function SiteSettingsPanel() {
               <div>
                 <h3 className="font-display text-base font-semibold text-[#0F172A]">Maintenance Mode</h3>
                 <p className="text-xs text-[#64748B]">
-                  Temporarily pause access for Managers, Cashiers, and Shareholders while Administrators stay logged in
+                  Temporarily pause access for Loan Processors, Cashiers, and Shareholders while Administrators stay logged in
                 </p>
               </div>
               <label className="flex items-center gap-3 rounded-xl border border-amber-200 bg-amber-50 p-4 text-xs font-semibold text-[#92400E]">

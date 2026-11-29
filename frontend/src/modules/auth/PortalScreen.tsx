@@ -17,7 +17,7 @@ const PORTALS: Array<{
   },
   {
     route: '/manager',
-    label: 'Manager',
+    label: 'Loan Processor',
     description: 'Approvals, inventory, loan underwriting & reports',
     icon: Briefcase,
   },

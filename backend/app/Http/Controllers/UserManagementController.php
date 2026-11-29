@@ -98,6 +98,9 @@ final class UserManagementController extends Controller
             'permissions.*' => ['string', 'in:'.implode(',', self::AVAILABLE_PERMISSIONS)],
         ]);
         $actor = Api::actor($request);
+        if ($actor['role'] !== 'admin' && $input['role'] === 'admin') {
+            return Api::fail('Loan Processors cannot create Administrator accounts.', 403);
+        }
         $email = mb_strtolower(trim($input['email']));
 
         return DB::transaction(function () use ($input, $actor, $email): JsonResponse {
@@ -153,13 +156,19 @@ final class UserManagementController extends Controller
         ]);
         $actor = Api::actor($request);
         if ($id === $actor['id'] && (($input['account_status'] ?? null) === 'disabled')) {
-            return Api::fail('You cannot disable your own administrator account.', 400);
+            return Api::fail('You cannot disable your own account.', 400);
+        }
+        if ($actor['role'] !== 'admin' && (($input['role'] ?? null) === 'admin')) {
+            return Api::fail('Loan Processors cannot assign the Administrator role.', 403);
         }
 
         return DB::transaction(function () use ($input, $actor, $id): JsonResponse {
             $before = $this->findUser($id);
             if (!$before || !empty($before['deleted_at'])) {
                 return Api::fail('User not found.', 404);
+            }
+            if ($actor['role'] !== 'admin' && $before['role'] === 'admin') {
+                return Api::fail('Loan Processors cannot modify Administrator accounts.', 403);
             }
             if (isset($input['version']) && (int) $before['version'] !== (int) $input['version']) {
                 return Api::fail('Concurrent edit conflict: this user was modified by another admin. Reload and retry.', 409);
@@ -253,6 +262,9 @@ final class UserManagementController extends Controller
             if (!$user || !empty($user['deleted_at'])) {
                 return Api::fail('User not found.', 404);
             }
+            if ($actor['role'] !== 'admin' && $user['role'] === 'admin') {
+                return Api::fail('Loan Processors cannot delete Administrator accounts.', 403);
+            }
             $now = Api::now();
             DB::table('users')->where('id', $id)->update([
                 'deleted_at' => $now,
@@ -275,6 +287,9 @@ final class UserManagementController extends Controller
             $user = $this->findUser($id);
             if (!$user || empty($user['deleted_at'])) {
                 return Api::fail('Deleted user not found.', 404);
+            }
+            if ($actor['role'] !== 'admin' && $user['role'] === 'admin') {
+                return Api::fail('Loan Processors cannot restore Administrator accounts.', 403);
             }
             $now = Api::now();
             DB::table('users')->where('id', $id)->update([
@@ -301,6 +316,12 @@ final class UserManagementController extends Controller
         $ids = array_values(array_filter($input['ids'], static fn (string $uid) => $uid !== $actor['id']));
         if ($ids === []) {
             return Api::fail('No eligible target users selected (you cannot bulk-disable/delete yourself).', 400);
+        }
+        if ($actor['role'] !== 'admin') {
+            $hasAdminTarget = DB::table('users')->whereIn('id', $ids)->where('role', 'admin')->exists();
+            if ($hasAdminTarget) {
+                return Api::fail('Loan Processors cannot bulk-modify Administrator accounts.', 403);
+            }
         }
         if ($input['action'] === 'delete') {
             $actorRow = Sql::one('SELECT password_hash FROM users WHERE id = ?', [$actor['id']]);
@@ -360,11 +381,29 @@ final class UserManagementController extends Controller
                     continue;
                 }
                 $row = $v->validated();
+                if ($actor['role'] !== 'admin' && $row['role'] === 'admin') {
+                    $failed++;
+                    $failures[] = [
+                        'rowNumber' => $rowNum,
+                        'email' => (string) ($row['email'] ?? '—'),
+                        'reason' => 'Loan Processors cannot assign the Administrator role.',
+                    ];
+                    continue;
+                }
                 $email = mb_strtolower(trim($row['email']));
                 $existing = Sql::one('SELECT id, name, role FROM users WHERE lower(email) = lower(?)', [$email]);
                 if ($existing) {
                     if ($mode === 'skip') {
                         $skipped++;
+                        continue;
+                    }
+                    if ($actor['role'] !== 'admin' && $existing['role'] === 'admin') {
+                        $failed++;
+                        $failures[] = [
+                            'rowNumber' => $rowNum,
+                            'email' => $email,
+                            'reason' => 'Loan Processors cannot modify Administrator accounts.',
+                        ];
                         continue;
                     }
                     DB::table('users')->where('id', $existing['id'])->update([

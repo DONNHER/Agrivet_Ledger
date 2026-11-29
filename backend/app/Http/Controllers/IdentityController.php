@@ -267,6 +267,9 @@ final class IdentityController extends Controller
             if (!$target) {
                 return Api::fail('User not found.', 404);
             }
+            if (Api::actor($request)['role'] !== 'admin' && $target['role'] === 'admin') {
+                return Api::fail('Loan Processors cannot modify Administrator accounts.', 403);
+            }
             Sql::run('UPDATE users SET account_status = ?, version = COALESCE(version, 1) + 1, updated_at = ? WHERE id = ?', [$status, Api::now(), $id]);
             if ($status === 'disabled') {
                 Sql::run('UPDATE user_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL', [Api::now(), $id]);
@@ -283,11 +286,18 @@ final class IdentityController extends Controller
     public function updateRole(Request $request, string $id): JsonResponse
     {
         $role = $request->validate(['role' => 'required|in:admin,manager,cashier,shareholder'])['role'];
+        $actor = Api::actor($request);
+        if ($actor['role'] !== 'admin' && $role === 'admin') {
+            return Api::fail('Loan Processors cannot assign the Administrator role.', 403);
+        }
 
-        return DB::transaction(function () use ($request, $id, $role): JsonResponse {
+        return DB::transaction(function () use ($request, $actor, $id, $role): JsonResponse {
             $target = Sessions::userBy('id', $id);
             if (!$target) {
                 return Api::fail('User not found.', 404);
+            }
+            if ($actor['role'] !== 'admin' && $target['role'] === 'admin') {
+                return Api::fail('Loan Processors cannot modify Administrator accounts.', 403);
             }
             Sql::run('UPDATE users SET role = ?, version = COALESCE(version, 1) + 1, updated_at = ? WHERE id = ?', [$role, Api::now(), $id]);
             Sql::run('DELETE FROM role_user WHERE user_id = ?', [$id]);

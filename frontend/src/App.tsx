@@ -219,7 +219,7 @@ function ArgivitRouter() {
   if (!canAccessWorkspace(session.user.role, workspace)) {
     workspace = getDefaultWorkspaceForRole(session.user.role);
   }
-  if (loanPortal && session.user.role !== 'shareholder' && !['loans', 'shareholders', 'profile'].includes(workspace)) {
+  if (loanPortal && session.user.role !== 'shareholder' && !['loans', 'shareholders', 'settings', 'profile'].includes(workspace)) {
     workspace = session.user.role === 'cashier' ? 'profile' : session.user.role === 'manager' ? 'loans' : 'shareholders';
   }
   if (workspace === 'loans' && !loanAccess) workspace = 'shareholders';

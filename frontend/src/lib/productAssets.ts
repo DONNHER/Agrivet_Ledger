@@ -34,6 +34,21 @@ export function formatShortDate(iso?: string | null): string {
   });
 }
 
+export function formatRoleLabel(role?: string | null): string {
+  switch ((role || '').toLowerCase()) {
+    case 'admin':
+      return 'Admin';
+    case 'manager':
+      return 'Loan Processor';
+    case 'cashier':
+      return 'Cashier';
+    case 'shareholder':
+      return 'Shareholder';
+    default:
+      return role || 'System';
+  }
+}
+
 export function formatDateTime(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);

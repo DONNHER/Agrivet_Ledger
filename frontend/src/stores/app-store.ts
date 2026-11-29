@@ -32,7 +32,7 @@ export function getDefaultWorkspaceForRole(role: UserRole): WorkspaceId {
 export function canAccessWorkspace(role: UserRole, workspace: WorkspaceId): boolean {
   const matrix: Record<UserRole, WorkspaceId[]> = {
     admin: ['dashboard', 'pos', 'shop', 'orders', 'inventory', 'shareholders', 'loans', 'reports', 'settings', 'profile'],
-    manager: ['loans', 'profile'],
+    manager: ['loans', 'shareholders', 'settings', 'profile'],
     cashier: ['pos', 'inventory', 'profile'],
     shareholder: ['shop', 'orders', 'shareholders', 'loans', 'profile'],
   };

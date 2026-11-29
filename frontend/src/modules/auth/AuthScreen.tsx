@@ -27,7 +27,7 @@ const DEMO_ACCOUNTS: Array<{
   },
   {
     portal: 'manager',
-    role: 'Manager',
+    role: 'Loan Processor',
     name: 'Marco Santos',
     email: 'manager@argivitstore.com',
     password: 'Argivit2026!',
@@ -282,7 +282,7 @@ export function AuthScreen({
       subtitle: 'Sign in to cooperative administration, inventory, approvals, and governance.',
     },
     manager: {
-      title: 'Manager login',
+      title: 'Loan Processor login',
       subtitle: 'Sign in to access the cooperative Loan Ledger, approvals, disbursements, and repayments.',
     },
     cashier: {
@@ -294,7 +294,7 @@ export function AuthScreen({
       subtitle:
         mode === 'login'
           ? 'Sign in to browse the cooperative online shop, orders, and member loans.'
-          : 'Public accounts default to Shareholder membership and require manager verification.',
+          : 'Public accounts default to Shareholder membership and require loan processor verification.',
     },
   }[portal];
 

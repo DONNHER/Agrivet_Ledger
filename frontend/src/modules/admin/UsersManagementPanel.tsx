@@ -13,7 +13,7 @@ import {
   X,
 } from 'lucide-react';
 import { apiRequest, ApiError } from '../../lib/api';
-import { formatDateTime } from '../../lib/productAssets';
+import { formatDateTime, formatRoleLabel } from '../../lib/productAssets';
 import { useFormDraft, useUnsavedChangesWarning } from '../../lib/formUx';
 import { useAppStore } from '../../stores/app-store';
 import { toast } from '../../stores/toast-store';
@@ -47,6 +47,7 @@ interface UserAnalyticsData {
 export function UsersManagementPanel() {
   const session = useAppStore((s) => s.session);
   const setSession = useAppStore((s) => s.setSession);
+  const isAdmin = session?.user.role === 'admin';
   const queryClient = useQueryClient();
 
   const [includeDeleted, setIncludeDeleted] = useState(false);
@@ -363,8 +364,8 @@ export function UsersManagementPanel() {
     {
       key: 'role',
       label: 'Role',
-      exportValue: (u) => u.role,
-      render: (u) => <span className="capitalize font-medium text-[#334155]">{u.role}</span>,
+      exportValue: (u) => formatRoleLabel(u.role),
+      render: (u) => <span className="font-medium text-[#334155]">{formatRoleLabel(u.role)}</span>,
     },
     {
       key: 'account_status',
@@ -396,8 +397,11 @@ export function UsersManagementPanel() {
       label: 'Actions',
       align: 'right',
       render: (u) => {
+        const protectedAdmin = !isAdmin && u.role === 'admin';
         if (u.deleted_at) {
-          return (
+          return protectedAdmin ? (
+            <span className="text-[11px] text-[#94A3B8]">Admin (Protected)</span>
+          ) : (
             <button
               type="button"
               onClick={() => restoreMutation.mutate(u.id)}
@@ -406,6 +410,9 @@ export function UsersManagementPanel() {
               <RotateCcw className="h-3.5 w-3.5" /> Restore
             </button>
           );
+        }
+        if (protectedAdmin) {
+          return <span className="text-[11px] text-[#94A3B8]">Admin (Protected)</span>;
         }
         return (
           <div className="inline-flex flex-wrap items-center justify-end gap-1.5">
@@ -432,13 +439,15 @@ export function UsersManagementPanel() {
                 >
                   <ShieldCheck className="h-3 w-3" /> Security
                 </button>
-                <button
-                  type="button"
-                  onClick={() => impersonateMutation.mutate(u.id)}
-                  className="inline-flex items-center gap-1 rounded border border-[#CBD5E1] px-2 py-1 text-[11px] font-medium text-[#334155] hover:border-[#15803D]"
-                >
-                  <UserCog className="h-3 w-3" /> Impersonate
-                </button>
+                {isAdmin ? (
+                  <button
+                    type="button"
+                    onClick={() => impersonateMutation.mutate(u.id)}
+                    className="inline-flex items-center gap-1 rounded border border-[#CBD5E1] px-2 py-1 text-[11px] font-medium text-[#334155] hover:border-[#15803D]"
+                  >
+                    <UserCog className="h-3 w-3" /> Impersonate
+                  </button>
+                ) : null}
                 <button
                   type="button"
                   onClick={() => void requestDeleteUser(u)}
@@ -511,7 +520,7 @@ export function UsersManagementPanel() {
             >
               <option value="">All Roles</option>
               <option value="admin">Admin</option>
-              <option value="manager">Manager</option>
+              <option value="manager">Loan Processor</option>
               <option value="cashier">Cashier</option>
               <option value="shareholder">Shareholder</option>
             </select>
@@ -815,8 +824,8 @@ export function UsersManagementPanel() {
                   onChange={(e) => setFormRole(e.target.value as UserRole)}
                   className="mt-1 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-sm"
                 >
-                  <option value="admin">Admin</option>
-                  <option value="manager">Manager</option>
+                  {isAdmin ? <option value="admin">Admin</option> : null}
+                  <option value="manager">Loan Processor</option>
                   <option value="cashier">Cashier</option>
                   <option value="shareholder">Shareholder</option>
                 </select>

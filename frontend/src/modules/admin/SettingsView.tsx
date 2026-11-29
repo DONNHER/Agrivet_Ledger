@@ -70,13 +70,14 @@ interface AdminGovernancePayload {
 export function SettingsView() {
   const queryClient = useQueryClient();
   const { session, subTabs, setWorkspaceSubTab } = useAppStore();
-  const isAdmin = session?.user.role === 'admin';
+  const role = session?.user.role;
+  const isAdmin = role === 'admin';
+  const canManageUsers = role === 'admin' || role === 'manager';
 
   const rawTab = subTabs.settings;
-  const tab: 'users' | 'site' | 'policy' | 'sync' | 'audit' | 'data' =
-    !isAdmin && (rawTab === 'users' || rawTab === 'site' || rawTab === 'audit' || rawTab === 'data')
-      ? 'policy'
-      : rawTab;
+  const tab: 'users' | 'site' | 'policy' | 'sync' | 'audit' | 'data' = !isAdmin
+    ? 'users'
+    : rawTab;
   const setTab = (next: 'users' | 'site' | 'policy' | 'sync' | 'audit' | 'data') =>
     setWorkspaceSubTab('settings', next);
   const [logSubTab, setLogSubTab] = useState<'audit' | 'errors' | 'access'>('audit');
@@ -98,6 +99,7 @@ export function SettingsView() {
 
   const settingsQuery = useQuery({
     queryKey: ['admin-settings'],
+    enabled: isAdmin,
     queryFn: async () =>
       (
         await apiRequest<{
@@ -335,30 +337,32 @@ export function SettingsView() {
 
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center gap-1 rounded-lg border border-[#E2E8E4] bg-white p-1 w-fit">
-        {(
-          [
-            ...(isAdmin ? [{ id: 'users' as const, label: 'Users & Roles' }] : []),
-            ...(isAdmin ? [{ id: 'site' as const, label: 'Site Settings & CMS' }] : []),
-            { id: 'policy' as const, label: 'Capital & Loan Policy' },
-            { id: 'sync' as const, label: 'Offline Sync & Conflicts' },
-            ...(isAdmin ? [{ id: 'audit' as const, label: 'Audit, Error & Access Logs' }] : []),
-            ...(isAdmin ? [{ id: 'data' as const, label: 'Data & Backups' }] : []),
-          ]
-        ).map((t) => (
-          <button
-            key={t.id}
-            type="button"
-            onClick={() => setTab(t.id)}
-            className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap ${tab === t.id ? 'bg-[#15803D] text-white' : 'text-[#475569] hover:text-[#0F172A]'
-              }`}
-          >
-            {t.label}
-          </button>
-        ))}
-      </div>
+      {isAdmin ? (
+        <div className="flex flex-wrap items-center gap-1 rounded-lg border border-[#E2E8E4] bg-white p-1 w-fit">
+          {(
+            [
+              { id: 'users' as const, label: 'Users & Roles' },
+              { id: 'site' as const, label: 'Site Settings & CMS' },
+              { id: 'policy' as const, label: 'Capital & Loan Policy' },
+              { id: 'sync' as const, label: 'Offline Sync & Conflicts' },
+              { id: 'audit' as const, label: 'Audit, Error & Access Logs' },
+              { id: 'data' as const, label: 'Data & Backups' },
+            ]
+          ).map((t) => (
+            <button
+              key={t.id}
+              type="button"
+              onClick={() => setTab(t.id)}
+              className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap ${tab === t.id ? 'bg-[#15803D] text-white' : 'text-[#475569] hover:text-[#0F172A]'
+                }`}
+            >
+              {t.label}
+            </button>
+          ))}
+        </div>
+      ) : null}
 
-      {tab === 'users' && isAdmin ? <UsersManagementPanel /> : null}
+      {tab === 'users' && canManageUsers ? <UsersManagementPanel /> : null}
 
       {tab === 'site' && isAdmin ? <SiteSettingsPanel /> : null}
 

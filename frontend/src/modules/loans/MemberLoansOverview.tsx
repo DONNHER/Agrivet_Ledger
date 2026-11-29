@@ -197,7 +197,7 @@ export function MemberLoansOverview({ evaluation, loans, applications, section, 
               <button type="button" onClick={() => showSchedule(nextPayment.loan.id)} className={`${SECONDARY_ACTION} mt-5 self-start`}>
                 View payment schedule <ChevronRight aria-hidden="true" className="h-4 w-4" />
               </button>
-              <p className="mt-auto pt-5 text-sm text-slate-600">Your cooperative manager records repayments.</p>
+              <p className="mt-auto pt-5 text-sm text-slate-600">Your cooperative loan processor records repayments.</p>
             </>
           )}
         </section>

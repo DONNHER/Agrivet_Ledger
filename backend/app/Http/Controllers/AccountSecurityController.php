@@ -66,6 +66,9 @@ final class AccountSecurityController extends Controller
         if ($user === null) {
             return Api::fail('User not found.', 404);
         }
+        if (Api::actor($request)['role'] !== 'admin' && $user['role'] === 'admin') {
+            return Api::fail('Loan Processors cannot reset Administrator passwords.', 403);
+        }
         if ($user['account_status'] !== 'active') {
             return Api::fail('Activate the account before sending a reset link.', 409);
         }
@@ -125,9 +128,12 @@ final class AccountSecurityController extends Controller
         }
 
         return DB::transaction(function () use ($request, $id): JsonResponse {
-            $user = DB::table('users')->where('id', $id)->lockForUpdate()->first(['id']);
+            $user = DB::table('users')->where('id', $id)->lockForUpdate()->first(['id', 'role']);
             if ($user === null) {
                 return Api::fail('User not found.', 404);
+            }
+            if (Api::actor($request)['role'] !== 'admin' && $user->role === 'admin') {
+                return Api::fail('Loan Processors cannot sign out Administrator sessions.', 403);
             }
             $count = Sessions::revokeAll($id);
             Api::audit(Api::actor($request), 'auth.admin_signed_out_devices', 'user', $id, ['sessions_revoked' => $count]);
@@ -165,6 +171,9 @@ final class AccountSecurityController extends Controller
         $user = Sessions::userBy('id', $id);
         if ($user === null) {
             return Api::fail('User not found.', 404);
+        }
+        if (Api::actor($request)['role'] !== 'admin' && $user['role'] === 'admin') {
+            return Api::fail('Loan Processors cannot inspect Administrator sessions.', 403);
         }
 
         return Api::ok('Devices retrieved.', Sessions::devices($user, $request->attributes->get('argivit.session')))

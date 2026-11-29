@@ -95,7 +95,7 @@ function drawDigitalSignatureBlock(doc: jsPDF) {
     sigY = PDF_MARGIN.top + 24;
   }
   const colWidth = (width - 80) / 3;
-  const labels = ['Prepared By (Digital Signature)', 'Reviewed By (Manager)', 'Approved By (Administrator)'];
+  const labels = ['Prepared By (Digital Signature)', 'Reviewed By (Loan Processor)', 'Approved By (Administrator)'];
   doc.setDrawColor(148, 163, 184);
   doc.setLineWidth(0.6);
   doc.setFont('helvetica', 'normal');

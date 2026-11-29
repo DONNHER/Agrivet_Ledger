@@ -11,7 +11,7 @@ import {
   YAxis,
 } from 'recharts';
 import { apiRequest } from '../../lib/api';
-import { formatDateTime, formatPHP } from '../../lib/productAssets';
+import { formatDateTime, formatPHP, formatRoleLabel } from '../../lib/productAssets';
 import { exportGenericDataset, exportSystemUsagePdfWithChart } from '../../lib/reportExport';
 import { canAccessWorkspace, useAppStore } from '../../stores/app-store';
 import { toast } from '../../stores/toast-store';
@@ -130,10 +130,10 @@ export function UserActivityReportPanel() {
     setSelectedDetail({
       title: r.action,
       subtitle: `${r.actor_name} · ${formatDateTime(r.created_at)}`,
-      badge: { label: r.actor_role || 'system', tone: 'green' },
+      badge: { label: formatRoleLabel(r.actor_role), tone: 'green' },
       fields: [
         { label: 'User / Actor', value: r.actor_name },
-        { label: 'Role', value: r.actor_role || 'system' },
+        { label: 'Role', value: formatRoleLabel(r.actor_role) },
         { label: 'Action', value: r.action, mono: true },
         { label: 'Entity Type', value: r.entity_type, mono: true },
         { label: 'Entity ID', value: r.entity_id, mono: true },
@@ -145,7 +145,7 @@ export function UserActivityReportPanel() {
 
   const columns: TableColumn<UserActivityRow>[] = [
     { key: 'actor_name', label: 'User', render: (r) => <span className="font-medium text-[#0F172A]">{r.actor_name}</span> },
-    { key: 'actor_role', label: 'Role', exportValue: (r) => r.actor_role || 'system', render: (r) => <span className="capitalize">{r.actor_role || 'system'}</span> },
+    { key: 'actor_role', label: 'Role', exportValue: (r) => formatRoleLabel(r.actor_role), render: (r) => <span>{formatRoleLabel(r.actor_role)}</span> },
     { key: 'action', label: 'Action', render: (r) => <span className="font-mono text-[#15803D]">{r.action}</span> },
     { key: 'entity_type', label: 'Module / Entity', exportValue: (r) => `${r.entity_type}:${r.entity_id}`, render: (r) => <span className="font-mono text-[#64748B]">{r.entity_type} · {r.entity_id}</span> },
     { key: 'created_at', label: 'Timestamp', render: (r) => <span className="font-mono text-[#64748B]">{formatDateTime(r.created_at)}</span> },
@@ -170,7 +170,7 @@ export function UserActivityReportPanel() {
             <select value={role} onChange={(e) => setRole(e.target.value)} className="rounded-lg border border-[#CBD5E1] bg-white px-2 py-1 text-xs">
               <option value="">All Roles</option>
               <option value="admin">Admin</option>
-              <option value="manager">Manager</option>
+              <option value="manager">Loan Processor</option>
               <option value="cashier">Cashier</option>
               <option value="shareholder">Shareholder</option>
             </select>
@@ -442,7 +442,7 @@ export function CustomReportBuilderPanel({ isAdmin }: { isAdmin: boolean }) {
             <select value={role} onChange={(e) => setRole(e.target.value)} className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs">
               <option value="">All Roles</option>
               <option value="admin">Admin</option>
-              <option value="manager">Manager</option>
+              <option value="manager">Loan Processor</option>
               <option value="cashier">Cashier</option>
               <option value="shareholder">Shareholder</option>
             </select>

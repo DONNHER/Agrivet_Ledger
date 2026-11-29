@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { ChevronDown, ChevronUp, History, LogOut, Mail, ShieldCheck, User as UserIcon, Wallet } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
-import { formatDateTime, formatPHP } from '../../lib/productAssets';
+import { formatDateTime, formatPHP, formatRoleLabel } from '../../lib/productAssets';
 import { useAppStore } from '../../stores/app-store';
 import type { AuthSession } from '../../types/domain';
 import { StatusLabel } from '../../components/ui/StateViews';
@@ -65,7 +65,7 @@ export function ProfileView() {
                   {user.email}
                 </span>
                 <span aria-hidden="true">·</span>
-                <span className="capitalize font-medium text-[#334155]">{user.role}</span>
+                <span className="font-medium text-[#334155]">{formatRoleLabel(user.role)}</span>
               </div>
             </div>
           </div>
@@ -79,7 +79,7 @@ export function ProfileView() {
         <dl className="grid grid-cols-1 gap-4 text-sm sm:grid-cols-3">
           <div>
             <dt className="text-xs text-[#64748B]">Workspace Role</dt>
-            <dd className="mt-1 font-medium capitalize text-[#0F172A]">{user.role}</dd>
+            <dd className="mt-1 font-medium text-[#0F172A]">{formatRoleLabel(user.role)}</dd>
           </div>
           <div>
             <dt className="text-xs text-[#64748B]">Account Created</dt>
