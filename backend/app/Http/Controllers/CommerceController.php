@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Support\Api;
 use App\Support\Catalog;
+use App\Support\Membership;
 use App\Support\Sales;
 use App\Support\Sql;
 use Illuminate\Http\Exceptions\HttpResponseException;
@@ -88,6 +89,9 @@ final class CommerceController
     {
         $actor = Api::actor($request);
         $shareholder = Sql::one('SELECT id FROM shareholder_profiles WHERE user_id = ?', [$actor['id']]);
+        if ($shareholder === null && $actor['role'] === 'shareholder') {
+            $shareholder = Membership::ensureForShareholder($actor);
+        }
         if ($shareholder === null) {
             return Api::fail('Only shareholder accounts can place online pre-orders.', 403);
         }

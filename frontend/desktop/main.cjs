@@ -5,7 +5,7 @@ const { ORIGIN, normalizeApiOrigin, verifyApiOrigin, openLoopback } = require('.
 
 async function launch() {
   if (process.platform !== 'win32') throw new Error('The standalone register targets Windows.');
-  const database = openCashierDatabase(join(app.getPath('userData'), 'cashier.sqlite'));
+  const database = openCashierDatabase(join(app.getPath('userData'), 'cashier-store.json'));
   if (!database.getApiOrigin() && process.env.ARGIVIT_API_URL) {
     database.setApiOrigin(normalizeApiOrigin(process.env.ARGIVIT_API_URL));
   }
@@ -37,12 +37,15 @@ async function launch() {
 
   mainWindow = new BrowserWindow({
     title: 'Agrivit Cashier', width: 1360, height: 900, minWidth: 900, minHeight: 640,
-    show: false,
+    show: true,
     webPreferences: {
       preload: join(__dirname, 'preload.cjs'), sandbox: true, contextIsolation: true, nodeIntegration: false,
     },
   });
-  mainWindow.once('ready-to-show', () => mainWindow.show());
+  mainWindow.once('ready-to-show', () => {
+    mainWindow.show();
+    mainWindow.focus();
+  });
   mainWindow.webContents.on('will-navigate', (event, url) => {
     if (new URL(url).origin !== ORIGIN) event.preventDefault();
   });
@@ -61,7 +64,9 @@ async function launch() {
     { role: 'reload' }, { type: 'separator' }, { role: 'quit' },
   ] }]));
   app.on('second-instance', () => {
+    if (!mainWindow || mainWindow.isDestroyed()) return;
     if (mainWindow.isMinimized()) mainWindow.restore();
+    mainWindow.show();
     mainWindow.focus();
   });
   return mainWindow.loadURL(database.getApiOrigin() ? ORIGIN : `${ORIGIN}/setup.html`);

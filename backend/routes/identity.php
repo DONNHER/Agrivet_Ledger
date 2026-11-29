@@ -3,8 +3,14 @@
 use App\Http\Controllers\AccountSecurityController;
 use App\Http\Controllers\GovernanceController;
 use App\Http\Controllers\IdentityController;
+use App\Http\Controllers\ObservabilityController;
 use App\Http\Controllers\SecuritySettingsController;
+use App\Http\Controllers\SiteSettingsController;
+use App\Http\Controllers\UserManagementController;
 use Illuminate\Support\Facades\Route;
+
+Route::get('/auth/captcha', [ObservabilityController::class, 'captcha']);
+Route::get('/settings/public', [SiteSettingsController::class, 'publicConfig']);
 
 Route::controller(IdentityController::class)->group(function (): void {
     Route::get('/auth/config', 'configuration');
@@ -20,17 +26,36 @@ Route::controller(IdentityController::class)->group(function (): void {
         Route::get('/admin/settings', 'settings');
 
         Route::middleware('argivit.role:admin,manager')->group(function (): void {
-            Route::get('/users', 'users');
-            Route::get('/admin/audit-logs', 'auditLog');
             Route::patch('/admin/settings', 'updateSettings');
         });
 
         Route::middleware('argivit.role:admin')->group(function (): void {
+            Route::get('/admin/audit-logs', 'auditLog');
             Route::patch('/users/{id}/status', 'updateStatus');
             Route::patch('/users/{id}/role', 'updateRole');
             Route::post('/admin/impersonation', 'startImpersonation');
         });
     });
+});
+
+Route::middleware(['argivit.auth', 'argivit.role:admin'])->controller(UserManagementController::class)->group(function (): void {
+    Route::get('/users', 'index');
+    Route::post('/admin/users', 'store');
+    Route::patch('/admin/users/{id}', 'update');
+    Route::get('/admin/users/{id}/cascade', 'cascadeInfo');
+    Route::delete('/admin/users/{id}', 'destroy');
+    Route::post('/admin/users/{id}/restore', 'restore');
+    Route::post('/admin/users/bulk', 'bulkAction');
+    Route::post('/admin/users/import', 'bulkImport');
+    Route::get('/admin/users/{id}/analytics', 'analytics');
+});
+
+Route::middleware(['argivit.auth', 'argivit.role:admin'])->controller(SiteSettingsController::class)->group(function (): void {
+    Route::get('/admin/site-settings', 'index');
+    Route::patch('/admin/site-settings/{category}', 'updateCategory');
+    Route::post('/admin/site-settings/test-email', 'sendTestEmail');
+    Route::post('/admin/api-keys', 'createApiKey');
+    Route::delete('/admin/api-keys/{id}', 'revokeApiKey');
 });
 
 
@@ -51,8 +76,19 @@ Route::controller(AccountSecurityController::class)->group(function (): void {
     });
 });
 
-Route::get('/admin/governance', [GovernanceController::class, 'overview'])->middleware(['argivit.auth', 'argivit.role:admin,manager']);
-Route::post('/admin/backups/trigger', [GovernanceController::class, 'backup'])->middleware(['argivit.auth', 'argivit.role:admin']);
+Route::middleware('argivit.auth')->group(function (): void {
+    Route::post('/telemetry/page-visit', [ObservabilityController::class, 'recordPageVisit']);
+    Route::post('/telemetry/client-error', [ObservabilityController::class, 'recordClientError']);
+    Route::get('/dashboard/analytics', [ObservabilityController::class, 'dashboardAnalytics'])->middleware('argivit.role:admin,manager');
+});
+
+Route::middleware(['argivit.auth', 'argivit.role:admin'])->group(function (): void {
+    Route::get('/admin/governance', [GovernanceController::class, 'overview']);
+    Route::post('/admin/backups/trigger', [GovernanceController::class, 'backup']);
+    Route::post('/admin/backups/test-r2', [GovernanceController::class, 'testR2']);
+    Route::get('/admin/error-logs', [ObservabilityController::class, 'errorLogs']);
+    Route::get('/admin/access-logs', [ObservabilityController::class, 'accessLogs']);
+});
 Route::middleware(['argivit.auth', 'argivit.role:admin'])->controller(SecuritySettingsController::class)->group(function (): void {
     Route::get('/admin/security/email-mfa', 'show');
     Route::post('/admin/security/email-mfa/challenge', 'challenge');

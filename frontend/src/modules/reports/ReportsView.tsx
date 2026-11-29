@@ -25,12 +25,21 @@ import { DEFAULT_LEDGER_OPTIONS, filterLedger, ReportLedger, type LedgerColumn }
 import { printReport } from './printReport';
 import { readReportFavorites, writeReportFavorites, type ReportPreset } from './reportPreferences';
 
+import {
+  CustomReportBuilderPanel,
+  ReportSchedulesAndEmailPanel,
+  SystemUsageReportPanel,
+  UserActivityReportPanel,
+} from './AdvancedReportsPanel';
+
 const PERIOD_OPTIONS: Array<{ id: ReportPeriod; label: string }> = [
   { id: 'daily', label: 'Daily' },
   { id: 'weekly', label: 'Weekly' },
   { id: 'monthly', label: 'Monthly' },
   { id: 'annually', label: 'Annually' },
 ];
+
+type ExtendedReportTab = ReportTabView | 'user_activity' | 'system_usage' | 'custom_builder' | 'schedules';
 
 const REPORT_TABS: Array<{ id: ReportTabView; label: string }> = [
   { id: 'overview', label: 'Overview' },
@@ -106,14 +115,17 @@ function ChartSegments({ label, values, selected, onSelect }: {
 }
 
 export function ReportsView() {
-  const userId = useAppStore((state) => state.session?.user.id);
+  const session = useAppStore((state) => state.session);
+  const userId = session?.user.id;
+  const isAdmin = session?.user.role === 'admin';
 
-  return userId ? <ReportWorkspace key={userId} userId={userId} /> : null;
+  return userId ? <ReportWorkspace key={userId} userId={userId} isAdmin={isAdmin} /> : null;
 }
 
-function ReportWorkspace({ userId }: { userId: string }) {
+function ReportWorkspace({ userId, isAdmin }: { userId: string; isAdmin: boolean }) {
   const queryClient = useQueryClient();
   const [reportTab, setReportTab] = useState<ReportTabView>('overview');
+  const [extendedTab, setExtendedTab] = useState<ExtendedReportTab>('overview');
   const [period, setPeriod] = useState<ReportPeriod>('monthly');
   const [exportMessage, setExportMessage] = useState<string | null>(null);
   const [segment, setSegment] = useState('');
@@ -162,6 +174,7 @@ function ReportWorkspace({ userId }: { userId: string }) {
 
   function switchTab(tab: ReportTabView) {
     setReportTab(tab);
+    setExtendedTab(tab);
     setSegment('');
     setLedger(DEFAULT_LEDGER_OPTIONS);
     setSearchColumn('');
@@ -169,6 +182,7 @@ function ReportWorkspace({ userId }: { userId: string }) {
 
   function restoreFavorite(favorite: ReportPreset) {
     setReportTab(favorite.tab);
+    setExtendedTab(favorite.tab);
     setPeriod(favorite.period);
     setSegment(favorite.segment);
     setSearchColumn(favorite.searchColumn);
@@ -293,22 +307,22 @@ function ReportWorkspace({ userId }: { userId: string }) {
         </div>
       </div>
 
-      {/* Report Domain Toggle (Overview | POS Reports | Loan Reports) */}
+      {/* Report Domain Toggle */}
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div
           role="tablist"
           aria-label="Report sections"
-          className="flex items-center gap-1 rounded-lg border border-[#E2E8E4] bg-white p-1"
+          className="flex flex-wrap items-center gap-1 rounded-lg border border-[#E2E8E4] bg-white p-1"
         >
           {REPORT_TABS.map((t) => (
             <button
               key={t.id}
               type="button"
               role="tab"
-              aria-selected={reportTab === t.id}
-              onClick={() => { if (reportTab !== t.id) switchTab(t.id); }}
+              aria-selected={extendedTab === t.id}
+              onClick={() => switchTab(t.id)}
               className={`rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                reportTab === t.id
+                extendedTab === t.id
                   ? 'bg-[#15803D] text-white'
                   : 'text-[#475569] hover:text-[#0F172A]'
               }`}
@@ -316,12 +330,74 @@ function ReportWorkspace({ userId }: { userId: string }) {
               {t.label}
             </button>
           ))}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={extendedTab === 'user_activity'}
+            onClick={() => setExtendedTab('user_activity')}
+            className={`rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+              extendedTab === 'user_activity'
+                ? 'bg-[#15803D] text-white'
+                : 'text-[#475569] hover:text-[#0F172A]'
+            }`}
+          >
+            User Activity
+          </button>
+          {isAdmin ? (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={extendedTab === 'system_usage'}
+              onClick={() => setExtendedTab('system_usage')}
+              className={`rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                extendedTab === 'system_usage'
+                  ? 'bg-[#15803D] text-white'
+                  : 'text-[#475569] hover:text-[#0F172A]'
+              }`}
+            >
+              System Usage
+            </button>
+          ) : null}
+          <button
+            type="button"
+            role="tab"
+            aria-selected={extendedTab === 'custom_builder'}
+            onClick={() => setExtendedTab('custom_builder')}
+            className={`rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+              extendedTab === 'custom_builder'
+                ? 'bg-[#15803D] text-white'
+                : 'text-[#475569] hover:text-[#0F172A]'
+            }`}
+          >
+            Custom Builder
+          </button>
+          <button
+            type="button"
+            role="tab"
+            aria-selected={extendedTab === 'schedules'}
+            onClick={() => setExtendedTab('schedules')}
+            className={`rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+              extendedTab === 'schedules'
+                ? 'bg-[#15803D] text-white'
+                : 'text-[#475569] hover:text-[#0F172A]'
+            }`}
+          >
+            Email & Schedules
+          </button>
         </div>
 
         <span className="font-mono text-xs text-[#64748B] tabular-nums">
           Window: {data.start_iso.slice(0, 10)} → {data.end_iso.slice(0, 10)}
         </span>
       </div>
+
+      {extendedTab === 'user_activity' ? <UserActivityReportPanel /> : null}
+      {extendedTab === 'system_usage' && isAdmin ? <SystemUsageReportPanel /> : null}
+      {extendedTab === 'custom_builder' ? <CustomReportBuilderPanel isAdmin={isAdmin} /> : null}
+      {extendedTab === 'schedules' ? <ReportSchedulesAndEmailPanel isAdmin={isAdmin} /> : null}
+
+      {extendedTab === 'overview' || extendedTab === 'pos' || extendedTab === 'loans' ? (
+      <>
 
       <section aria-label="Favorite report configurations" className="flex flex-wrap items-center gap-2 rounded-xl border border-[#E2E8E4] bg-white p-3">
         <button
@@ -650,6 +726,8 @@ function ReportWorkspace({ userId }: { userId: string }) {
         </div>
       ) : null}
       </div>
+      </>
+      ) : null}
     </div>
   );
 }

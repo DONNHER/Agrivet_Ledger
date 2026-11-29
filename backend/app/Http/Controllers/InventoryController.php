@@ -26,7 +26,7 @@ final class InventoryController
 
         $prefix = $query.'%';
         $rows = Sql::all(Catalog::SELECT_WITH_STOCK.' '.<<<'SQL'
-            WHERE p.status = 'active'
+            WHERE p.status = 'active' AND p.deleted_at IS NULL
               AND (p.barcode = ? OR lower(p.sku) LIKE lower(?) OR lower(p.name) LIKE lower(?))
             ORDER BY CASE WHEN p.barcode = ? THEN 0 WHEN lower(p.sku) LIKE lower(?) THEN 1 ELSE 2 END,
               p.name ASC
@@ -40,9 +40,12 @@ final class InventoryController
         ]);
     }
 
-    public function index(): JsonResponse
+    public function index(Request $request): JsonResponse
     {
-        return Api::ok('Products retrieved.', Catalog::hydrate(Sql::all(Catalog::SELECT_WITH_STOCK.' ORDER BY p.name ASC')));
+        $includeDeleted = $request->boolean('include_deleted') && (Api::actor($request)['role'] ?? '') === 'admin';
+        $where = $includeDeleted ? '' : ' WHERE p.deleted_at IS NULL';
+
+        return Api::ok('Products retrieved.', Catalog::hydrate(Sql::all(Catalog::SELECT_WITH_STOCK.$where.' ORDER BY p.name ASC')));
     }
 
     public function show(string $id): JsonResponse
@@ -52,6 +55,138 @@ final class InventoryController
         return $row === null
             ? Api::fail('Product not found.', 404)
             : Api::ok('Product retrieved successfully.', $row);
+    }
+
+    public function history(string $id): JsonResponse
+    {
+        $row = $this->product($id);
+        if ($row === null) {
+            return Api::fail('Product not found.', 404);
+        }
+        $logs = DB::table('audit_logs')
+            ->where('entity_type', 'product')
+            ->where('entity_id', $id)
+            ->orderByDesc('created_at')
+            ->limit(50)
+            ->get()
+            ->map(static function (object $entry): object {
+                $entry->metadata = json_decode($entry->metadata_json) ?? (object) [];
+                unset($entry->metadata_json);
+
+                return $entry;
+            });
+
+        return Api::ok('Product detail and audit trail retrieved.', [
+            'product' => $row,
+            'audit_logs' => $logs,
+        ]);
+    }
+
+    public function cascadeInfo(string $id): JsonResponse
+    {
+        $row = $this->product($id);
+        if ($row === null) {
+            return Api::fail('Product not found.', 404);
+        }
+
+        return Api::ok('Product dependency check completed.', [
+            'product_id' => $id,
+            'name' => $row['name'],
+            'sku' => $row['sku'],
+            'stock_base' => $row['stock_base'],
+            'sale_items_count' => (int) DB::table('sale_items')->where('product_id', $id)->count(),
+            'order_items_count' => (int) DB::table('order_items')->where('product_id', $id)->count(),
+            'movements_count' => (int) DB::table('inventory_movements')->where('product_id', $id)->count(),
+        ]);
+    }
+
+    public function destroy(Request $request, string $id): JsonResponse
+    {
+        $input = $request->validate(['confirm_password' => 'required|string']);
+        $actor = Api::actor($request);
+        $actorRow = Sql::one('SELECT password_hash FROM users WHERE id = ?', [$actor['id']]);
+        if (!$actorRow || !\App\Support\LegacyPassword::verify($input['confirm_password'], $actorRow['password_hash'])) {
+            return Api::fail('Incorrect password. Deletion aborted.', 403, ['confirm_password' => ['Password verification failed.']]);
+        }
+
+        return Sql::serialized(Sql::REGISTER_WRITES, function () use ($id, $actor): JsonResponse {
+            $product = $this->product($id);
+            if ($product === null || !empty($product['deleted_at'])) {
+                return Api::fail('Product not found.', 404);
+            }
+            $now = Api::now();
+            DB::table('products')->where('id', $id)->update([
+                'deleted_at' => $now,
+                'status' => 'inactive',
+                'version' => ((int) ($product['version'] ?? 1)) + 1,
+                'updated_at' => $now,
+            ]);
+            Api::audit($actor, 'product.soft_deleted', 'product', $id, [
+                'sku' => $product['sku'],
+                'name' => $product['name'],
+                'deleted_at' => $now,
+            ]);
+
+            return Api::ok('Product moved to deleted items (soft deleted).', ['id' => $id, 'deleted_at' => $now]);
+        });
+    }
+
+    public function restore(Request $request, string $id): JsonResponse
+    {
+        $actor = Api::actor($request);
+
+        return Sql::serialized(Sql::REGISTER_WRITES, function () use ($id, $actor): JsonResponse {
+            $product = $this->product($id);
+            if ($product === null || empty($product['deleted_at'])) {
+                return Api::fail('Deleted product not found.', 404);
+            }
+            $now = Api::now();
+            DB::table('products')->where('id', $id)->update([
+                'deleted_at' => null,
+                'status' => 'active',
+                'version' => ((int) ($product['version'] ?? 1)) + 1,
+                'updated_at' => $now,
+            ]);
+            Api::audit($actor, 'product.restored', 'product', $id, ['sku' => $product['sku'], 'name' => $product['name']]);
+
+            return Api::ok('Product restored successfully.', $this->product($id));
+        });
+    }
+
+    public function bulkAction(Request $request): JsonResponse
+    {
+        $input = $request->validate([
+            'action' => ['required', 'in:activate,deactivate,delete'],
+            'ids' => ['required', 'array', 'min:1', 'max:100'],
+            'ids.*' => ['required', 'string'],
+            'confirm_password' => ['required_if:action,delete', 'nullable', 'string'],
+        ]);
+        $actor = Api::actor($request);
+        if ($input['action'] === 'delete') {
+            $actorRow = Sql::one('SELECT password_hash FROM users WHERE id = ?', [$actor['id']]);
+            if (!$actorRow || !\App\Support\LegacyPassword::verify((string) ($input['confirm_password'] ?? ''), $actorRow['password_hash'])) {
+                return Api::fail('Incorrect password. Bulk deletion aborted.', 403, ['confirm_password' => ['Password verification failed.']]);
+            }
+        }
+
+        return Sql::serialized(Sql::REGISTER_WRITES, function () use ($input, $actor): JsonResponse {
+            $now = Api::now();
+            $query = DB::table('products')->whereIn('id', $input['ids'])->whereNull('deleted_at');
+            $affected = match ($input['action']) {
+                'activate' => $query->update(['status' => 'active', 'updated_at' => $now]),
+                'deactivate' => $query->update(['status' => 'inactive', 'updated_at' => $now]),
+                'delete' => $query->update(['deleted_at' => $now, 'status' => 'inactive', 'updated_at' => $now]),
+            };
+            Api::audit($actor, 'products.bulk_'.$input['action'], 'product', 'bulk', [
+                'affected_count' => $affected,
+                'ids' => array_slice($input['ids'], 0, 25),
+            ]);
+
+            return Api::ok("Bulk {$input['action']} completed for {$affected} product(s).", [
+                'action' => $input['action'],
+                'affected_count' => $affected,
+            ]);
+        });
     }
 
     public function create(Request $request): JsonResponse
@@ -121,7 +256,10 @@ final class InventoryController
             'description' => ['sometimes', 'required', 'string', 'min:2'],
             'cost_price' => ['sometimes', 'required', 'numeric', 'min:0'],
             'status' => ['sometimes', 'required', 'in:active,inactive'],
+            'version' => ['sometimes', 'integer', 'min:1'],
         ]);
+        $expectedVersion = $input['version'] ?? null;
+        unset($input['version']);
         if (array_key_exists('barcode', $input)) {
             $input['barcode'] = $this->barcode($input['barcode']);
         }
@@ -129,22 +267,30 @@ final class InventoryController
         $actor = Api::actor($request);
 
         try {
-            return Sql::serialized(Sql::REGISTER_WRITES, function () use ($id, $input, $barcode, $actor): JsonResponse {
-                if (!Sql::one('SELECT id FROM products WHERE id = ?', [$id])) {
+            return Sql::serialized(Sql::REGISTER_WRITES, function () use ($id, $input, $barcode, $actor, $expectedVersion): JsonResponse {
+                $before = $this->product($id);
+                if (!$before || !empty($before['deleted_at'])) {
                     return Api::fail('Product not found.', 404);
                 }
-                if ($barcode !== null && Sql::one('SELECT id FROM products WHERE barcode = ? AND id <> ?', [$barcode, $id])) {
+                if ($expectedVersion !== null && (int) ($before['version'] ?? 1) !== (int) $expectedVersion) {
+                    return Api::fail('Concurrent edit conflict: this product was updated by another user. Reload and retry.', 409);
+                }
+                if ($barcode !== null && Sql::one('SELECT id FROM products WHERE barcode = ? AND id <> ? AND deleted_at IS NULL', [$barcode, $id])) {
                     return $this->duplicateBarcode();
                 }
                 if ($input !== []) {
-                    DB::table('products')->where('id', $id)->update($input);
+                    DB::table('products')->where('id', $id)->update($input + [
+                        'version' => ((int) ($before['version'] ?? 1)) + 1,
+                        'updated_at' => Api::now(),
+                    ]);
                 }
-                Api::audit($actor, 'product.updated', 'product', $id, $input);
+                $after = $this->product($id);
+                Api::audit($actor, 'product.updated', 'product', $id, Api::diff($before, $after ?? $input));
 
-                return Api::ok('Product updated successfully.', $this->product($id));
+                return Api::ok('Product updated successfully.', $after);
             });
         } catch (UniqueConstraintViolationException $error) {
-            if ($barcode !== null && Sql::one('SELECT id FROM products WHERE barcode = ? AND id <> ?', [$barcode, $id])) {
+            if ($barcode !== null && Sql::one('SELECT id FROM products WHERE barcode = ? AND id <> ? AND deleted_at IS NULL', [$barcode, $id])) {
                 return $this->duplicateBarcode();
             }
             throw $error;
@@ -294,9 +440,11 @@ final class InventoryController
 
     public function balances(Request $request): JsonResponse
     {
+        $includeDeleted = $request->boolean('include_deleted') && (Api::actor($request)['role'] ?? '') === 'admin';
+        $where = $includeDeleted ? '' : ' WHERE p.deleted_at IS NULL';
         $hasPagination = $request->query->has('page') || $request->query->has('per_page');
-        $total = (int) Sql::one('SELECT COUNT(*) AS count FROM products')['count'];
-        $query = Catalog::SELECT_WITH_STOCK.' ORDER BY stock_base ASC, p.id ASC';
+        $total = (int) Sql::one('SELECT COUNT(*) AS count FROM products p'.$where)['count'];
+        $query = Catalog::SELECT_WITH_STOCK.$where.' ORDER BY stock_base ASC, p.id ASC';
         if (!$hasPagination) {
             return Api::ok('Inventory balances retrieved.', Catalog::hydrate(Sql::all($query)), [
                 'page' => 1, 'per_page' => $total ?: 1, 'total' => $total, 'total_pages' => 1, 'has_more' => false,

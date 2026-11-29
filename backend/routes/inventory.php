@@ -16,12 +16,27 @@ Route::middleware('argivit.auth')->group(function (): void {
     Route::middleware('argivit.role:admin,manager')->group(function (): void {
         Route::post('/products', [InventoryController::class, 'create']);
         Route::patch('/products/{id}', [InventoryController::class, 'update']);
+        Route::get('/products/{id}/history', [InventoryController::class, 'history']);
+        Route::get('/products/{id}/cascade', [InventoryController::class, 'cascadeInfo']);
+        Route::delete('/products/{id}', [InventoryController::class, 'destroy']);
+        Route::post('/products/bulk', [InventoryController::class, 'bulkAction']);
         Route::post('/products/import', [InventoryController::class, 'import']);
         Route::post('/inventory/receipts', [InventoryController::class, 'receive']);
         Route::post('/inventory/adjustments', [InventoryController::class, 'adjust']);
 
         Route::get('/reports/overview', [ReportsController::class, 'overview']);
+        Route::get('/reports/user-activity', [ReportsController::class, 'userActivity']);
+        Route::post('/reports/custom', [ReportsController::class, 'customReport']);
+        Route::post('/reports/email', [ReportsController::class, 'emailReport']);
         Route::get('/reports/export-logs', [ReportsController::class, 'exportLogs']);
         Route::post('/reports/export-logs', [ReportsController::class, 'logExport']);
+    });
+
+    Route::middleware('argivit.role:admin')->group(function (): void {
+        Route::post('/products/{id}/restore', [InventoryController::class, 'restore']);
+        Route::get('/reports/system-usage', [ReportsController::class, 'systemUsage']);
+        Route::get('/reports/schedules', [ReportsController::class, 'schedules']);
+        Route::post('/reports/schedules', [ReportsController::class, 'createSchedule']);
+        Route::delete('/reports/schedules/{id}', [ReportsController::class, 'deleteSchedule']);
     });
 });

@@ -1,6 +1,7 @@
 import { Fragment, useEffect, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  AlertTriangle,
   ChevronDown,
   ChevronUp,
   Clock,
@@ -11,35 +12,31 @@ import {
   RefreshCw,
   Search,
   Shield,
-  UserCog,
 } from 'lucide-react';
 import { apiRequest, ApiError } from '../../lib/api';
 import { formatDateTime } from '../../lib/productAssets';
-import { exportAuditLogsDataset } from '../../lib/reportExport';
+import { exportAuditLogsDataset, exportGenericDataset } from '../../lib/reportExport';
 import { useAppStore } from '../../stores/app-store';
+import { toast } from '../../stores/toast-store';
 import type {
   AuditLog,
-  AuthSession,
   BackupMonitoringRecord,
   ExportLogRecord,
   ImportLogRecord,
   ScheduledTaskRecord,
   SyncConflictRecord,
-  User,
-  UserRole,
 } from '../../types/domain';
 import { ConfirmDialog, type ConfirmDetailRow } from '../../components/ui/ConfirmDialog';
 import { EmptyState, ErrorState, LoadingSkeleton, StatusLabel } from '../../components/ui/StateViews';
 import { EmailMfaSettings } from './EmailMfaSettings';
-import { UserSecurityPanel } from './UserSecurityPanel';
+import { SiteSettingsPanel } from './SiteSettingsPanel';
+import { AccessLogsPanel, ErrorLogsPanel } from './SystemLogsPanel';
+import { UsersManagementPanel } from './UsersManagementPanel';
 
 type PendingAdminTx =
   | { kind: 'policy' }
   | { kind: 'backup' }
-  | { kind: 'resolve_conflict'; id: string; productName: string; terminalId: string; reason: string }
-  | { kind: 'status'; id: string; userName: string; nextStatus: 'active' | 'disabled' }
-  | { kind: 'role'; id: string; userName: string; currentRole: UserRole; nextRole: UserRole }
-  | { kind: 'impersonate'; id: string; userName: string; email: string; role: UserRole };
+  | { kind: 'resolve_conflict'; id: string; productName: string; terminalId: string; reason: string };
 
 interface AdminGovernancePayload {
   import_logs: ImportLogRecord[];
@@ -57,20 +54,33 @@ interface AdminGovernancePayload {
     total_audit_logs: number;
     retention_policy: string;
     backup_schedule: string;
+    cloud_storage?: {
+      provider: string;
+      enabled: boolean;
+      configured: boolean;
+      has_credentials: boolean;
+      bucket: string;
+      endpoint: string;
+      prefix: string;
+    };
   };
 }
 
 export function SettingsView() {
   const queryClient = useQueryClient();
-  const { session, setSession, subTabs, setWorkspaceSubTab } = useAppStore();
+  const { session, subTabs, setWorkspaceSubTab } = useAppStore();
   const isAdmin = session?.user.role === 'admin';
 
-  const tab = subTabs.settings;
-  const setTab = (next: 'users' | 'policy' | 'sync' | 'audit' | 'data') =>
+  const rawTab = subTabs.settings;
+  const tab: 'users' | 'site' | 'policy' | 'sync' | 'audit' | 'data' =
+    !isAdmin && (rawTab === 'users' || rawTab === 'site' || rawTab === 'audit' || rawTab === 'data')
+      ? 'policy'
+      : rawTab;
+  const setTab = (next: 'users' | 'site' | 'policy' | 'sync' | 'audit' | 'data') =>
     setWorkspaceSubTab('settings', next);
+  const [logSubTab, setLogSubTab] = useState<'audit' | 'errors' | 'access'>('audit');
   const [feedback, setFeedback] = useState<{ tone: 'green' | 'red'; text: string } | null>(null);
   const [pendingTx, setPendingTx] = useState<PendingAdminTx | null>(null);
-  const [securityUserId, setSecurityUserId] = useState<string | null>(null);
   const [auditSearch, setAuditSearch] = useState('');
   const [auditActionFilter, setAuditActionFilter] = useState('');
   const [auditScope, setAuditScope] = useState('active');
@@ -82,11 +92,6 @@ export function SettingsView() {
   const [multiplier, setMultiplier] = useState('6');
   const [interestRate, setInterestRate] = useState('0.06');
   const [waitingDays, setWaitingDays] = useState('7');
-
-  const usersQuery = useQuery({
-    queryKey: ['admin-users'],
-    queryFn: async () => (await apiRequest<User[]>('/users')).data,
-  });
 
   const settingsQuery = useQuery({
     queryKey: ['admin-settings'],
@@ -136,7 +141,7 @@ export function SettingsView() {
 
   const auditQuery = useQuery({
     queryKey: ['admin-audit-logs', auditSearch, auditActionFilter, auditScope, auditAfter, auditBefore],
-    enabled: tab === 'audit',
+    enabled: isAdmin && tab === 'audit',
     queryFn: async () => {
       const qs = new URLSearchParams({ scope: auditScope });
       if (auditSearch.trim()) qs.set('q', auditSearch.trim());
@@ -149,52 +154,8 @@ export function SettingsView() {
 
   const governanceQuery = useQuery({
     queryKey: ['admin-governance'],
-    enabled: tab === 'data',
+    enabled: isAdmin && tab === 'data',
     queryFn: async () => (await apiRequest<AdminGovernancePayload>('/admin/governance')).data,
-  });
-
-  const statusMutation = useMutation({
-    mutationFn: async (params: { id: string; account_status: 'active' | 'disabled' }) =>
-      apiRequest(`/users/${params.id}/status`, {
-        method: 'PATCH',
-        body: JSON.stringify({ account_status: params.account_status }),
-      }),
-    onSuccess: (res) => {
-      setFeedback({ tone: 'green', text: res.message });
-      queryClient.invalidateQueries({ queryKey: ['admin-users'] });
-    },
-    onError: (err) => {
-      setFeedback({ tone: 'red', text: err instanceof ApiError ? err.message : 'Update failed.' });
-    },
-  });
-
-  const roleMutation = useMutation({
-    mutationFn: async (params: { id: string; role: UserRole }) =>
-      apiRequest(`/users/${params.id}/role`, {
-        method: 'PATCH',
-        body: JSON.stringify({ role: params.role }),
-      }),
-    onSuccess: (res) => {
-      setFeedback({ tone: 'green', text: res.message });
-      queryClient.invalidateQueries({ queryKey: ['admin-users'] });
-    },
-    onError: (err) => {
-      setFeedback({ tone: 'red', text: err instanceof ApiError ? err.message : 'Role update failed.' });
-    },
-  });
-
-  const impersonateMutation = useMutation({
-    mutationFn: async (targetUserId: string) =>
-      apiRequest<AuthSession>('/admin/impersonation', {
-        method: 'POST',
-        body: JSON.stringify({ target_user_id: targetUserId }),
-      }),
-    onSuccess: (res) => {
-      setSession(res.data);
-    },
-    onError: (err) => {
-      setFeedback({ tone: 'red', text: err instanceof ApiError ? err.message : 'Impersonation failed.' });
-    },
   });
 
   const saveSettingsMutation = useMutation({
@@ -261,10 +222,19 @@ export function SettingsView() {
     setPendingTx({ kind: 'policy' });
   }
 
-  async function handleExportAudit(format: 'csv' | 'pdf' | 'xlsx') {
+  async function handleExportAudit(format: 'csv' | 'pdf' | 'xlsx' | 'json') {
     const rows = auditQuery.data || [];
     if (rows.length === 0) return;
-    const filename = exportAuditLogsDataset(rows, format);
+    const filename =
+      format === 'json'
+        ? exportGenericDataset(
+          'Compliance Audit Trail',
+          'argivit-audit-trail',
+          ['id', 'action', 'actor_name', 'entity_type', 'entity_id', 'created_at'],
+          rows.map((r) => ({ ...r })),
+          'json'
+        )
+        : exportAuditLogsDataset(rows, format);
     try {
       await apiRequest('/reports/export-logs', {
         method: 'POST',
@@ -279,6 +249,7 @@ export function SettingsView() {
     } catch {
       // Non-blocking audit export telemetry
     }
+    toast.success(`Exported ${rows.length} audit record(s) to ${filename}.`);
     setFeedback({ tone: 'green', text: `Exported ${rows.length} audit record(s) to ${filename}.` });
   }
 
@@ -312,7 +283,7 @@ export function SettingsView() {
     confirmConfig = {
       title: 'Confirm Manual Full Database Backup',
       description:
-        'Run an immediate SQLite integrity check (PRAGMA quick_check) and record a verified local encrypted backup snapshot.',
+        'Run an immediate PostgreSQL backup archive check and record a verified local encrypted backup snapshot.',
       details: [
         { label: 'Backup Type', value: 'manual_full' },
         { label: 'Retention Tier', value: '7 daily' },
@@ -348,59 +319,6 @@ export function SettingsView() {
         );
       },
     };
-  } else if (pendingTx?.kind === 'status') {
-    const isDisable = pendingTx.nextStatus === 'disabled';
-    confirmConfig = {
-      title: isDisable ? 'Confirm Account Disable' : 'Confirm Account Enable',
-      description: isDisable
-        ? 'Disable this user account and revoke active access immediately.'
-        : 'Re-enable this user account and restore cooperative access.',
-      details: [
-        { label: 'User', value: pendingTx.userName },
-        { label: 'New Status', value: pendingTx.nextStatus.toUpperCase() },
-      ],
-      confirmLabel: isDisable ? 'Disable Account' : 'Enable Account',
-      tone: isDisable ? 'red' : 'green',
-      onConfirm: () => {
-        statusMutation.mutate(
-          { id: pendingTx.id, account_status: pendingTx.nextStatus },
-          { onSettled: () => setPendingTx(null) }
-        );
-      },
-    };
-  } else if (pendingTx?.kind === 'role') {
-    confirmConfig = {
-      title: 'Confirm Role Change',
-      description: 'Update the assigned cooperative permission role for this user account.',
-      details: [
-        { label: 'User', value: pendingTx.userName },
-        { label: 'Current Role', value: pendingTx.currentRole },
-        { label: 'New Role', value: pendingTx.nextRole },
-      ],
-      confirmLabel: 'Confirm Role Change',
-      tone: 'amber',
-      onConfirm: () => {
-        roleMutation.mutate(
-          { id: pendingTx.id, role: pendingTx.nextRole },
-          { onSettled: () => setPendingTx(null) }
-        );
-      },
-    };
-  } else if (pendingTx?.kind === 'impersonate') {
-    confirmConfig = {
-      title: 'Confirm User Impersonation',
-      description: 'Switch your active session to view the platform as this user.',
-      details: [
-        { label: 'Target User', value: pendingTx.userName },
-        { label: 'Email', value: pendingTx.email },
-        { label: 'Role', value: pendingTx.role },
-      ],
-      confirmLabel: 'Confirm Impersonation',
-      tone: 'amber',
-      onConfirm: () => {
-        impersonateMutation.mutate(pendingTx.id, { onSettled: () => setPendingTx(null) });
-      },
-    };
   }
 
   return (
@@ -408,20 +326,20 @@ export function SettingsView() {
       <div className="flex flex-wrap items-center gap-1 rounded-lg border border-[#E2E8E4] bg-white p-1 w-fit">
         {(
           [
-            { id: 'users', label: 'Users & Roles' },
-            { id: 'policy', label: 'Capital & Loan Policy' },
-            { id: 'sync', label: 'Offline Sync & Conflicts' },
-            { id: 'audit', label: 'Audit Logs' },
-            { id: 'data', label: 'Data & Backups' },
-          ] as const
+            ...(isAdmin ? [{ id: 'users' as const, label: 'Users & Roles' }] : []),
+            ...(isAdmin ? [{ id: 'site' as const, label: 'Site Settings & CMS' }] : []),
+            { id: 'policy' as const, label: 'Capital & Loan Policy' },
+            { id: 'sync' as const, label: 'Offline Sync & Conflicts' },
+            ...(isAdmin ? [{ id: 'audit' as const, label: 'Audit, Error & Access Logs' }] : []),
+            ...(isAdmin ? [{ id: 'data' as const, label: 'Data & Backups' }] : []),
+          ]
         ).map((t) => (
           <button
             key={t.id}
             type="button"
             onClick={() => setTab(t.id)}
-            className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
-              tab === t.id ? 'bg-[#15803D] text-white' : 'text-[#475569] hover:text-[#0F172A]'
-            }`}
+            className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap ${tab === t.id ? 'bg-[#15803D] text-white' : 'text-[#475569] hover:text-[#0F172A]'
+              }`}
           >
             {t.label}
           </button>
@@ -431,11 +349,10 @@ export function SettingsView() {
       {feedback ? (
         <div
           role="status"
-          className={`flex items-center justify-between rounded-xl border px-4 py-3 text-sm ${
-            feedback.tone === 'green'
-              ? 'border-emerald-200 bg-emerald-50 text-[#14532D]'
-              : 'border-red-200 bg-red-50 text-[#991B1B]'
-          }`}
+          className={`flex items-center justify-between rounded-xl border px-4 py-3 text-sm ${feedback.tone === 'green'
+            ? 'border-emerald-200 bg-emerald-50 text-[#14532D]'
+            : 'border-red-200 bg-red-50 text-[#991B1B]'
+            }`}
         >
           <span>{feedback.text}</span>
           <button type="button" onClick={() => setFeedback(null)} className="text-xs underline">
@@ -444,133 +361,9 @@ export function SettingsView() {
         </div>
       ) : null}
 
-      {tab === 'users' ? (
-        <div className="overflow-hidden rounded-xl border border-[#E2E8E4] bg-white">
-          <div className="border-b border-[#E2E8E4] px-5 py-4">
-            <h2 className="font-display text-base font-semibold text-[#0F172A]">
-              Users, Role Provisioning & Admin Impersonation
-            </h2>
-            <p className="text-xs text-[#64748B]">
-              Admin and manager privileges are strictly controlled server-side; never trusted from client claims
-            </p>
-          </div>
-          {usersQuery.isLoading ? (
-            <div className="p-5">
-              <LoadingSkeleton rows={4} />
-            </div>
-          ) : usersQuery.isError ? (
-            <div className="p-5">
-              <ErrorState
-                message={(usersQuery.error as Error).message}
-                onRetry={() => usersQuery.refetch()}
-              />
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-[#E2E8E4] bg-[#F7F9F8] text-xs font-medium text-[#475569]">
-                  <tr>
-                    <th className="px-5 py-3">User</th>
-                    <th className="px-5 py-3">Role</th>
-                    <th className="px-5 py-3">Status</th>
-                    <th className="px-5 py-3 text-right">Actions</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#E2E8E4]">
-                  {(usersQuery.data || []).map((u) => (
-                    <tr key={u.id}>
-                      <td className="px-5 py-3">
-                        <div className="font-medium text-[#0F172A]">{u.name}</div>
-                        <div className="font-mono text-xs text-[#64748B]">{u.email}</div>
-                      </td>
-                      <td className="px-5 py-3">
-                        {isAdmin ? (
-                          <select
-                            aria-label={`Role for ${u.name}`}
-                            value={u.role}
-                            onChange={(e) => {
-                              const nextRole = e.target.value as UserRole;
-                              if (nextRole !== u.role) {
-                                setPendingTx({
-                                  kind: 'role',
-                                  id: u.id,
-                                  userName: u.name,
-                                  currentRole: u.role,
-                                  nextRole,
-                                });
-                              }
-                            }}
-                            className="rounded border border-[#CBD5E1] bg-white px-2.5 py-1 text-xs capitalize"
-                          >
-                            <option value="admin">admin</option>
-                            <option value="manager">manager</option>
-                            <option value="cashier">cashier</option>
-                            <option value="shareholder">shareholder</option>
-                          </select>
-                        ) : (
-                          <span className="text-xs capitalize text-[#334155]">{u.role}</span>
-                        )}
-                      </td>
-                      <td className="px-5 py-3">
-                        <StatusLabel
-                          tone={u.account_status === 'active' ? 'green' : 'red'}
-                          label={u.account_status}
-                        />
-                      </td>
-                      <td className="px-5 py-3 text-right">
-                        {isAdmin && u.id !== session?.user.id ? (
-                          <div className="inline-flex items-center gap-2">
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPendingTx({
-                                  kind: 'impersonate',
-                                  id: u.id,
-                                  userName: u.name,
-                                  email: u.email,
-                                  role: u.role,
-                                })
-                              }
-                              className="inline-flex items-center gap-1 rounded border border-[#CBD5E1] px-2.5 py-1 text-xs font-medium text-[#334155] hover:border-[#15803D] hover:text-[#15803D]"
-                            >
-                              <UserCog className="h-3.5 w-3.5" />
-                              Impersonate
-                            </button>
-                            <button type="button" onClick={() => setSecurityUserId(u.id)}
-                              className="rounded border border-[#CBD5E1] px-2.5 py-1 text-xs font-medium text-[#334155] hover:bg-[#F7F9F8]">
-                              Security
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPendingTx({
-                                  kind: 'status',
-                                  id: u.id,
-                                  userName: u.name,
-                                  nextStatus: u.account_status === 'active' ? 'disabled' : 'active',
-                                })
-                              }
-                              className="rounded border border-[#CBD5E1] px-2.5 py-1 text-xs font-medium text-[#334155] hover:bg-[#F7F9F8]"
-                            >
-                              {u.account_status === 'active' ? 'Disable' : 'Enable'}
-                            </button>
-                          </div>
-                        ) : (
-                          <span className="text-xs text-[#94A3B8]">Current Session</span>
-                        )}
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-            </div>
-          )}
-        </div>
-      ) : null}
+      {tab === 'users' && isAdmin ? <UsersManagementPanel /> : null}
 
-      {tab === 'users' && isAdmin && usersQuery.data?.filter((user) => user.id === securityUserId).map((user) => (
-        <UserSecurityPanel key={user.id} user={user} onClose={() => setSecurityUserId(null)} />
-      ))}
+      {tab === 'site' && isAdmin ? <SiteSettingsPanel /> : null}
 
       {tab === 'policy' ? (
         <form
@@ -740,177 +533,224 @@ export function SettingsView() {
         </div>
       ) : null}
 
-      {tab === 'audit' ? (
-        <div className="overflow-hidden rounded-xl border border-[#E2E8E4] bg-white">
-          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8E4] px-5 py-4">
-            <div>
-              <h2 className="font-display text-base font-semibold text-[#0F172A]">
-                System Audit Trail & Compliance Logs
-              </h2>
-              <p className="text-xs text-[#64748B]">
-                Searchable write-once ledger of authentication, catalog imports, loan transitions, and admin actions
-              </p>
-            </div>
-            <div className="flex flex-wrap items-center gap-2">
-              <button type="button" onClick={() => void handleExportAudit('xlsx')} disabled={!auditQuery.data?.length}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-medium text-[#0F172A] hover:border-[#15803D] disabled:opacity-50">
-                <FileSpreadsheet className="h-3.5 w-3.5 text-[#15803D]" aria-hidden="true" /> Export Excel
-              </button>
+      {tab === 'audit' && isAdmin ? (
+        <div className="space-y-4">
+          <div className="inline-flex rounded-lg border border-[#E2E8E4] bg-white p-1">
+            {(
+              [
+                { id: 'audit', label: 'Audit & Auth Trail' },
+                { id: 'errors', label: 'Error Logs (Stack Traces)' },
+                { id: 'access', label: 'Access & Feature Logs' },
+              ] as const
+            ).map((sub) => (
               <button
+                key={sub.id}
                 type="button"
-                onClick={() => void handleExportAudit('csv')}
-                disabled={!auditQuery.data || auditQuery.data.length === 0}
-                className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-medium text-[#0F172A] hover:border-[#15803D] disabled:opacity-50"
+                onClick={() => setLogSubTab(sub.id)}
+                className={`rounded-md px-3 py-1.5 text-xs font-medium ${logSubTab === sub.id ? 'bg-[#0F172A] text-white' : 'text-[#475569] hover:text-[#0F172A]'
+                  }`}
               >
-                <FileSpreadsheet className="h-3.5 w-3.5 text-[#15803D]" />
-                Export CSV
+                {sub.label}
               </button>
-              <button
-                type="button"
-                onClick={() => void handleExportAudit('pdf')}
-                disabled={!auditQuery.data || auditQuery.data.length === 0}
-                className="inline-flex items-center gap-1.5 rounded-lg bg-[#15803D] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#166534] disabled:opacity-50"
-              >
-                <Download className="h-3.5 w-3.5" />
-                Export PDF
-              </button>
-            </div>
+            ))}
           </div>
 
-          <div className="grid grid-cols-1 gap-3 border-b border-[#E2E8E4] bg-[#F7F9F8] px-5 py-3 sm:grid-cols-2">
-            <div className="relative">
-              <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]" />
-              <input
-                type="search"
-                aria-label="Search audit logs"
-                value={auditSearch}
-                onChange={(e) => setAuditSearch(e.target.value)}
-                placeholder="Search actor, action, entity type, or ID..."
-                className="w-full rounded-lg border border-[#CBD5E1] bg-white py-1.5 pl-8 pr-3 text-xs"
-              />
-            </div>
-            <div>
-              <select
-                aria-label="Filter by audit event prefix"
-                value={auditActionFilter}
-                onChange={(e) => setAuditActionFilter(e.target.value)}
-                className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs text-[#0F172A]"
-              >
-                <option value="">All Event Categories</option>
-                <option value="product">Products & Bulk Imports</option>
-                <option value="loan">Loan Lifecycle & Payments</option>
-                <option value="sale">POS Sales & Fulfillments</option>
-                <option value="shareholder">Shareholder Verification</option>
-                <option value="user">User Accounts & Roles</option>
-                <option value="system">Backups & System Events</option>
-                <option value="settings">Policy Settings</option>
-                <option value="admin">Admin Impersonation</option>
-                <option value="auth.">Sign-in and Sign-out</option>
-                <option value="auth.suspicious_activity">Suspicious Activity</option>
-              </select>
-            </div>
-            <label className="grid gap-1 text-xs font-medium text-[#475569]">
-              Date from (UTC)
-              <input type="date" value={auditAfter} max={auditBefore || undefined} onChange={(event) => setAuditAfter(event.target.value)} className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-[#0F172A]" />
-            </label>
-            <label className="grid gap-1 text-xs font-medium text-[#475569]">
-              Date to (UTC)
-              <input type="date" value={auditBefore} min={auditAfter || undefined} onChange={(event) => setAuditBefore(event.target.value)} className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-[#0F172A]" />
-            </label>
-            <select aria-label="Audit archive" value={auditScope} onChange={(event) => setAuditScope(event.target.value)} className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs text-[#0F172A]">
-              <option value="active">Current records</option>
-              <option value="archived">Archived records</option>
-              <option value="all">All records</option>
-            </select>
-          </div>
+          {logSubTab === 'errors' ? <ErrorLogsPanel /> : null}
+          {logSubTab === 'access' ? <AccessLogsPanel /> : null}
 
-          {auditQuery.isLoading ? (
-            <div className="p-5">
-              <LoadingSkeleton rows={5} />
-            </div>
-          ) : auditQuery.isError ? (
-            <div className="p-5">
-              <ErrorState
-                message={(auditQuery.error as Error).message}
-                onRetry={() => auditQuery.refetch()}
-              />
-            </div>
-          ) : (auditQuery.data || []).length === 0 ? (
-            <div className="p-5">
-              <EmptyState
-                title="No matching audit records"
-                description="Adjust your search query or event category filter to inspect system audit trails."
-              />
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-xs">
-                <thead className="border-b border-[#E2E8E4] bg-[#F7F9F8] text-[#475569]">
-                  <tr>
-                    <th className="px-5 py-3">Action</th>
-                    <th className="px-5 py-3">Actor</th>
-                    <th className="px-5 py-3">Entity</th>
-                    <th className="px-5 py-3">Timestamp</th>
-                    <th className="px-5 py-3 text-right">Details</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#E2E8E4]">
-                  {(auditQuery.data || []).map((log) => {
-                    const isExpanded = expandedAuditId === log.id;
-                    return (
-                      <Fragment key={log.id}>
-                        <tr className="hover:bg-[#F7F9F8]">
-                          <td className="px-5 py-3 font-mono font-medium text-[#0F172A]">{log.action}</td>
-                          <td className="px-5 py-3 text-[#334155]">{log.actor_name}</td>
-                          <td className="px-5 py-3 font-mono text-[#64748B]">
-                            {log.entity_type} · {log.entity_id}
-                          </td>
-                          <td className="px-5 py-3 font-mono text-[#64748B] tabular-nums">
-                            {formatDateTime(log.created_at)}
-                          </td>
-                          <td className="px-5 py-3 text-right">
-                            <button
-                              type="button"
-                              onClick={() => setExpandedAuditId(isExpanded ? null : log.id)}
-                              className="inline-flex items-center gap-1 rounded border border-[#CBD5E1] px-2 py-1 text-[11px] font-medium text-[#334155] hover:border-[#15803D] hover:text-[#15803D]"
-                            >
-                              {isExpanded ? (
-                                <>
-                                  Hide <ChevronUp className="h-3 w-3" />
-                                </>
-                              ) : (
-                                <>
-                                  Inspect <ChevronDown className="h-3 w-3" />
-                                </>
-                              )}
-                            </button>
-                          </td>
-                        </tr>
-                        {isExpanded ? (
-                          <tr className="bg-[#F7F9F8]">
-                            <td colSpan={5} className="px-5 py-3">
-                              <div className="rounded-lg border border-[#E2E8E4] bg-white p-3">
-                                <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-[#64748B]">
-                                  Recorded Metadata Payload ({log.id})
+          {logSubTab === 'audit' ? (
+            <div className="overflow-hidden rounded-xl border border-[#E2E8E4] bg-white">
+              <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8E4] px-5 py-4">
+                <div>
+                  <h2 className="font-display text-base font-semibold text-[#0F172A]">
+                    System Audit Trail & Compliance Logs
+                  </h2>
+                  <p className="text-xs text-[#64748B]">
+                    Searchable write-once ledger of authentication, CRUD diffs, imports, and suspicious activity indicators
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center gap-2">
+                  <button type="button" onClick={() => void handleExportAudit('xlsx')} disabled={!auditQuery.data?.length}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-medium text-[#0F172A] hover:border-[#15803D] disabled:opacity-50">
+                    <FileSpreadsheet className="h-3.5 w-3.5 text-[#15803D]" aria-hidden="true" /> Export Excel
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleExportAudit('csv')}
+                    disabled={!auditQuery.data || auditQuery.data.length === 0}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-medium text-[#0F172A] hover:border-[#15803D] disabled:opacity-50"
+                  >
+                    <FileSpreadsheet className="h-3.5 w-3.5 text-[#15803D]" />
+                    Export CSV
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleExportAudit('json')}
+                    disabled={!auditQuery.data || auditQuery.data.length === 0}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-medium text-[#0F172A] hover:border-[#15803D] disabled:opacity-50"
+                  >
+                    Export JSON
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => void handleExportAudit('pdf')}
+                    disabled={!auditQuery.data || auditQuery.data.length === 0}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#15803D] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#166534] disabled:opacity-50"
+                  >
+                    <Download className="h-3.5 w-3.5" />
+                    Export PDF
+                  </button>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-3 border-b border-[#E2E8E4] bg-[#F7F9F8] px-5 py-3 sm:grid-cols-2">
+                <div className="relative">
+                  <Search className="pointer-events-none absolute left-3 top-1/2 h-3.5 w-3.5 -translate-y-1/2 text-[#64748B]" />
+                  <input
+                    type="search"
+                    aria-label="Search audit logs"
+                    value={auditSearch}
+                    onChange={(e) => setAuditSearch(e.target.value)}
+                    placeholder="Search actor, action, entity type, or ID..."
+                    className="w-full rounded-lg border border-[#CBD5E1] bg-white py-1.5 pl-8 pr-3 text-xs"
+                  />
+                </div>
+                <div>
+                  <select
+                    aria-label="Filter by audit event prefix"
+                    value={auditActionFilter}
+                    onChange={(e) => setAuditActionFilter(e.target.value)}
+                    className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs text-[#0F172A]"
+                  >
+                    <option value="">All Event Categories</option>
+                    <option value="product">Products & Bulk Imports</option>
+                    <option value="loan">Loan Lifecycle & Payments</option>
+                    <option value="sale">POS Sales & Fulfillments</option>
+                    <option value="shareholder">Shareholder Verification</option>
+                    <option value="user">User Accounts & Roles</option>
+                    <option value="system">Backups & System Events</option>
+                    <option value="settings">Policy Settings</option>
+                    <option value="admin">Admin Impersonation</option>
+                    <option value="auth.">Sign-in and Sign-out</option>
+                    <option value="auth.suspicious_activity">Suspicious Activity</option>
+                  </select>
+                </div>
+                <label className="grid gap-1 text-xs font-medium text-[#475569]">
+                  Date from (UTC)
+                  <input type="date" value={auditAfter} max={auditBefore || undefined} onChange={(event) => setAuditAfter(event.target.value)} className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-[#0F172A]" />
+                </label>
+                <label className="grid gap-1 text-xs font-medium text-[#475569]">
+                  Date to (UTC)
+                  <input type="date" value={auditBefore} min={auditAfter || undefined} onChange={(event) => setAuditBefore(event.target.value)} className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-[#0F172A]" />
+                </label>
+                <select aria-label="Audit archive" value={auditScope} onChange={(event) => setAuditScope(event.target.value)} className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs text-[#0F172A]">
+                  <option value="active">Current records</option>
+                  <option value="archived">Archived records</option>
+                  <option value="all">All records</option>
+                </select>
+              </div>
+
+              {auditQuery.isLoading ? (
+                <div className="p-5">
+                  <LoadingSkeleton rows={5} />
+                </div>
+              ) : auditQuery.isError ? (
+                <div className="p-5">
+                  <ErrorState
+                    message={(auditQuery.error as Error).message}
+                    onRetry={() => auditQuery.refetch()}
+                  />
+                </div>
+              ) : (auditQuery.data || []).length === 0 ? (
+                <div className="p-5">
+                  <EmptyState
+                    title="No matching audit records"
+                    description="Adjust your search query or event category filter to inspect system audit trails."
+                  />
+                </div>
+              ) : (
+                <div className="overflow-x-auto">
+                  <table className="w-full text-left text-xs">
+                    <thead className="border-b border-[#E2E8E4] bg-[#F7F9F8] text-[#475569]">
+                      <tr>
+                        <th className="px-5 py-3">Action</th>
+                        <th className="px-5 py-3">Actor</th>
+                        <th className="px-5 py-3">Entity</th>
+                        <th className="px-5 py-3">Timestamp</th>
+                        <th className="px-5 py-3 text-right">Details</th>
+                      </tr>
+                    </thead>
+                    <tbody className="divide-y divide-[#E2E8E4]">
+                      {(auditQuery.data || []).map((log) => {
+                        const isExpanded = expandedAuditId === log.id;
+                        const isSuspicious =
+                          log.action.includes('suspicious') ||
+                          log.action.includes('password_failed') ||
+                          log.action.includes('backup_failed');
+                        return (
+                          <Fragment key={log.id}>
+                            <tr className={isSuspicious ? 'bg-red-50/70 hover:bg-red-50' : 'hover:bg-[#F7F9F8]'}>
+                              <td className="px-5 py-3 font-mono font-medium text-[#0F172A]">
+                                <div className="flex items-center gap-1.5">
+                                  {isSuspicious ? (
+                                    <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-[#DC2626]" aria-label="Suspicious activity" />
+                                  ) : null}
+                                  <span>{log.action}</span>
+                                  {isSuspicious ? <StatusLabel tone="red" label="Alert" /> : null}
                                 </div>
-                                <pre className="overflow-x-auto font-mono text-[11px] text-[#0F172A]">
-                                  {JSON.stringify(log.metadata || {}, null, 2)}
-                                </pre>
-                              </div>
-                            </td>
-                          </tr>
-                        ) : null}
-                      </Fragment>
-                    );
-                  })}
-                </tbody>
-              </table>
+                              </td>
+                              <td className="px-5 py-3 text-[#334155]">{log.actor_name}</td>
+                              <td className="px-5 py-3 font-mono text-[#64748B]">
+                                {log.entity_type} · {log.entity_id}
+                              </td>
+                              <td className="px-5 py-3 font-mono text-[#64748B] tabular-nums">
+                                {formatDateTime(log.created_at)}
+                              </td>
+                              <td className="px-5 py-3 text-right">
+                                <button
+                                  type="button"
+                                  onClick={() => setExpandedAuditId(isExpanded ? null : log.id)}
+                                  className="inline-flex items-center gap-1 rounded border border-[#CBD5E1] px-2 py-1 text-[11px] font-medium text-[#334155] hover:border-[#15803D] hover:text-[#15803D]"
+                                >
+                                  {isExpanded ? (
+                                    <>
+                                      Hide <ChevronUp className="h-3 w-3" />
+                                    </>
+                                  ) : (
+                                    <>
+                                      Inspect <ChevronDown className="h-3 w-3" />
+                                    </>
+                                  )}
+                                </button>
+                              </td>
+                            </tr>
+                            {isExpanded ? (
+                              <tr className="bg-[#F7F9F8]">
+                                <td colSpan={5} className="px-5 py-3">
+                                  <div className="rounded-lg border border-[#E2E8E4] bg-white p-3">
+                                    <div className="mb-1 text-[11px] font-semibold uppercase tracking-wide text-[#64748B]">
+                                      Recorded Metadata Payload ({log.id})
+                                    </div>
+                                    <pre className="overflow-x-auto font-mono text-[11px] text-[#0F172A]">
+                                      {JSON.stringify(log.metadata || {}, null, 2)}
+                                    </pre>
+                                  </div>
+                                </td>
+                              </tr>
+                            ) : null}
+                          </Fragment>
+                        );
+                      })}
+                    </tbody>
+                  </table>
+                </div>
+              )}
             </div>
-          )}
+          ) : null}
         </div>
       ) : null}
 
-      {tab === 'data' ? (
+      {tab === 'data' && isAdmin ? (
         <div className="space-y-5">
           {governanceQuery.isLoading ? (
             <LoadingSkeleton rows={5} />
@@ -955,14 +795,18 @@ export function SettingsView() {
                   <div className="mt-1 font-mono text-xl font-semibold text-[#0F172A] tabular-nums">
                     {Math.max(1, Math.round(governanceQuery.data.system_health.database_size_bytes / 1024))} KB
                   </div>
-                  <div className="mt-1 text-[11px] text-[#64748B]">SQLite WAL Storage</div>
+                  <div className="mt-1 text-[11px] text-[#64748B]">PostgreSQL Storage</div>
                 </div>
                 <div className="rounded-xl border border-[#E2E8E4] bg-white p-4">
                   <div className="text-xs text-[#64748B]">Retention Policy</div>
                   <div className="mt-1 text-sm font-semibold text-[#0F172A]">
                     {governanceQuery.data.system_health.retention_policy}
                   </div>
-                  <div className="mt-1 text-[11px] text-[#64748B]">Local encrypted snapshots</div>
+                  <div className="mt-1 text-[11px] text-[#64748B]">
+                    {governanceQuery.data.system_health.cloud_storage?.configured
+                      ? `Cloudflare R2 (${governanceQuery.data.system_health.cloud_storage.bucket}) + Local`
+                      : `Local snapshots · R2 bucket "${governanceQuery.data.system_health.cloud_storage?.bucket || 'argivit-backups'}" ${governanceQuery.data.system_health.cloud_storage?.has_credentials ? 'ready' : 'needs .env keys'}`}
+                  </div>
                 </div>
                 <div className="rounded-xl border border-[#E2E8E4] bg-white p-4">
                   <div className="text-xs text-[#64748B]">Catalog & Sales Records</div>
@@ -1209,10 +1053,7 @@ export function SettingsView() {
         isPending={
           saveSettingsMutation.isPending ||
           triggerBackupMutation.isPending ||
-          resolveConflictMutation.isPending ||
-          statusMutation.isPending ||
-          roleMutation.isPending ||
-          impersonateMutation.isPending
+          resolveConflictMutation.isPending
         }
         onCancel={() => setPendingTx(null)}
         onConfirm={() => confirmConfig?.onConfirm()}

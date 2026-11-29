@@ -43,6 +43,12 @@ interface EmailChallenge {
   expires_in: number;
 }
 
+interface CaptchaChallenge {
+  challenge_token: string;
+  prompt: string;
+  expires_in: number;
+}
+
 export function AuthScreen({
   portal = 'online-shop',
   onBackToPortal,
@@ -61,14 +67,18 @@ export function AuthScreen({
   const [recovering, setRecovering] = useState(false);
   const [firstName, setFirstName] = useState('');
   const [lastName, setLastName] = useState('');
+  const [countryCode, setCountryCode] = useState('+63');
   const [contactNumber, setContactNumber] = useState('');
   const [address, setAddress] = useState('');
   const [loading, setLoading] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
+  const [touchedErrors, setTouchedErrors] = useState<Record<string, string>>({});
   const [demoEmails, setDemoEmails] = useState<string[]>([]);
   const [challenge, setChallenge] = useState<EmailChallenge | null>(null);
   const [code, setCode] = useState('');
+  const [captcha, setCaptcha] = useState<CaptchaChallenge | null>(null);
+  const [captchaAnswer, setCaptchaAnswer] = useState('');
   const demoAccounts = DEMO_ACCOUNTS.filter((account) => demoEmails.includes(account.email));
 
   useEffect(() => {
@@ -86,9 +96,56 @@ export function AuthScreen({
     };
   }, []);
 
+  function validateField(field: string, value: string) {
+    let msg = '';
+    if (field === 'email') {
+      if (!value.trim()) msg = 'Email address is required.';
+      else if (!/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(value.trim())) msg = 'Enter a valid email address.';
+    } else if (field === 'password') {
+      if (!value) msg = 'Password is required.';
+      else if (mode === 'register') {
+        if (value.length < 8) msg = 'Password must be at least 8 characters.';
+        else if (!/[A-Z]/.test(value) || !/[a-z]/.test(value) || !/[0-9]/.test(value) || !/[^A-Za-z0-9]/.test(value)) {
+          msg = 'Include uppercase, lowercase, number, and symbol.';
+        }
+      }
+    } else if (field === 'first_name' && !value.trim()) {
+      msg = 'First name is required.';
+    } else if (field === 'last_name' && !value.trim()) {
+      msg = 'Last name is required.';
+    }
+    setTouchedErrors((prev) => ({ ...prev, [field]: msg }));
+  }
+
+  function formatPhoneInput(raw: string): string {
+    const digits = raw.replace(/\D/g, '').slice(0, 10);
+    if (digits.length <= 3) return digits;
+    if (digits.length <= 6) return `${digits.slice(0, 3)} ${digits.slice(3)}`;
+    return `${digits.slice(0, 3)} ${digits.slice(3, 6)} ${digits.slice(6)}`;
+  }
+
+  async function refreshCaptcha() {
+    try {
+      const res = await apiRequest<CaptchaChallenge>('/auth/captcha');
+      setCaptcha(res.data);
+      setCaptchaAnswer('');
+    } catch {
+      // Keep existing challenge if offline
+    }
+  }
+
   function showError(error: unknown) {
     setErrorMsg(error instanceof Error ? error.message : 'Authentication failed. Please retry.');
-    setFieldErrors(error instanceof ApiError ? error.errors ?? {} : {});
+    if (error instanceof ApiError) {
+      setFieldErrors(error.errors ?? {});
+      const payload = error.data as { captcha_required?: boolean; captcha?: CaptchaChallenge } | null | undefined;
+      if (payload?.captcha_required && payload.captcha) {
+        setCaptcha(payload.captcha);
+        setCaptchaAnswer('');
+      }
+    } else {
+      setFieldErrors({});
+    }
   }
 
   function completePasswordStep(result: AuthSession | EmailChallenge, targetEmail: string) {
@@ -126,8 +183,15 @@ export function AuthScreen({
     try {
       const res = await apiRequest<AuthSession | EmailChallenge>('/auth/login', {
         method: 'POST',
-        body: JSON.stringify({ email: targetEmail, password: targetPassword, remember: desktopRegister || remember }),
+        body: JSON.stringify({
+          email: targetEmail,
+          password: targetPassword,
+          remember: desktopRegister || remember,
+          ...(captcha ? { captcha_token: captcha.challenge_token, captcha_answer: captchaAnswer.trim() } : {}),
+        }),
       });
+      setCaptcha(null);
+      setCaptchaAnswer('');
       completePasswordStep(res.data, targetEmail);
     } catch (err) {
       showError(err);
@@ -147,7 +211,8 @@ export function AuthScreen({
     setErrorMsg(null);
     setFieldErrors({});
     try {
-      const profile = { first_name: firstName, last_name: lastName, contact_number: contactNumber, address };
+      const fullContact = contactNumber.trim() ? `${countryCode} ${contactNumber.trim()}` : '';
+      const profile = { first_name: firstName, last_name: lastName, contact_number: fullContact, address };
       const res = await apiRequest<AuthSession | EmailChallenge>('/auth/register', {
         method: 'POST',
         body: JSON.stringify({ ...profile, email, password }),
@@ -295,75 +360,127 @@ export function AuthScreen({
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
                 <div>
                   <label htmlFor="reg-first" className="block text-xs font-medium text-[#334155]">
-                    First Name
+                    First Name <span className="text-[#DC2626]" aria-hidden="true">*</span>
                   </label>
                   <input
                     id="reg-first"
                     type="text"
                     required
+                    aria-required="true"
+                    aria-invalid={Boolean(touchedErrors.first_name || fieldErrors.first_name)}
                     value={firstName}
                     onChange={(e) => setFirstName(e.target.value)}
+                    onBlur={(e) => validateField('first_name', e.target.value)}
                     placeholder="Juan"
                     className="mt-1 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-sm focus:border-[#15803D] focus:outline-none focus:ring-2 focus:ring-[#15803D]/20"
                   />
-                  {fieldErrors.first_name ? (
-                    <p className="mt-1 text-xs text-[#DC2626]">{fieldErrors.first_name[0]}</p>
+                  {touchedErrors.first_name || fieldErrors.first_name ? (
+                    <p role="alert" className="mt-1 text-xs text-[#DC2626]">
+                      {fieldErrors.first_name?.[0] || touchedErrors.first_name}
+                    </p>
                   ) : null}
                 </div>
                 <div>
                   <label htmlFor="reg-last" className="block text-xs font-medium text-[#334155]">
-                    Last Name
+                    Last Name <span className="text-[#DC2626]" aria-hidden="true">*</span>
                   </label>
                   <input
                     id="reg-last"
                     type="text"
                     required
+                    aria-required="true"
+                    aria-invalid={Boolean(touchedErrors.last_name || fieldErrors.last_name)}
                     value={lastName}
                     onChange={(e) => setLastName(e.target.value)}
+                    onBlur={(e) => validateField('last_name', e.target.value)}
                     placeholder="Dela Cruz"
                     className="mt-1 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-sm focus:border-[#15803D] focus:outline-none focus:ring-2 focus:ring-[#15803D]/20"
                   />
+                  {touchedErrors.last_name || fieldErrors.last_name ? (
+                    <p role="alert" className="mt-1 text-xs text-[#DC2626]">
+                      {fieldErrors.last_name?.[0] || touchedErrors.last_name}
+                    </p>
+                  ) : null}
                 </div>
               </div>
             ) : null}
 
             <div>
               <label htmlFor="auth-email" className="block text-xs font-medium text-[#334155]">
-                Email Address
+                Email Address <span className="text-[#DC2626]" aria-hidden="true">*</span>
               </label>
               <input
                 id="auth-email"
                 type="email"
                 required
+                aria-required="true"
+                aria-invalid={Boolean(touchedErrors.email || fieldErrors.email)}
                 value={email}
                 onChange={(e) => setEmail(e.target.value)}
+                onBlur={(e) => validateField('email', e.target.value)}
                 placeholder="name@argivitstore.com"
                 className="mt-1 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-sm focus:border-[#15803D] focus:outline-none focus:ring-2 focus:ring-[#15803D]/20"
               />
-              {fieldErrors.email ? (
-                <p className="mt-1 text-xs text-[#DC2626]">{fieldErrors.email[0]}</p>
+              {touchedErrors.email || fieldErrors.email ? (
+                <p role="alert" className="mt-1 text-xs text-[#DC2626]">
+                  {fieldErrors.email?.[0] || touchedErrors.email}
+                </p>
               ) : null}
             </div>
 
             <div>
               <label htmlFor="auth-password" className="block text-xs font-medium text-[#334155]">
-                Password
+                Password <span className="text-[#DC2626]" aria-hidden="true">*</span>
               </label>
               <input
                 id="auth-password"
                 type="password"
                 minLength={mode === 'register' ? 8 : undefined}
                 required
+                aria-required="true"
+                aria-invalid={Boolean(touchedErrors.password || fieldErrors.password)}
                 value={password}
                 onChange={(e) => setPassword(e.target.value)}
+                onBlur={(e) => validateField('password', e.target.value)}
                 placeholder="Enter password"
                 className="mt-1 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-sm focus:border-[#15803D] focus:outline-none focus:ring-2 focus:ring-[#15803D]/20"
               />
               {mode === 'register' && <p className="mt-1 text-xs text-slate-600">Use at least eight characters with uppercase and lowercase letters, a number, and a symbol.</p>}
-              {fieldErrors.password ? (
-                <p className="mt-1 text-xs text-[#DC2626]">{fieldErrors.password[0]}</p>
+              {touchedErrors.password || fieldErrors.password ? (
+                <p role="alert" className="mt-1 text-xs text-[#DC2626]">
+                  {fieldErrors.password?.[0] || touchedErrors.password}
+                </p>
               ) : null}
             </div>
+
+            {mode === 'login' && captcha ? (
+              <div className="rounded-xl border border-amber-300 bg-amber-50 p-3.5 space-y-2">
+                <div className="flex items-center justify-between text-xs font-semibold text-[#92400E]">
+                  <span>{captcha.prompt}</span>
+                  <button
+                    type="button"
+                    onClick={() => void refreshCaptcha()}
+                    className="text-[11px] underline hover:text-[#78350F]"
+                  >
+                    New challenge
+                  </button>
+                </div>
+                <input
+                  id="auth-captcha"
+                  type="text"
+                  inputMode="numeric"
+                  required
+                  aria-label="CAPTCHA security answer"
+                  value={captchaAnswer}
+                  onChange={(e) => setCaptchaAnswer(e.target.value.replace(/[^0-9-]/g, ''))}
+                  placeholder="Enter numeric answer"
+                  className="w-full rounded-lg border border-amber-300 bg-white px-3 py-2 font-mono text-sm focus:border-[#15803D] focus:outline-none"
+                />
+                {fieldErrors.captcha ? (
+                  <p role="alert" className="text-xs text-[#DC2626]">{fieldErrors.captcha[0]}</p>
+                ) : null}
+              </div>
+            ) : null}
 
             {mode === 'register' ? (
               <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
@@ -371,14 +488,27 @@ export function AuthScreen({
                   <label htmlFor="reg-contact" className="block text-xs font-medium text-[#334155]">
                     Contact Number
                   </label>
-                  <input
-                    id="reg-contact"
-                    type="text"
-                    value={contactNumber}
-                    onChange={(e) => setContactNumber(e.target.value)}
-                    placeholder="+63 917 000 0000"
-                    className="mt-1 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-sm focus:border-[#15803D] focus:outline-none focus:ring-2 focus:ring-[#15803D]/20"
-                  />
+                  <div className="mt-1 flex gap-1.5">
+                    <select
+                      aria-label="Country code"
+                      value={countryCode}
+                      onChange={(e) => setCountryCode(e.target.value)}
+                      className="rounded-lg border border-[#CBD5E1] bg-white px-2 py-2 text-xs font-mono"
+                    >
+                      <option value="+63">+63 (PH)</option>
+                      <option value="+1">+1 (US)</option>
+                      <option value="+65">+65 (SG)</option>
+                      <option value="+44">+44 (UK)</option>
+                    </select>
+                    <input
+                      id="reg-contact"
+                      type="tel"
+                      value={contactNumber}
+                      onChange={(e) => setContactNumber(formatPhoneInput(e.target.value))}
+                      placeholder="917 000 0000"
+                      className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 font-mono text-sm focus:border-[#15803D] focus:outline-none focus:ring-2 focus:ring-[#15803D]/20"
+                    />
+                  </div>
                 </div>
                 <div>
                   <label htmlFor="reg-address" className="block text-xs font-medium text-[#334155]">

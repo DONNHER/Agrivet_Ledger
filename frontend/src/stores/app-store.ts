@@ -74,7 +74,7 @@ export interface WorkspaceSubTabs {
   orders: 'all' | 'confirmed' | 'fulfilled' | 'cancelled';
   inventory: 'balances' | 'movements' | 'receipt' | 'adjust' | 'create' | 'import-export';
   loans: 'overview' | 'history';
-  settings: 'users' | 'policy' | 'sync' | 'audit' | 'data';
+  settings: 'users' | 'site' | 'policy' | 'sync' | 'audit' | 'data';
 }
 
 const DEFAULT_SUB_TABS: WorkspaceSubTabs = {

@@ -107,6 +107,300 @@ final class ReportsController
         return Api::ok('Export logged.', ['id' => $id, 'created_at' => $now], null, 201);
     }
 
+    public function userActivity(Request $request): JsonResponse
+    {
+        $input = $request->validate([
+            'start' => 'sometimes|date_format:Y-m-d',
+            'end' => 'sometimes|date_format:Y-m-d',
+            'role' => 'sometimes|nullable|in:admin,manager,cashier,shareholder',
+            'action' => 'sometimes|nullable|string|max:100',
+        ]);
+        $start = ($input['start'] ?? now('UTC')->subDays(30)->toDateString()).'T00:00:00.000Z';
+        $end = ($input['end'] ?? now('UTC')->toDateString()).'T23:59:59.999Z';
+
+        $query = DB::table('audit_logs as a')
+            ->leftJoin('users as u', 'u.id', '=', 'a.actor_id')
+            ->where('a.created_at', '>=', $start)
+            ->where('a.created_at', '<=', $end);
+
+        if (!empty($input['role'])) {
+            $query->where('u.role', $input['role']);
+        }
+        if (!empty($input['action'])) {
+            $query->whereRaw('lower(a.action) LIKE ?', ['%'.mb_strtolower(trim($input['action'])).'%']);
+        }
+
+        $rows = $query->orderByDesc('a.created_at')->limit(300)->get([
+            'a.id', 'a.actor_id', 'a.actor_name', 'u.role as actor_role',
+            'a.action', 'a.entity_type', 'a.entity_id', 'a.created_at',
+        ]);
+
+        $byRole = [];
+        $byAction = [];
+        foreach ($rows as $row) {
+            $r = $row->actor_role ?? 'system';
+            $byRole[$r] = ($byRole[$r] ?? 0) + 1;
+            $prefix = explode('.', (string) $row->action)[0];
+            $byAction[$prefix] = ($byAction[$prefix] ?? 0) + 1;
+        }
+
+        return Api::ok('User activity report generated.', [
+            'start' => substr($start, 0, 10),
+            'end' => substr($end, 0, 10),
+            'total_events' => $rows->count(),
+            'by_role' => array_map(static fn ($k, $v) => ['role' => $k, 'count' => $v], array_keys($byRole), $byRole),
+            'by_category' => array_map(static fn ($k, $v) => ['category' => $k, 'count' => $v], array_keys($byAction), $byAction),
+            'rows' => $rows,
+        ]);
+    }
+
+    public function systemUsage(Request $request): JsonResponse
+    {
+        $period = $request->query('period', 'monthly');
+        if (!in_array($period, ['monthly', 'quarterly', 'yearly'], true)) {
+            $period = 'monthly';
+        }
+        $now = \Carbon\CarbonImmutable::now('UTC');
+        $start = match ($period) {
+            'quarterly' => $now->subMonths(3)->startOfDay(),
+            'yearly' => $now->subYear()->startOfDay(),
+            default => $now->subDays(29)->startOfDay(),
+        };
+        $startIso = $start->format('Y-m-d\TH:i:s.v\Z');
+        $bucketLen = $period === 'yearly' ? 7 : 10; // YYYY-MM or YYYY-MM-DD
+
+        $accessBuckets = Sql::all(
+            "SELECT substr(created_at, 1, {$bucketLen}) AS bucket, COUNT(*) AS requests, COUNT(DISTINCT user_id) AS active_users, ROUND(AVG(duration_ms), 1) AS avg_latency_ms FROM access_logs WHERE created_at >= ? GROUP BY substr(created_at, 1, {$bucketLen}) ORDER BY bucket ASC",
+            [$startIso]
+        );
+        $errorBuckets = Sql::all(
+            "SELECT substr(created_at, 1, {$bucketLen}) AS bucket, COUNT(*) AS errors FROM error_logs WHERE created_at >= ? GROUP BY substr(created_at, 1, {$bucketLen}) ORDER BY bucket ASC",
+            [$startIso]
+        );
+        $salesBuckets = Sql::all(
+            "SELECT substr(created_at, 1, {$bucketLen}) AS bucket, COUNT(*) AS sales_count, CAST(ROUND(CAST(COALESCE(SUM(total), 0) AS NUMERIC), 2) AS DOUBLE PRECISION) AS revenue FROM sales WHERE status <> 'returned' AND created_at >= ? GROUP BY substr(created_at, 1, {$bucketLen}) ORDER BY bucket ASC",
+            [$startIso]
+        );
+
+        $map = [];
+        foreach ($accessBuckets as $r) {
+            $b = (string) $r['bucket'];
+            $map[$b] = [
+                'bucket' => $b,
+                'requests' => (int) $r['requests'],
+                'active_users' => (int) $r['active_users'],
+                'avg_latency_ms' => (float) $r['avg_latency_ms'],
+                'errors' => 0,
+                'sales_count' => 0,
+                'revenue' => 0.0,
+            ];
+        }
+        foreach ($errorBuckets as $r) {
+            $b = (string) $r['bucket'];
+            $map[$b] ??= ['bucket' => $b, 'requests' => 0, 'active_users' => 0, 'avg_latency_ms' => 0.0, 'errors' => 0, 'sales_count' => 0, 'revenue' => 0.0];
+            $map[$b]['errors'] = (int) $r['errors'];
+        }
+        foreach ($salesBuckets as $r) {
+            $b = (string) $r['bucket'];
+            $map[$b] ??= ['bucket' => $b, 'requests' => 0, 'active_users' => 0, 'avg_latency_ms' => 0.0, 'errors' => 0, 'sales_count' => 0, 'revenue' => 0.0];
+            $map[$b]['sales_count'] = (int) $r['sales_count'];
+            $map[$b]['revenue'] = (float) $r['revenue'];
+        }
+        ksort($map);
+
+        $topModules = Sql::all(
+            'SELECT module, COUNT(*) AS hits FROM access_logs WHERE created_at >= ? GROUP BY module ORDER BY hits DESC LIMIT 10',
+            [$startIso]
+        );
+
+        return Api::ok('System usage statistics generated.', [
+            'period' => $period,
+            'start_iso' => $startIso,
+            'end_iso' => Api::now(),
+            'series' => array_values($map),
+            'top_modules' => $topModules,
+            'totals' => [
+                'total_requests' => array_sum(array_column($map, 'requests')),
+                'total_errors' => array_sum(array_column($map, 'errors')),
+                'total_sales' => array_sum(array_column($map, 'sales_count')),
+                'total_revenue' => round(array_sum(array_column($map, 'revenue')), 2),
+            ],
+        ]);
+    }
+
+    public function customReport(Request $request): JsonResponse
+    {
+        $input = $request->validate([
+            'dataset' => 'required|in:sales,loans,inventory,users,audit',
+            'start' => 'sometimes|nullable|date_format:Y-m-d',
+            'end' => 'sometimes|nullable|date_format:Y-m-d',
+            'status' => 'sometimes|nullable|string|max:40',
+            'category_id' => 'sometimes|nullable|string|max:64',
+            'role' => 'sometimes|nullable|string|max:32',
+        ]);
+        $actor = Api::actor($request);
+        if (in_array($input['dataset'], ['users', 'audit'], true) && ($actor['role'] ?? '') !== 'admin') {
+            return Api::fail('Only administrators can build reports on users or audit trails.', 403);
+        }
+
+        $startIso = !empty($input['start']) ? $input['start'].'T00:00:00.000Z' : null;
+        $endIso = !empty($input['end']) ? $input['end'].'T23:59:59.999Z' : null;
+
+        $rows = match ($input['dataset']) {
+            'sales' => (function () use ($startIso, $endIso, $input) {
+                $q = DB::table('sales as s')->leftJoin('users as u', 'u.id', '=', 's.cashier_id');
+                if ($startIso) {
+                    $q->where('s.created_at', '>=', $startIso);
+                }
+                if ($endIso) {
+                    $q->where('s.created_at', '<=', $endIso);
+                }
+                if (!empty($input['status'])) {
+                    $q->where('s.status', $input['status']);
+                }
+
+                return $q->orderByDesc('s.created_at')->limit(500)->get([
+                    's.sale_number', 'u.name as cashier_name', 's.payment_method', 's.source', 's.status', 's.total', 's.created_at',
+                ])->all();
+            })(),
+            'loans' => (function () use ($startIso, $endIso, $input) {
+                $q = DB::table('loans as l')->join('shareholder_profiles as sp', 'sp.id', '=', 'l.shareholder_id');
+                if ($startIso) {
+                    $q->where('l.created_at', '>=', $startIso);
+                }
+                if ($endIso) {
+                    $q->where('l.created_at', '<=', $endIso);
+                }
+                if (!empty($input['status'])) {
+                    $q->where('l.status', $input['status']);
+                }
+
+                return $q->orderByDesc('l.created_at')->limit(500)->get([
+                    'l.loan_number', 'sp.membership_number', 'l.principal', 'l.interest_amount', 'l.term_months', 'l.status', 'l.created_at',
+                ])->all();
+            })(),
+            'inventory' => (function () use ($input) {
+                $q = DB::table('products as p')
+                    ->join('categories as c', 'c.id', '=', 'p.category_id')
+                    ->leftJoin('inventory_balances as ib', 'ib.product_id', '=', 'p.id')
+                    ->whereNull('p.deleted_at');
+                if (!empty($input['status'])) {
+                    $q->where('p.status', $input['status']);
+                }
+                if (!empty($input['category_id'])) {
+                    $q->where('p.category_id', $input['category_id']);
+                }
+
+                return $q->orderBy('p.name')->limit(500)->get([
+                    'p.sku', 'p.name', 'c.name as category', 'p.cost_price', 'ib.quantity_base as stock_kg', 'p.status',
+                ])->all();
+            })(),
+            'users' => (function () use ($input) {
+                $q = DB::table('users')->whereNull('deleted_at');
+                if (!empty($input['role'])) {
+                    $q->where('role', $input['role']);
+                }
+                if (!empty($input['status'])) {
+                    $q->where('account_status', $input['status']);
+                }
+
+                return $q->orderByDesc('created_at')->limit(500)->get([
+                    'name', 'email', 'phone', 'role', 'account_status', 'last_active_at', 'created_at',
+                ])->all();
+            })(),
+            'audit' => (function () use ($startIso, $endIso) {
+                $q = DB::table('audit_logs');
+                if ($startIso) {
+                    $q->where('created_at', '>=', $startIso);
+                }
+                if ($endIso) {
+                    $q->where('created_at', '<=', $endIso);
+                }
+
+                return $q->orderByDesc('created_at')->limit(500)->get([
+                    'action', 'actor_name', 'entity_type', 'entity_id', 'created_at',
+                ])->all();
+            })(),
+        };
+
+        return Api::ok('Custom report generated.', [
+            'dataset' => $input['dataset'],
+            'row_count' => count($rows),
+            'rows' => $rows,
+        ]);
+    }
+
+    public function schedules(): JsonResponse
+    {
+        $rows = DB::table('scheduled_reports')->orderByDesc('created_at')->get()->map(static function (object $r): object {
+            $r->filters = json_decode((string) $r->filters_json, true) ?: [];
+            unset($r->filters_json);
+
+            return $r;
+        });
+
+        return Api::ok('Scheduled reports retrieved.', $rows);
+    }
+
+    public function createSchedule(Request $request): JsonResponse
+    {
+        $input = $request->validate([
+            'name' => 'required|string|min:2|max:120',
+            'report_type' => 'required|in:overview,pos,loans,user_activity,audit_trail,system_usage',
+            'frequency' => 'required|in:daily,weekly,monthly',
+            'format' => 'required|in:pdf,xlsx,csv,json',
+            'recipients' => 'required|string|max:500',
+            'filters' => 'sometimes|array',
+        ]);
+        $actor = Api::actor($request);
+        $id = Api::id('rsch');
+        $now = Api::now();
+        DB::table('scheduled_reports')->insert([
+            'id' => $id,
+            'name' => trim($input['name']),
+            'report_type' => $input['report_type'],
+            'frequency' => $input['frequency'],
+            'format' => $input['format'],
+            'recipients' => trim($input['recipients']),
+            'filters_json' => json_encode($input['filters'] ?? [], JSON_THROW_ON_ERROR),
+            'enabled' => true,
+            'created_by' => $actor['id'],
+            'created_at' => $now,
+        ]);
+        Api::audit($actor, 'report.schedule_created', 'scheduled_report', $id, [
+            'name' => trim($input['name']), 'frequency' => $input['frequency'], 'report_type' => $input['report_type'],
+        ]);
+
+        return Api::ok('Report schedule saved.', ['id' => $id], null, 201);
+    }
+
+    public function deleteSchedule(Request $request, string $id): JsonResponse
+    {
+        $deleted = DB::table('scheduled_reports')->where('id', $id)->delete();
+        if ($deleted === 0) {
+            return Api::fail('Scheduled report not found.', 404);
+        }
+        Api::audit(Api::actor($request), 'report.schedule_deleted', 'scheduled_report', $id);
+
+        return Api::ok('Report schedule removed.');
+    }
+
+    public function emailReport(Request $request): JsonResponse
+    {
+        $input = $request->validate([
+            'to' => 'required|email|max:254',
+            'subject' => 'required|string|min:2|max:160',
+            'summary' => 'required|string|min:5|max:8000',
+        ]);
+        $sent = \App\Support\NotificationInbox::emailUser($input['to'], $input['subject'], $input['summary']);
+        if (!$sent) {
+            return Api::fail('Could not send report email. Configure SMTP credentials in Site Settings or server .env.', 503);
+        }
+        Api::audit(Api::actor($request), 'report.emailed', 'report', 'email', ['to' => $input['to'], 'subject' => $input['subject']]);
+
+        return Api::ok('Report emailed to '.$input['to'].'.');
+    }
+
     private function range(string $period): array
     {
         $today = new DateTimeImmutable('now', new DateTimeZone('UTC'));

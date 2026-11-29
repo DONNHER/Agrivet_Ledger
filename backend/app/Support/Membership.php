@@ -2,6 +2,8 @@
 
 namespace App\Support;
 
+use Illuminate\Support\Facades\DB;
+
 class Membership
 {
     public const LAND_DOCUMENT_TYPES = ['original_land_paper', 'notarized_land_paper'];
@@ -27,6 +29,49 @@ class Membership
     public static function forUser(string $userId): ?array
     {
         return Sql::one('SELECT * FROM shareholder_profiles WHERE user_id = ?', [$userId]);
+    }
+
+    public static function ensureForShareholder(array $user): array
+    {
+        $existing = self::forUser($user['id']);
+        if ($existing !== null) {
+            return $existing;
+        }
+
+        return DB::transaction(function () use ($user): array {
+            $existing = self::forUser($user['id']);
+            if ($existing !== null) {
+                return $existing;
+            }
+
+            $now = Api::now();
+            $displayName = trim((string) ($user['name'] ?? ''));
+            $parts = preg_split('/\s+/', $displayName, 2) ?: [];
+            $firstName = trim((string) ($parts[0] ?? '')) ?: 'Member';
+            $lastName = trim((string) ($parts[1] ?? '')) ?: 'Account';
+            $shareholderId = Api::id('sh');
+            $membershipNumber = 'ARG-SH-'.strtoupper(bin2hex(random_bytes(4)));
+            $required = (float) (DB::table('share_capital_settings')->value('required_initial_capital') ?? 5000);
+
+            DB::table('shareholder_profiles')->insert([
+                'id' => $shareholderId,
+                'user_id' => $user['id'],
+                'membership_number' => $membershipNumber,
+                'first_name' => $firstName,
+                'last_name' => $lastName,
+                'verification_status' => 'incomplete',
+                'created_at' => $now,
+            ]);
+            DB::table('share_capital_accounts')->insert([
+                'id' => Api::id('cap-acc'),
+                'shareholder_id' => $shareholderId,
+                'required_amount' => $required,
+                'status' => 'unpaid',
+                'created_at' => $now,
+            ]);
+
+            return self::forUser($user['id']);
+        }, 3);
     }
 
     public static function isStaff(array $actor): bool

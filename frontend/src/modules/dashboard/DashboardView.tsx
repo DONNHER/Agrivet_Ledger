@@ -1,12 +1,20 @@
-import { useQuery } from '@tanstack/react-query';
+import { useState } from 'react';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
+  Activity,
+  AlertTriangle,
   ArrowUpRight,
+  Cpu,
+  HardDrive,
   Landmark,
   PackageCheck,
+  RefreshCw,
   ShoppingCart,
   Users,
 } from 'lucide-react';
 import {
+  Area,
+  AreaChart,
   Bar,
   BarChart,
   CartesianGrid,
@@ -18,8 +26,11 @@ import {
 import { apiRequest } from '../../lib/api';
 import { formatDateTime, formatPHP } from '../../lib/productAssets';
 import { useAppStore } from '../../stores/app-store';
+import { toast } from '../../stores/toast-store';
 import type { InventoryMovement } from '../../types/domain';
-import { ErrorState, LoadingSkeleton } from '../../components/ui/StateViews';
+import { ErrorState, LoadingSkeleton, StatusLabel } from '../../components/ui/StateViews';
+
+type RangeKey = 'today' | 'week' | 'month' | 'custom';
 
 interface ReportsOverview {
   kpis: {
@@ -38,19 +49,125 @@ interface ReportsOverview {
   stock_by_category: Array<{ category: string; quantity_base: number; cost_value: number }>;
 }
 
+interface DashboardAnalytics {
+  range: RangeKey;
+  start_iso: string;
+  end_iso: string;
+  refreshed_at: string;
+  user_stats: {
+    total_users: number;
+    active_now: number;
+    new_registrations: number;
+    by_role: Array<{ role: string; count: number }>;
+    registrations_series: Array<{ day: string; registrations: number }>;
+  };
+  transaction_series: Array<{
+    date: string;
+    revenue: number;
+    sales_count: number;
+    loan_volume: number;
+    loan_count: number;
+  }>;
+  recent_activities: Array<{
+    id: string;
+    actor_name: string;
+    action: string;
+    entity_type: string;
+    entity_id: string;
+    created_at: string;
+  }>;
+  system_health: {
+    database_size_bytes: number;
+    storage_total_bytes: number;
+    storage_used_bytes: number;
+    storage_free_bytes: number;
+    storage_used_percent: number;
+    storage_warning: boolean;
+    uptime_seconds: number | null;
+    php_version: string;
+    laravel_version: string;
+    maintenance_mode: boolean;
+  } | null;
+  performance_metrics: {
+    avg_api_latency_ms: number;
+    avg_page_load_ms: number;
+    requests_24h: number;
+    page_visits_24h: number;
+    errors_24h: number;
+    error_rate_percent: number;
+  } | null;
+}
+
+function formatBytes(bytes: number): string {
+  if (!bytes || bytes <= 0) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB', 'TB'];
+  let idx = 0;
+  let value = bytes;
+  while (value >= 1024 && idx < units.length - 1) {
+    value /= 1024;
+    idx++;
+  }
+  return `${value.toFixed(idx > 1 ? 1 : 0)} ${units[idx]}`;
+}
+
+function formatUptime(seconds: number | null): string {
+  if (seconds === null || seconds < 0) return 'Online';
+  const days = Math.floor(seconds / 86400);
+  const hours = Math.floor((seconds % 86400) / 3600);
+  const mins = Math.floor((seconds % 3600) / 60);
+  if (days > 0) return `${days}d ${hours}h ${mins}m`;
+  if (hours > 0) return `${hours}h ${mins}m`;
+  return `${mins}m`;
+}
+
 export function DashboardView() {
+  const session = useAppStore((s) => s.session);
   const setActiveWorkspace = useAppStore((s) => s.setActiveWorkspace);
   const offlineOutbox = useAppStore((s) => s.offlineOutbox);
+  const queryClient = useQueryClient();
+  const isAdmin = session?.user.role === 'admin';
+
+  const [range, setRange] = useState<RangeKey>('month');
+  const [customStart, setCustomStart] = useState(() => {
+    const d = new Date();
+    d.setDate(d.getDate() - 14);
+    return d.toISOString().slice(0, 10);
+  });
+  const [customEnd, setCustomEnd] = useState(() => new Date().toISOString().slice(0, 10));
+
+  const periodForOverview = range === 'today' ? 'daily' : range === 'week' ? 'weekly' : 'monthly';
 
   const reportQuery = useQuery({
-    queryKey: ['reports-overview'],
-    queryFn: async () => (await apiRequest<ReportsOverview>('/reports/overview')).data,
+    queryKey: ['reports-overview', periodForOverview],
+    queryFn: async () => (await apiRequest<ReportsOverview>(`/reports/overview?period=${periodForOverview}`)).data,
+  });
+
+  const analyticsQuery = useQuery({
+    queryKey: ['dashboard-analytics', range, customStart, customEnd],
+    queryFn: async () => {
+      const params = new URLSearchParams({ range });
+      if (range === 'custom') {
+        params.set('start', customStart);
+        params.set('end', customEnd);
+      }
+      return (await apiRequest<DashboardAnalytics>(`/dashboard/analytics?${params.toString()}`)).data;
+    },
+    refetchInterval: 30_000,
   });
 
   const movementsQuery = useQuery({
     queryKey: ['inventory-movements'],
     queryFn: async () => (await apiRequest<InventoryMovement[]>('/inventory/movements')).data,
   });
+
+  async function handleRefreshAll() {
+    await Promise.all([
+      queryClient.invalidateQueries({ queryKey: ['reports-overview'] }),
+      queryClient.invalidateQueries({ queryKey: ['dashboard-analytics'] }),
+      queryClient.invalidateQueries({ queryKey: ['inventory-movements'] }),
+    ]);
+    toast.success('Dashboard metrics refreshed.');
+  }
 
   if (reportQuery.isLoading) {
     return (
@@ -76,10 +193,105 @@ export function DashboardView() {
   }
 
   const data = reportQuery.data!;
+  const analytics = analyticsQuery.data;
   const { kpis } = data;
+  const isRefreshing = reportQuery.isFetching || analyticsQuery.isFetching;
 
   return (
     <div className="space-y-6">
+      {/* Date Range Filters & AJAX Refresh Header */}
+      <section className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2E8E4] bg-white px-4 py-3">
+        <div className="flex flex-wrap items-center gap-2">
+          <div className="inline-flex rounded-lg border border-[#E2E8E4] bg-[#F7F9F8] p-1">
+            {(
+              [
+                { id: 'today', label: 'Today' },
+                { id: 'week', label: 'Week' },
+                { id: 'month', label: 'Month' },
+                { id: 'custom', label: 'Custom' },
+              ] as const
+            ).map((opt) => (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setRange(opt.id)}
+                className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
+                  range === opt.id ? 'bg-[#15803D] text-white' : 'text-[#475569] hover:text-[#0F172A]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            ))}
+          </div>
+
+          {range === 'custom' ? (
+            <div className="flex flex-wrap items-center gap-2 text-xs">
+              <input
+                type="date"
+                aria-label="Dashboard start date"
+                value={customStart}
+                max={customEnd}
+                onChange={(e) => setCustomStart(e.target.value)}
+                className="rounded-lg border border-[#CBD5E1] px-2.5 py-1 text-xs"
+              />
+              <span className="text-[#64748B]">to</span>
+              <input
+                type="date"
+                aria-label="Dashboard end date"
+                value={customEnd}
+                min={customStart}
+                onChange={(e) => setCustomEnd(e.target.value)}
+                className="rounded-lg border border-[#CBD5E1] px-2.5 py-1 text-xs"
+              />
+            </div>
+          ) : null}
+        </div>
+
+        <div className="flex items-center gap-3">
+          {analytics?.refreshed_at ? (
+            <span className="hidden font-mono text-[11px] text-[#64748B] sm:inline">
+              Synced {formatDateTime(analytics.refreshed_at)}
+            </span>
+          ) : null}
+          <button
+            type="button"
+            onClick={() => void handleRefreshAll()}
+            disabled={isRefreshing}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-medium text-[#0F172A] hover:border-[#15803D] hover:text-[#15803D] disabled:opacity-50"
+          >
+            <RefreshCw className={`h-3.5 w-3.5 ${isRefreshing ? 'animate-spin' : ''}`} />
+            {isRefreshing ? 'Refreshing...' : 'Refresh Data'}
+          </button>
+        </div>
+      </section>
+
+      {/* Context-Aware Storage Warning Banner (>= 85%) for Admin */}
+      {isAdmin && analytics?.system_health?.storage_warning ? (
+        <div
+          role="alert"
+          className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-amber-300 bg-amber-50 px-5 py-3.5 text-sm text-[#92400E]"
+        >
+          <div className="flex items-center gap-2.5">
+            <AlertTriangle className="h-5 w-5 shrink-0 text-[#D97706]" />
+            <div>
+              <div className="font-semibold">
+                Storage Capacity Warning ({analytics.system_health.storage_used_percent}% Used)
+              </div>
+              <div className="text-xs">
+                Server storage has reached 85% or higher. Clean up expired backup snapshots or archived logs to prevent downtime.
+              </div>
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => setActiveWorkspace('settings')}
+            className="rounded-lg bg-[#D97706] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#B45309]"
+          >
+            Review Storage & Backups
+          </button>
+        </div>
+      ) : null}
+
       {/* Primary KPI Strip */}
       <section aria-label="Cooperative key metrics" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
         <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
@@ -136,7 +348,219 @@ export function DashboardView() {
         </div>
       </section>
 
-      {/* Action Queues & Quick Workspace Routes */}
+      {/* User Statistics + Transaction Overview Time-Series */}
+      {analytics ? (
+        <section className="grid grid-cols-1 gap-6 lg:grid-cols-12">
+          <div className="rounded-xl border border-[#E2E8E4] bg-white p-5 lg:col-span-5">
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <h2 className="font-display text-base font-semibold text-[#0F172A]">User Statistics</h2>
+                <p className="text-xs text-[#64748B]">Accounts, live active sessions & new registrations</p>
+              </div>
+              <Users className="h-4 w-4 text-[#15803D]" />
+            </div>
+            <div className="grid grid-cols-3 gap-3">
+              <div className="rounded-lg border border-[#E2E8E4] bg-[#F7F9F8] p-3">
+                <div className="text-[11px] text-[#64748B]">Total Users</div>
+                <div className="mt-1 font-mono text-lg font-bold text-[#0F172A] tabular-nums">
+                  {analytics.user_stats.total_users}
+                </div>
+              </div>
+              <div className="rounded-lg border border-emerald-200 bg-emerald-50/70 p-3">
+                <div className="text-[11px] text-[#14532D]">Active Now</div>
+                <div className="mt-1 font-mono text-lg font-bold text-[#15803D] tabular-nums">
+                  {analytics.user_stats.active_now}
+                </div>
+              </div>
+              <div className="rounded-lg border border-[#E2E8E4] bg-[#F7F9F8] p-3">
+                <div className="text-[11px] text-[#64748B]">New ({range})</div>
+                <div className="mt-1 font-mono text-lg font-bold text-[#0F172A] tabular-nums">
+                  +{analytics.user_stats.new_registrations}
+                </div>
+              </div>
+            </div>
+
+            <div className="mt-4 h-44 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={
+                    analytics.user_stats.registrations_series.length > 0
+                      ? analytics.user_stats.registrations_series
+                      : analytics.user_stats.by_role.map((r) => ({ day: r.role, registrations: r.count }))
+                  }
+                  margin={{ top: 6, right: 8, left: -16, bottom: 4 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8E4" />
+                  <XAxis dataKey="day" tick={{ fontSize: 10, fill: '#475569' }} />
+                  <YAxis allowDecimals={false} tick={{ fontSize: 10, fill: '#475569' }} />
+                  <Tooltip contentStyle={{ borderRadius: 8, borderColor: '#E2E8E4', fontSize: 12 }} />
+                  <Bar
+                    dataKey="registrations"
+                    name={analytics.user_stats.registrations_series.length > 0 ? 'Registrations' : 'Users by Role'}
+                    fill="#15803D"
+                    radius={[4, 4, 0, 0]}
+                  />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[#E2E8E4] bg-white p-5 lg:col-span-7">
+            <div className="mb-4 flex items-center justify-between">
+              <div>
+                <h2 className="font-display text-base font-semibold text-[#0F172A]">
+                  Transaction Overview ({range.toUpperCase()})
+                </h2>
+                <p className="text-xs text-[#64748B]">
+                  Daily POS revenue and cooperative loan volume across the selected date window
+                </p>
+              </div>
+              <Activity className="h-4 w-4 text-[#15803D]" />
+            </div>
+            <div className="h-64 w-full">
+              {analytics.transaction_series.length === 0 ? (
+                <div className="grid h-full place-items-center text-xs text-[#64748B]">
+                  No transactions recorded in the selected date range.
+                </div>
+              ) : (
+                <ResponsiveContainer width="100%" height="100%">
+                  <AreaChart data={analytics.transaction_series} margin={{ top: 8, right: 12, left: 0, bottom: 8 }}>
+                    <CartesianGrid strokeDasharray="3 3" stroke="#E2E8E4" />
+                    <XAxis dataKey="date" tick={{ fontSize: 11, fill: '#475569' }} />
+                    <YAxis tick={{ fontSize: 11, fill: '#475569' }} />
+                    <Tooltip
+                      formatter={(value) => formatPHP(Number(value || 0))}
+                      contentStyle={{ borderRadius: 8, borderColor: '#E2E8E4', fontSize: 12 }}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="revenue"
+                      name="Sales Revenue"
+                      stroke="#15803D"
+                      fill="#DCFCE7"
+                      strokeWidth={2}
+                    />
+                    <Area
+                      type="monotone"
+                      dataKey="loan_volume"
+                      name="Loan Volume"
+                      stroke="#0F766E"
+                      fill="#CCFBF1"
+                      strokeWidth={2}
+                    />
+                  </AreaChart>
+                </ResponsiveContainer>
+              )}
+            </div>
+          </div>
+        </section>
+      ) : null}
+
+      {/* Admin-only System Health & Performance Metrics */}
+      {isAdmin && analytics?.system_health && analytics?.performance_metrics ? (
+        <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <div className="rounded-xl border border-[#E2E8E4] bg-white p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <HardDrive className="h-4 w-4 text-[#15803D]" />
+                <h2 className="font-display text-base font-semibold text-[#0F172A]">System Health (Admin)</h2>
+              </div>
+              <StatusLabel
+                tone={analytics.system_health.storage_warning ? 'amber' : 'green'}
+                label={analytics.system_health.maintenance_mode ? 'Maintenance' : 'Healthy'}
+              />
+            </div>
+
+            <div className="grid grid-cols-3 gap-3 text-xs">
+              <div className="rounded-lg border border-[#E2E8E4] p-3">
+                <div className="text-[#64748B]">Server Uptime</div>
+                <div className="mt-1 font-mono text-sm font-semibold text-[#0F172A]">
+                  {formatUptime(analytics.system_health.uptime_seconds)}
+                </div>
+              </div>
+              <div className="rounded-lg border border-[#E2E8E4] p-3">
+                <div className="text-[#64748B]">Database Size</div>
+                <div className="mt-1 font-mono text-sm font-semibold text-[#0F172A]">
+                  {formatBytes(analytics.system_health.database_size_bytes)}
+                </div>
+              </div>
+              <div className="rounded-lg border border-[#E2E8E4] p-3">
+                <div className="text-[#64748B]">Runtime</div>
+                <div className="mt-1 font-mono text-sm font-semibold text-[#0F172A]">
+                  PHP {analytics.system_health.php_version.split('.').slice(0, 2).join('.')}
+                </div>
+              </div>
+            </div>
+
+            <div>
+              <div className="mb-1 flex items-center justify-between text-xs">
+                <span className="font-medium text-[#334155]">Storage Capacity</span>
+                <span className="font-mono text-[#475569]">
+                  {formatBytes(analytics.system_health.storage_used_bytes)} /{' '}
+                  {formatBytes(analytics.system_health.storage_total_bytes)} (
+                  {analytics.system_health.storage_used_percent}%)
+                </span>
+              </div>
+              <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#E2E8E4]">
+                <div
+                  className={`h-full rounded-full transition-all ${
+                    analytics.system_health.storage_used_percent >= 85
+                      ? 'bg-[#DC2626]'
+                      : analytics.system_health.storage_used_percent >= 70
+                        ? 'bg-[#D97706]'
+                        : 'bg-[#15803D]'
+                  }`}
+                  style={{ width: `${Math.min(100, analytics.system_health.storage_used_percent)}%` }}
+                />
+              </div>
+            </div>
+          </div>
+
+          <div className="rounded-xl border border-[#E2E8E4] bg-white p-5 space-y-4">
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Cpu className="h-4 w-4 text-[#15803D]" />
+                <h2 className="font-display text-base font-semibold text-[#0F172A]">
+                  Performance Metrics (24h · Admin)
+                </h2>
+              </div>
+              <StatusLabel
+                tone={analytics.performance_metrics.error_rate_percent > 2 ? 'red' : 'green'}
+                label={`${analytics.performance_metrics.error_rate_percent}% Error Rate`}
+              />
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 sm:grid-cols-4 text-xs">
+              <div className="rounded-lg border border-[#E2E8E4] p-3">
+                <div className="text-[#64748B]">Avg API Time</div>
+                <div className="mt-1 font-mono text-base font-semibold text-[#0F172A]">
+                  {analytics.performance_metrics.avg_api_latency_ms} ms
+                </div>
+              </div>
+              <div className="rounded-lg border border-[#E2E8E4] p-3">
+                <div className="text-[#64748B]">Avg Page Load</div>
+                <div className="mt-1 font-mono text-base font-semibold text-[#0F172A]">
+                  {analytics.performance_metrics.avg_page_load_ms} ms
+                </div>
+              </div>
+              <div className="rounded-lg border border-[#E2E8E4] p-3">
+                <div className="text-[#64748B]">API Requests</div>
+                <div className="mt-1 font-mono text-base font-semibold text-[#0F172A]">
+                  {analytics.performance_metrics.requests_24h}
+                </div>
+              </div>
+              <div className="rounded-lg border border-[#E2E8E4] p-3">
+                <div className="text-[#64748B]">Errors (24h)</div>
+                <div className="mt-1 font-mono text-base font-semibold text-[#DC2626]">
+                  {analytics.performance_metrics.errors_24h}
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+      ) : null}
+
+      {/* Quick Actions */}
       <section className="grid grid-cols-1 gap-4 md:grid-cols-3">
         <button
           type="button"
@@ -181,7 +605,7 @@ export function DashboardView() {
         </button>
       </section>
 
-      {/* Analytics Row */}
+      {/* Category Charts */}
       <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
         <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
           <div className="mb-4">
@@ -234,69 +658,123 @@ export function DashboardView() {
         </div>
       </section>
 
-      {/* Recent Inventory Ledger */}
-      <section className="rounded-xl border border-[#E2E8E4] bg-white">
-        <div className="flex items-center justify-between border-b border-[#E2E8E4] px-5 py-4">
-          <div>
-            <h2 className="font-display text-base font-semibold text-[#0F172A]">
-              Recent Inventory Ledger Movements
-            </h2>
-            <p className="text-xs text-[#64748B]">
-              Immutable base-unit stock movements across sales, receipts, returns, and adjustments
-            </p>
-          </div>
-          <button
-            type="button"
-            onClick={() => setActiveWorkspace('inventory')}
-            className="rounded-lg border border-[#E2E8E4] px-3 py-1.5 text-xs font-medium text-[#334155] hover:bg-[#F7F9F8] whitespace-nowrap"
-          >
-            Open Ledger
-          </button>
-        </div>
-
-        <div className="overflow-x-auto">
-          {movementsQuery.isLoading ? (
-            <div className="p-5">
-              <LoadingSkeleton rows={4} />
+      {/* Recent Activities Feed + Recent Inventory Movements */}
+      <section className="grid grid-cols-1 gap-6 xl:grid-cols-12">
+        {analytics ? (
+          <div className="rounded-xl border border-[#E2E8E4] bg-white xl:col-span-5">
+            <div className="flex items-center justify-between border-b border-[#E2E8E4] px-5 py-4">
+              <div>
+                <h2 className="font-display text-base font-semibold text-[#0F172A]">Recent Activities</h2>
+                <p className="text-xs text-[#64748B]">Live system actions feed (auto-refreshes every 30s)</p>
+              </div>
+              {isAdmin ? (
+                <button
+                  type="button"
+                  onClick={() => setActiveWorkspace('settings')}
+                  className="rounded-lg border border-[#E2E8E4] px-2.5 py-1 text-xs font-medium text-[#334155] hover:bg-[#F7F9F8]"
+                >
+                  Full Audit
+                </button>
+              ) : null}
             </div>
-          ) : (
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-[#E2E8E4] bg-[#F7F9F8] text-xs font-medium text-[#475569]">
-                <tr>
-                  <th className="px-5 py-3">Product</th>
-                  <th className="px-5 py-3">Type</th>
-                  <th className="px-5 py-3 text-right">Base Qty</th>
-                  <th className="px-5 py-3">Notes</th>
-                  <th className="px-5 py-3 text-right">Timestamp</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E2E8E4]">
-                {(movementsQuery.data || []).slice(0, 6).map((mov) => (
-                  <tr key={mov.id} className="hover:bg-[#F7F9F8]/60">
-                    <td className="px-5 py-3 font-medium text-[#0F172A]">
-                      {mov.product_name}
-                      <span className="ml-2 font-mono text-xs text-[#64748B]">{mov.product_sku}</span>
-                    </td>
-                    <td className="px-5 py-3 text-xs text-[#475569] capitalize">
-                      {mov.movement_type.replace('_', ' ')}
-                    </td>
-                    <td
-                      className={`px-5 py-3 text-right font-mono text-xs font-medium tabular-nums ${
-                        mov.quantity_base >= 0 ? 'text-[#15803D]' : 'text-[#B45309]'
-                      }`}
-                    >
-                      {mov.quantity_base >= 0 ? `+${mov.quantity_base}` : mov.quantity_base}{' '}
-                      {mov.base_unit || 'kg'}
-                    </td>
-                    <td className="px-5 py-3 text-xs text-[#475569]">{mov.notes || '—'}</td>
-                    <td className="px-5 py-3 text-right font-mono text-xs text-[#64748B] tabular-nums">
-                      {formatDateTime(mov.created_at)}
-                    </td>
+            <div className="divide-y divide-[#E2E8E4] max-h-80 overflow-y-auto">
+              {analytics.recent_activities.length === 0 ? (
+                <div className="p-5 text-xs text-[#64748B]">No recent activity recorded yet.</div>
+              ) : (
+                analytics.recent_activities.map((item) => {
+                  const suspicious =
+                    item.action.includes('suspicious') ||
+                    item.action.includes('failed') ||
+                    item.action.includes('deleted');
+                  return (
+                    <div key={item.id} className="flex items-start justify-between gap-3 px-5 py-3 text-xs">
+                      <div className="min-w-0">
+                        <div className="flex items-center gap-1.5">
+                          <span
+                            className={`inline-block h-2 w-2 rounded-full ${
+                              suspicious ? 'bg-[#DC2626]' : 'bg-[#15803D]'
+                            }`}
+                          />
+                          <span className="font-mono font-medium text-[#0F172A] truncate">{item.action}</span>
+                        </div>
+                        <div className="mt-0.5 text-[#64748B]">
+                          {item.actor_name} · {item.entity_type} ({item.entity_id})
+                        </div>
+                      </div>
+                      <span className="shrink-0 font-mono text-[11px] text-[#64748B]">
+                        {formatDateTime(item.created_at)}
+                      </span>
+                    </div>
+                  );
+                })
+              )}
+            </div>
+          </div>
+        ) : null}
+
+        <div className={`rounded-xl border border-[#E2E8E4] bg-white ${analytics ? 'xl:col-span-7' : 'xl:col-span-12'}`}>
+          <div className="flex items-center justify-between border-b border-[#E2E8E4] px-5 py-4">
+            <div>
+              <h2 className="font-display text-base font-semibold text-[#0F172A]">
+                Recent Inventory Ledger Movements
+              </h2>
+              <p className="text-xs text-[#64748B]">
+                Immutable base-unit stock movements across sales, receipts, returns, and adjustments
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => setActiveWorkspace('inventory')}
+              className="rounded-lg border border-[#E2E8E4] px-3 py-1.5 text-xs font-medium text-[#334155] hover:bg-[#F7F9F8] whitespace-nowrap"
+            >
+              Open Ledger
+            </button>
+          </div>
+
+          <div className="overflow-x-auto">
+            {movementsQuery.isLoading ? (
+              <div className="p-5">
+                <LoadingSkeleton rows={4} />
+              </div>
+            ) : (
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-[#E2E8E4] bg-[#F7F9F8] text-xs font-medium text-[#475569]">
+                  <tr>
+                    <th className="px-5 py-3">Product</th>
+                    <th className="px-5 py-3">Type</th>
+                    <th className="px-5 py-3 text-right">Base Qty</th>
+                    <th className="px-5 py-3">Notes</th>
+                    <th className="px-5 py-3 text-right">Timestamp</th>
                   </tr>
-                ))}
-              </tbody>
-            </table>
-          )}
+                </thead>
+                <tbody className="divide-y divide-[#E2E8E4]">
+                  {(movementsQuery.data || []).slice(0, 6).map((mov) => (
+                    <tr key={mov.id} className="hover:bg-[#F7F9F8]/60">
+                      <td className="px-5 py-3 font-medium text-[#0F172A]">
+                        {mov.product_name}
+                        <span className="ml-2 font-mono text-xs text-[#64748B]">{mov.product_sku}</span>
+                      </td>
+                      <td className="px-5 py-3 text-xs text-[#475569] capitalize">
+                        {mov.movement_type.replace('_', ' ')}
+                      </td>
+                      <td
+                        className={`px-5 py-3 text-right font-mono text-xs font-medium tabular-nums ${
+                          mov.quantity_base >= 0 ? 'text-[#15803D]' : 'text-[#B45309]'
+                        }`}
+                      >
+                        {mov.quantity_base >= 0 ? `+${mov.quantity_base}` : mov.quantity_base}{' '}
+                        {mov.base_unit || 'kg'}
+                      </td>
+                      <td className="px-5 py-3 text-xs text-[#475569]">{mov.notes || '—'}</td>
+                      <td className="px-5 py-3 text-right font-mono text-xs text-[#64748B] tabular-nums">
+                        {formatDateTime(mov.created_at)}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            )}
+          </div>
         </div>
       </section>
     </div>

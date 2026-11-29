@@ -2,6 +2,7 @@ import { useCallback, useEffect, useState } from 'react';
 import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { AppShell } from './components/layout/AppShell';
 import { EmptyState, LoadingSkeleton } from './components/ui/StateViews';
+import { ToastViewport } from './components/ui/ToastViewport';
 import { ApiError, apiRequest, getStoredToken } from './lib/api';
 import { getDesktopPosBridge, isPosConnectionError, loadOfflineCashier } from './lib/posOffline';
 import { SettingsView } from './modules/admin/SettingsView';
@@ -75,6 +76,80 @@ function ArgivitRouter() {
     refetchInterval: 15_000,
   });
 
+  const publicSiteQuery = useQuery({
+    queryKey: ['public-site-settings'],
+    queryFn: async () =>
+      (
+        await apiRequest<{
+          branding: {
+            site_name: string;
+            tagline: string;
+            logo_data_url: string;
+            favicon_data_url: string;
+            primary_color: string;
+            accent_color: string;
+          };
+          maintenance: { enabled: boolean; message: string };
+        }>('/settings/public')
+      ).data,
+    staleTime: 60_000,
+    retry: false,
+  });
+
+  useEffect(() => {
+    const branding = publicSiteQuery.data?.branding;
+    if (!branding) return;
+    if (branding.site_name) {
+      document.title = branding.site_name;
+    }
+    if (branding.primary_color) {
+      document.documentElement.style.setProperty('--argivit-primary', branding.primary_color);
+    }
+    if (branding.favicon_data_url) {
+      let link = document.querySelector<HTMLLinkElement>("link[rel='icon']");
+      if (!link) {
+        link = document.createElement('link');
+        link.rel = 'icon';
+        document.head.appendChild(link);
+      }
+      link.href = branding.favicon_data_url;
+    }
+  }, [publicSiteQuery.data]);
+
+  // Access log page visit + client page-load latency telemetry
+  useEffect(() => {
+    if (!session || offlineMode) return;
+    const navEntry = performance.getEntriesByType('navigation')[0] as PerformanceNavigationTiming | undefined;
+    const loadMs = navEntry && navEntry.loadEventEnd > 0 ? Math.round(navEntry.loadEventEnd) : 0;
+    void apiRequest('/telemetry/page-visit', {
+      method: 'POST',
+      body: JSON.stringify({
+        module: activeWorkspace,
+        path: `/${activeWorkspace}`,
+        load_ms: loadMs,
+      }),
+    }).catch(() => {});
+  }, [session?.user.id, activeWorkspace, offlineMode]);
+
+  // Capture uncaught frontend errors into Admin Error Logs
+  useEffect(() => {
+    if (!session || offlineMode) return;
+    const onError = (event: ErrorEvent) => {
+      void apiRequest('/telemetry/client-error', {
+        method: 'POST',
+        body: JSON.stringify({
+          message: event.message || 'Uncaught frontend error',
+          name: event.error?.name || 'Error',
+          stack: event.error?.stack || `${event.filename}:${event.lineno}:${event.colno}`,
+          path: `/${activeWorkspace}`,
+          level: 'error',
+        }),
+      }).catch(() => {});
+    };
+    window.addEventListener('error', onError);
+    return () => window.removeEventListener('error', onError);
+  }, [session?.user.id, activeWorkspace, offlineMode]);
+
   useEffect(() => {
     const token = getStoredToken();
     if (!token) {
@@ -142,6 +217,31 @@ function ArgivitRouter() {
     workspace = session.user.role === 'cashier' ? 'profile' : 'shareholders';
   }
   if (workspace === 'loans' && !loanAccess) workspace = 'shareholders';
+  if (publicSiteQuery.data?.maintenance?.enabled && session.user.role !== 'admin') {
+    return (
+      <main className="grid min-h-screen place-items-center bg-[#F7F9F8] p-6">
+        <div className="w-full max-w-md rounded-2xl border border-amber-200 bg-white p-8 text-center shadow-sm space-y-4">
+          <div className="mx-auto inline-flex rounded-full bg-amber-100 px-3 py-1 text-xs font-semibold text-[#92400E]">
+            Scheduled Maintenance
+          </div>
+          <h1 className="font-display text-2xl font-bold text-[#0F172A]">
+            {publicSiteQuery.data.branding?.site_name || 'Argivit Store'} is temporarily offline
+          </h1>
+          <p className="text-sm text-[#475569]">
+            {publicSiteQuery.data.maintenance.message}
+          </p>
+          <button
+            type="button"
+            onClick={expireSession}
+            className="rounded-lg border border-[#CBD5E1] px-4 py-2 text-xs font-medium text-[#334155] hover:bg-[#F7F9F8]"
+          >
+            Sign Out
+          </button>
+        </div>
+      </main>
+    );
+  }
+
   return (
     <AppShell activeWorkspace={workspace} loanAccess={loanAccess}>
       {session.session && (
@@ -168,6 +268,7 @@ export default function App() {
   return (
     <QueryClientProvider client={queryClient}>
       <ArgivitRouter />
+      <ToastViewport />
     </QueryClientProvider>
   );
 }

@@ -5,10 +5,12 @@ namespace App\Http\Controllers;
 use App\Http\Middleware\ApiRateLimit;
 use App\Support\Api;
 use App\Support\PrivateBackups;
+use App\Support\R2BackupStorage;
 use App\Support\Sql;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
 use Illuminate\Support\Facades\DB;
+use Throwable;
 
 final class GovernanceController extends Controller
 {
@@ -37,8 +39,20 @@ final class GovernanceController extends Controller
                 'total_audit_logs' => DB::table('audit_logs')->count(),
                 'retention_policy' => '30 days for scheduled backups',
                 'backup_schedule' => 'Sunday 02:00 database · Sunday 03:00 uploads · First day 01:00 full (Manila)',
+                'cloud_storage' => R2BackupStorage::publicStatus(),
             ],
         ]);
+    }
+
+    public function testR2(): JsonResponse
+    {
+        try {
+            $info = R2BackupStorage::testConnection();
+
+            return Api::ok('Cloudflare R2 bucket "'.$info['bucket'].'" is connected and reachable.', $info);
+        } catch (Throwable $error) {
+            return Api::fail('Cloudflare R2 connection check failed: '.$error->getMessage(), 503);
+        }
     }
 
     public function backup(Request $request): JsonResponse

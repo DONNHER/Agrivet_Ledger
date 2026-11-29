@@ -9,9 +9,15 @@ export interface User {
   auth_user_id: string;
   name: string;
   email: string;
+  phone?: string | null;
   role: UserRole;
   account_status: AccountStatus;
+  permissions?: string[];
+  version?: number;
+  last_active_at?: string | null;
+  deleted_at?: string | null;
   created_at: string;
+  updated_at?: string | null;
 }
 
 export interface SessionStatus {
@@ -130,6 +136,9 @@ export interface Product {
   base_unit: string;
   cost_price: number;
   status: 'active' | 'inactive';
+  version?: number;
+  deleted_at?: string | null;
+  updated_at?: string | null;
   image_url: string;
   stock_base: number;
   units: ProductUnit[];

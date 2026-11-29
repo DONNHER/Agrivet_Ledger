@@ -49,4 +49,17 @@ final class Api
         );
         NotificationInbox::onAudit($id, $action, $entityId);
     }
+
+    public static function diff(array $before, array $after): array
+    {
+        $changes = [];
+        foreach ($after as $key => $newVal) {
+            $oldVal = $before[$key] ?? null;
+            if ((string) json_encode($oldVal) !== (string) json_encode($newVal)) {
+                $changes[$key] = ['old' => $oldVal, 'new' => $newVal];
+            }
+        }
+
+        return ['changes' => $changes];
+    }
 }

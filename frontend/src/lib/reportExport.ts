@@ -85,7 +85,40 @@ function pdfCurrency(amount: number): string {
 
 const PDF_MARGIN = { top: 105, bottom: 52, left: 40, right: 40 };
 
-function brandReportPages(doc: jsPDF, title: string, subtitle: string, generatedAt: Date) {
+function drawDigitalSignatureBlock(doc: jsPDF) {
+  const width = doc.internal.pageSize.getWidth();
+  const height = doc.internal.pageSize.getHeight();
+  const lastY = (doc as unknown as { lastAutoTable?: { finalY: number } }).lastAutoTable?.finalY ?? PDF_MARGIN.top + 80;
+  let sigY = lastY + 36;
+  if (sigY > height - 95) {
+    doc.addPage();
+    sigY = PDF_MARGIN.top + 24;
+  }
+  const colWidth = (width - 80) / 3;
+  const labels = ['Prepared By (Digital Signature)', 'Reviewed By (Manager)', 'Approved By (Administrator)'];
+  doc.setDrawColor(148, 163, 184);
+  doc.setLineWidth(0.6);
+  doc.setFont('helvetica', 'normal');
+  doc.setFontSize(8);
+  doc.setTextColor(71, 85, 105);
+  labels.forEach((label, idx) => {
+    const x = 40 + idx * colWidth;
+    doc.line(x, sigY + 18, x + colWidth - 22, sigY + 18);
+    doc.text(label, x, sigY + 30);
+    doc.text('Date: ____________________', x, sigY + 42);
+  });
+}
+
+function brandReportPages(
+  doc: jsPDF,
+  title: string,
+  subtitle: string,
+  generatedAt: Date,
+  includeSignature = true
+) {
+  if (includeSignature) {
+    drawDigitalSignatureBlock(doc);
+  }
   const width = doc.internal.pageSize.getWidth();
   const height = doc.internal.pageSize.getHeight();
   const generated = generatedAt.toISOString().slice(0, 16).replace('T', ' ') + ' UTC';
@@ -482,5 +515,97 @@ export function exportAuditLogsDataset(logs: AuditLog[], format: 'csv' | 'pdf' |
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'AuditLogs');
   XLSX.writeFile(wb, filename, { bookType: format });
+  return filename;
+}
+
+export function exportGenericDataset(
+  title: string,
+  baseFilename: string,
+  headers: string[],
+  rows: Array<Record<string, unknown>>,
+  format: 'xlsx' | 'csv' | 'pdf' | 'json',
+  options?: { includeSignature?: boolean; subtitle?: string }
+): string {
+  const stamp = new Date().toISOString().slice(0, 10);
+  const filename = `${baseFilename}-${stamp}.${format}`;
+
+  if (format === 'json') {
+    const blob = new Blob([JSON.stringify({ title, generated_at: new Date().toISOString(), rows }, null, 2)], {
+      type: 'application/json',
+    });
+    const url = URL.createObjectURL(blob);
+    const a = document.createElement('a');
+    a.href = url;
+    a.download = filename;
+    a.click();
+    URL.revokeObjectURL(url);
+    return filename;
+  }
+
+  if (format === 'pdf') {
+    const doc = new jsPDF({ orientation: headers.length > 5 ? 'landscape' : 'portrait', unit: 'pt', format: 'a4' });
+    autoTable(doc, {
+      margin: PDF_MARGIN,
+      head: [headers],
+      body: rows.map((r) => headers.map((h) => String(r[h] ?? ''))),
+      headStyles: { fillColor: [21, 128, 61] },
+      styles: { fontSize: 8 },
+    });
+    brandReportPages(
+      doc,
+      title,
+      options?.subtitle ?? `Rows exported: ${rows.length}`,
+      new Date(),
+      options?.includeSignature ?? true
+    );
+    doc.save(filename);
+    return filename;
+  }
+
+  const normalized = rows.map((r) => {
+    const obj: Record<string, unknown> = {};
+    for (const h of headers) {
+      obj[h] = r[h] ?? '';
+    }
+    return obj;
+  });
+  const ws = XLSX.utils.json_to_sheet(normalized);
+  const wb = XLSX.utils.book_new();
+  XLSX.utils.book_append_sheet(wb, ws, 'Export');
+  XLSX.writeFile(wb, filename, format === 'csv' ? { bookType: 'csv' } : undefined);
+  return filename;
+}
+
+export function exportSystemUsagePdfWithChart(
+  title: string,
+  subtitle: string,
+  headers: string[],
+  rows: Array<Array<string | number>>,
+  chartImageDataUrl?: string | null
+): string {
+  const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
+  const stamp = new Date().toISOString().slice(0, 10);
+  const filename = `argivit-system-usage-${stamp}.pdf`;
+  let startY = PDF_MARGIN.top;
+
+  if (chartImageDataUrl) {
+    try {
+      doc.addImage(chartImageDataUrl, 'PNG', 40, startY, 515, 190);
+      startY += 205;
+    } catch {
+      // Fallback to table-only PDF if canvas capture isn't available
+    }
+  }
+
+  autoTable(doc, {
+    margin: PDF_MARGIN,
+    startY,
+    head: [headers],
+    body: rows.map((r) => r.map((cell) => String(cell))),
+    headStyles: { fillColor: [21, 128, 61] },
+    styles: { fontSize: 8 },
+  });
+  brandReportPages(doc, title, subtitle, new Date(), true);
+  doc.save(filename);
   return filename;
 }

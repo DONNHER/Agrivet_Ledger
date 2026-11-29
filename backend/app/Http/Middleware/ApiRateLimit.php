@@ -80,8 +80,11 @@ final class ApiRateLimit
 
     private static function globalLimit(): int
     {
-        return app()->environment('testing')
-            ? max(1, (int) config('argivit.test_api_requests_per_minute', self::GLOBAL_LIMIT))
-            : self::GLOBAL_LIMIT;
+        if (app()->environment('testing')) {
+            return max(1, (int) config('argivit.test_api_requests_per_minute', self::GLOBAL_LIMIT));
+        }
+        $cfg = \App\Support\SiteSettings::category('api');
+
+        return max(10, min(1000, (int) ($cfg['global_rate_limit_per_min'] ?? self::GLOBAL_LIMIT)));
     }
 }

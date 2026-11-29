@@ -4,7 +4,6 @@ namespace App\Support;
 
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\File;
-use PDO;
 use RuntimeException;
 use Symfony\Component\Process\Process;
 use Throwable;
@@ -20,8 +19,7 @@ final class PrivateBackups
         $directory = config('argivit.backup_directory');
         File::ensureDirectoryExists($directory, 0700);
 
-        $postgres = DB::connection()->getDriverName() === 'pgsql';
-        $databaseExtension = $postgres ? '.dump' : '.sqlite';
+        $databaseExtension = '.dump';
         $type = $scheduled ? 'scheduled_'.$mode : 'manual_full';
         $prefix = $scheduled ? 'argivit-'.$type : 'argivit-manual';
         $filename = $prefix.'-'.substr($now, 0, 10).'-'.substr($id, 4).($mode === 'database' ? $databaseExtension : '.zip');
@@ -29,15 +27,28 @@ final class PrivateBackups
         $notes = null;
         $status = 'failed';
         $bytes = 0;
+        $storageLocation = 'Private local backup: '.$filename;
+        $r2Uploaded = null;
         try {
             if ($mode === 'database') {
-                self::database($destination, $postgres);
-                $notes = $postgres ? 'PostgreSQL archive manifest verified.' : 'SQLite quick_check passed.';
+                self::database($destination);
+                $notes = 'PostgreSQL archive manifest verified.';
             } else {
-                self::archive($destination, $mode === 'full', $postgres, $databaseExtension);
+                self::archive($destination, $mode === 'full', true, $databaseExtension);
                 $notes = 'Archive opened and all entries passed checksum verification.';
             }
             $bytes = filesize($destination);
+            if (R2BackupStorage::isConfigured()) {
+                $r2Key = R2BackupStorage::objectKey($filename, $scheduled);
+                try {
+                    $r2Uploaded = R2BackupStorage::upload($destination, $r2Key);
+                    $storageLocation = 'Cloudflare R2 ('.$r2Uploaded['bucket'].'/'.$r2Uploaded['key'].') + Local: '.$filename;
+                    $notes .= ' Uploaded and size-verified in Cloudflare R2.';
+                } catch (Throwable $r2Error) {
+                    $notes .= ' Local backup verified, but Cloudflare R2 upload failed: '.$r2Error->getMessage();
+                    logger()->warning('Cloudflare R2 backup upload failed.', ['mode' => $mode, 'error' => $r2Error->getMessage()]);
+                }
+            }
             $status = 'verified';
         } catch (Throwable $error) {
             File::delete($destination);
@@ -47,10 +58,11 @@ final class PrivateBackups
 
         $duration = (int) round((hrtime(true) - $started) / 1_000_000);
         $result = ['id' => $id, 'backup_type' => $type, 'size_bytes' => $bytes, 'status' => $status, 'created_at' => $now];
-        DB::transaction(function () use ($result, $id, $actor, $duration, $filename, $notes, $scheduled, $mode): void {
+        DB::transaction(function () use ($result, $id, $actor, $duration, $storageLocation, $notes, $scheduled, $mode, $r2Uploaded): void {
+            $retentionDays = max(1, (int) (SiteSettings::category('backup')['retention_days'] ?? 30));
             DB::table('backup_monitoring')->insert($result + [
-                'storage_location' => 'Private local backup: '.$filename,
-                'retention_tier' => $scheduled ? '30 days' : 'Manual',
+                'storage_location' => $storageLocation,
+                'retention_tier' => $scheduled ? "{$retentionDays} days" : 'Manual',
                 'triggered_by' => $actor['name'], 'notes' => $notes,
             ]);
             $task = $mode === 'database' ? 'backup:run' : 'backup:'.$mode;
@@ -58,8 +70,30 @@ final class PrivateBackups
                 self::track($task, $result['status'] === 'verified', $duration);
             }
             Api::audit($actor, $result['status'] === 'verified' ? 'system.backup_created' : 'system.backup_failed',
-                'backup_monitoring', $id, ['backup_type' => $result['backup_type'], 'size_bytes' => $result['size_bytes'], 'status' => $result['status']]);
+                'backup_monitoring', $id, [
+                    'backup_type' => $result['backup_type'],
+                    'size_bytes' => $result['size_bytes'],
+                    'status' => $result['status'],
+                    'cloud_synced' => $r2Uploaded !== null,
+                    'r2_key' => $r2Uploaded['key'] ?? null,
+                ]);
         });
+
+        $backupCfg = SiteSettings::category('backup');
+        $verified = $result['status'] === 'verified';
+        if ($verified && !empty($backupCfg['email_on_success'])) {
+            $attach = !empty($backupCfg['attach_backup_email']) && is_file($destination) ? $destination : null;
+            NotificationInbox::emailAdmins(
+                'Backup Verified: '.$filename,
+                "Backup ({$type}) completed and passed integrity verification.\nFile: {$filename}\nSize: {$bytes} bytes\nTriggered by: {$actor['name']}",
+                $attach
+            );
+        } elseif (!$verified && !empty($backupCfg['email_on_failure'])) {
+            NotificationInbox::emailAdmins(
+                'Backup Failed: '.$type,
+                "Backup ({$type}) failed integrity verification.\nNotes: {$notes}\nTriggered by: {$actor['name']}"
+            );
+        }
 
         return $result + ['filename' => $filename];
     }
@@ -67,20 +101,28 @@ final class PrivateBackups
     public static function prune(): int
     {
         $now = now('UTC');
+        $retentionDays = max(1, (int) (SiteSettings::category('backup')['retention_days'] ?? 30));
         $expired = 0;
         $directory = config('argivit.backup_directory');
         $rows = DB::table('backup_monitoring')->where('status', 'verified')
             ->whereIn('backup_type', ['scheduled_database', 'scheduled_uploads', 'scheduled_full'])
-            ->where('created_at', '<', $now->subDays(30)->format('Y-m-d\TH:i:s.v\Z'))
+            ->where('created_at', '<', $now->subDays($retentionDays)->format('Y-m-d\TH:i:s.v\Z'))
             ->select(['id', 'storage_location'])->lazyById(100);
 
         foreach ($rows as $row) {
-            if (!preg_match('/\APrivate local backup: (argivit-scheduled_(?:database|uploads|full)-\d{4}-\d{2}-\d{2}-[0-9a-f]{8}\.(?:dump|sqlite|zip))\z/', $row->storage_location, $match)) {
+            $filename = null;
+            if (preg_match('/(argivit-scheduled_(?:database|uploads|full)-\d{4}-\d{2}-\d{2}-[0-9a-f]{8}\.(?:dump|sqlite|zip))\z/', $row->storage_location, $match)) {
+                $filename = $match[1];
+            }
+            if ($filename === null) {
                 continue;
             }
-            $path = $directory.DIRECTORY_SEPARATOR.$match[1];
+            $path = $directory.DIRECTORY_SEPARATOR.$filename;
             if (is_file($path) && !File::delete($path)) {
                 throw new RuntimeException('Could not remove an expired scheduled backup.');
+            }
+            if (preg_match('/Cloudflare R2 \([^\/]+\/([^)]+)\)/', $row->storage_location, $r2Match)) {
+                R2BackupStorage::delete($r2Match[1]);
             }
             DB::table('backup_monitoring')->where('id', $row->id)->update(['status' => 'expired']);
             $expired++;
@@ -104,21 +146,8 @@ final class PrivateBackups
         ], ['task_name'], ['frequency', 'description', 'last_run_at', 'last_status', 'last_duration_ms']);
     }
 
-    private static function database(string $file, bool $postgres): void
+    private static function database(string $file): void
     {
-
-
-        if (!$postgres) {
-            $statement = DB::connection()->getPdo()->prepare('VACUUM INTO ?');
-            $statement->execute([$file]);
-            $db = new PDO('sqlite:'.$file);
-            if ($db->query('PRAGMA quick_check')->fetchColumn() !== 'ok') {
-                throw new RuntimeException('SQLite backup integrity check failed.');
-            }
-
-            return;
-        }
-
         $name = env('DATABASE_URL_UNPOOLED') ? 'pgsql_direct' : DB::getDefaultConnection();
         $config = DB::connection($name)->getConfig();
         $env = [

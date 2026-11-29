@@ -3,12 +3,14 @@ import type { ApiResponse } from '../types/domain';
 export class ApiError extends Error {
   status: number;
   errors?: Record<string, string[]>;
+  data?: unknown;
 
-  constructor(message: string, status: number, errors?: Record<string, string[]>) {
+  constructor(message: string, status: number, errors?: Record<string, string[]>, data?: unknown) {
     super(message);
     this.name = 'ApiError';
     this.status = status;
     this.errors = errors;
+    this.data = data;
   }
 }
 
@@ -68,7 +70,8 @@ export async function apiRequest<T>(
     throw new ApiError(
       body.message || `Request failed (${res.status})`,
       res.status,
-      body.errors
+      body.errors,
+      body.data
     );
   }
 

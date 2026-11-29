@@ -6,6 +6,7 @@ use App\Support\Api;
 use App\Support\EmailMfa;
 use App\Support\EmailMfaPolicy;
 use App\Support\LegacyPassword;
+use App\Support\Membership;
 use App\Support\PasswordSignIn;
 use App\Support\Sessions;
 use App\Support\Sql;
@@ -22,7 +23,7 @@ final class IdentityController extends Controller
     {
         $demoEmails = [];
         if (app()->environment('local', 'testing') && !config('argivit.auth_url')
-            && (DB::connection()->getDriverName() === 'sqlite' || Sessions::allowsLocalDockerAuth())) {
+            && Sessions::allowsLocalDockerAuth()) {
             $roles = ['usr-admin' => 'admin', 'usr-manager' => 'manager', 'usr-cashier' => 'cashier', 'usr-sh-1' => 'shareholder'];
             $demoEmails = DB::table('users')->whereIn('id', array_keys($roles))->where('account_status', 'active')
                 ->get(['id', 'email', 'role'])
@@ -44,8 +45,20 @@ final class IdentityController extends Controller
         if (config('argivit.auth_url')) {
             return Api::fail('Sign in through external authentication.', 403);
         }
-        $input = $request->validate(['email' => 'required|email|max:254', 'password' => 'required|string', 'remember' => 'sometimes|boolean']);
-        $user = PasswordSignIn::verify($request, $input['email'], $input['password']);
+        $input = $request->validate([
+            'email' => 'required|email|max:254',
+            'password' => 'required|string',
+            'remember' => 'sometimes|boolean',
+            'captcha_token' => 'sometimes|nullable|string|max:512',
+            'captcha_answer' => 'sometimes|nullable',
+        ]);
+        $user = PasswordSignIn::verify(
+            $request,
+            $input['email'],
+            $input['password'],
+            $input['captcha_token'] ?? null,
+            $input['captcha_answer'] ?? null,
+        );
         if ($user instanceof JsonResponse) {
             return $user;
         }
@@ -130,8 +143,7 @@ final class IdentityController extends Controller
             $subject = $claims['sub'];
             $email = $claims['email'] ?? null;
             $name = $claims['name'] ?? null;
-        } elseif (app()->environment('local', 'testing') && config('argivit.allow_demo_auth') && !EmailMfaPolicy::enabled()
-            && DB::connection()->getDriverName() === 'sqlite') {
+        } elseif (app()->environment('local', 'testing') && config('argivit.allow_demo_auth') && !EmailMfaPolicy::enabled()) {
             $demo = $request->validate(['auth_user_id' => 'required|string|min:3', 'email' => 'required|email', 'name' => 'required|string']);
             $subject = $demo['auth_user_id'];
             $email = $demo['email'];
@@ -251,14 +263,18 @@ final class IdentityController extends Controller
         }
 
         return DB::transaction(function () use ($request, $id, $status): JsonResponse {
-            if (!Sessions::userBy('id', $id)) {
+            $target = Sessions::userBy('id', $id);
+            if (!$target) {
                 return Api::fail('User not found.', 404);
             }
-            Sql::run('UPDATE users SET account_status = ? WHERE id = ?', [$status, $id]);
+            Sql::run('UPDATE users SET account_status = ?, version = COALESCE(version, 1) + 1, updated_at = ? WHERE id = ?', [$status, Api::now(), $id]);
             if ($status === 'disabled') {
                 Sql::run('UPDATE user_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL', [Api::now(), $id]);
             }
-            Api::audit(Api::actor($request), 'user.status_updated', 'user', $id, ['account_status' => $status]);
+            Api::audit(Api::actor($request), 'user.status_updated', 'user', $id, Api::diff(
+                ['account_status' => $target['account_status']],
+                ['account_status' => $status]
+            ));
 
             return Api::ok('User status updated.', ['id' => $id, 'account_status' => $status]);
         });
@@ -269,13 +285,20 @@ final class IdentityController extends Controller
         $role = $request->validate(['role' => 'required|in:admin,manager,cashier,shareholder'])['role'];
 
         return DB::transaction(function () use ($request, $id, $role): JsonResponse {
-            if (!Sessions::userBy('id', $id)) {
+            $target = Sessions::userBy('id', $id);
+            if (!$target) {
                 return Api::fail('User not found.', 404);
             }
-            Sql::run('UPDATE users SET role = ? WHERE id = ?', [$role, $id]);
+            Sql::run('UPDATE users SET role = ?, version = COALESCE(version, 1) + 1, updated_at = ? WHERE id = ?', [$role, Api::now(), $id]);
             Sql::run('DELETE FROM role_user WHERE user_id = ?', [$id]);
             Sql::run('INSERT INTO role_user (user_id, role_id) VALUES (?, ?)', [$id, 'role-'.$role]);
-            Api::audit(Api::actor($request), 'user.role_updated', 'user', $id, ['role' => $role]);
+            if ($role === 'shareholder') {
+                Membership::ensureForShareholder($target);
+            }
+            Api::audit(Api::actor($request), 'user.role_updated', 'user', $id, Api::diff(
+                ['role' => $target['role']],
+                ['role' => $role]
+            ));
 
             return Api::ok('User role updated.', ['id' => $id, 'role' => $role]);
         });

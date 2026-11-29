@@ -55,3 +55,31 @@ Artisan::command('argivit:notifications', function (): void {
 })->purpose('Send in-app stock, storage and upcoming loan notices.');
 
 Schedule::command('argivit:notifications')->dailyAt('08:00')->timezone('Asia/Manila')->withoutOverlapping(10);
+
+Artisan::command('argivit:scheduled-reports', function (): void {
+    $today = CarbonImmutable::today('Asia/Manila');
+    $rows = DB::table('scheduled_reports')->where('enabled', true)->get();
+    $sentCount = 0;
+    foreach ($rows as $row) {
+        $due = match ($row->frequency) {
+            'daily' => true,
+            'weekly' => $today->isMonday(),
+            'monthly' => $today->day === 1,
+            default => false,
+        };
+        if (!$due) {
+            continue;
+        }
+        $recipients = array_filter(array_map('trim', explode(',', (string) $row->recipients)));
+        $summary = "Scheduled Report: {$row->name}\nType: {$row->report_type}\nFrequency: {$row->frequency}\nFormat: {$row->format}\nGenerated: ".Api::now();
+        foreach ($recipients as $to) {
+            if (NotificationInbox::emailUser($to, 'Scheduled Report: '.$row->name, $summary)) {
+                $sentCount++;
+            }
+        }
+        DB::table('scheduled_reports')->where('id', $row->id)->update(['last_sent_at' => Api::now()]);
+    }
+    $this->info("Dispatched {$sentCount} scheduled report emails.");
+})->purpose('Auto-generate and email scheduled cooperative reports.');
+
+Schedule::command('argivit:scheduled-reports')->dailyAt('07:00')->timezone('Asia/Manila')->withoutOverlapping(15);

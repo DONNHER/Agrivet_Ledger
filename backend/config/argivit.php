@@ -19,4 +19,13 @@ return [
     'backup_directory' => env('ARGIVIT_BACKUP_DIRECTORY', storage_path('app/private/backups')),
     'pg_dump' => env('ARGIVIT_PG_DUMP', 'pg_dump'),
     'pg_restore' => env('ARGIVIT_PG_RESTORE', 'pg_restore'),
+    'r2' => [
+        'enabled' => (bool) env('ARGIVIT_R2_ENABLED', false),
+        'endpoint' => env('ARGIVIT_R2_ENDPOINT', ''),
+        'bucket' => env('ARGIVIT_R2_BUCKET', 'argivit-backups'),
+        'region' => env('ARGIVIT_R2_REGION', 'auto'),
+        'access_key_id' => env('ARGIVIT_R2_ACCESS_KEY_ID', ''),
+        'secret_access_key' => env('ARGIVIT_R2_SECRET_ACCESS_KEY', ''),
+        'prefix' => env('ARGIVIT_R2_PREFIX', 'backups'),
+    ],
 ];

@@ -61,11 +61,20 @@ final class AuthenticateSession
             $actor = Sessions::userBy('auth_user_id', $identity['sub']);
         }
 
-        if (!$actor) {
+        if (!$actor || !empty($actor['deleted_at'])) {
             return Api::fail('Authenticated user record not found.', 401);
         }
         if ($actor['account_status'] !== 'active') {
             return Api::fail('Your account has been disabled by an administrator.', 403);
+        }
+        if (($actor['role'] ?? '') !== 'admin' && !$request->is('api/v1/auth/me', 'api/v1/auth/logout')) {
+            $maintenance = \App\Support\SiteSettings::category('maintenance');
+            if (!empty($maintenance['enabled'])) {
+                return Api::fail(
+                    (string) ($maintenance['message'] ?: 'System is currently in maintenance mode.'),
+                    503
+                );
+            }
         }
         $request->attributes->set('argivit.actor', $actor);
 

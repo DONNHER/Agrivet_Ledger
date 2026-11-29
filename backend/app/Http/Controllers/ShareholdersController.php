@@ -72,7 +72,11 @@ class ShareholdersController extends Controller
 
     public function me(Request $request): JsonResponse
     {
-        $profile = Membership::forUser(Api::actor($request)['id']);
+        $actor = Api::actor($request);
+        $profile = Membership::forUser($actor['id']);
+        if ($profile === null && $actor['role'] === 'shareholder') {
+            $profile = Membership::ensureForShareholder($actor);
+        }
         if ($profile === null) {
             return Api::ok('No shareholder profile attached to this staff account.');
         }

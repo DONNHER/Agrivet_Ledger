@@ -2,8 +2,6 @@ import { useRef, useState, type FormEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowDownToLine,
-  ChevronLeft,
-  ChevronRight,
   FileSpreadsheet,
   History,
   PackagePlus,
@@ -14,11 +12,13 @@ import {
 import { apiRequest, ApiError } from '../../lib/api';
 import { formatDateTime, formatPHP } from '../../lib/productAssets';
 import { useAppStore } from '../../stores/app-store';
+import { toast } from '../../stores/toast-store';
 import type { Category, InventoryMovement, Product, Supplier } from '../../types/domain';
 import { ProductImportExportPanel } from '../../components/inventory/ProductImportExportPanel';
 import { Code128BarcodeSvg } from '../../components/pos/ThermalReceipt80mm';
 import { ConfirmDialog, type ConfirmDetailRow } from '../../components/ui/ConfirmDialog';
-import { ErrorState, LoadingSkeleton, StatusLabel } from '../../components/ui/StateViews';
+import { ErrorState, LoadingSkeleton } from '../../components/ui/StateViews';
+import { InventoryCrudPanel } from './InventoryCrudPanel';
 
 type PendingInventoryTx =
   | { kind: 'receipt' }
@@ -115,9 +115,11 @@ export function InventoryView() {
       });
     },
     onSuccess: (res) => {
+      toast.success(res.message);
       setFeedback({ tone: 'green', text: res.message });
       setRcptNotes('');
       setTab('balances');
+      queryClient.invalidateQueries({ queryKey: ['products-catalog-full'] });
       queryClient.invalidateQueries({ queryKey: ['inventory-balances'] });
       queryClient.invalidateQueries({ queryKey: ['inventory-movements'] });
       queryClient.invalidateQueries({ queryKey: ['reports-overview'] });
@@ -139,9 +141,11 @@ export function InventoryView() {
         }),
       }),
     onSuccess: (res) => {
+      toast.success(res.message);
       setFeedback({ tone: 'green', text: res.message });
       setAdjNotes('');
       setTab('movements');
+      queryClient.invalidateQueries({ queryKey: ['products-catalog-full'] });
       queryClient.invalidateQueries({ queryKey: ['inventory-balances'] });
       queryClient.invalidateQueries({ queryKey: ['inventory-movements'] });
     },
@@ -446,94 +450,11 @@ export function InventoryView() {
       )}
 
       {tab === 'balances' ? (
-        <div className="overflow-hidden rounded-xl border border-[#E2E8E4] bg-white">
-          <div className="border-b border-[#E2E8E4] px-5 py-4">
-            <h2 className="font-display text-base font-semibold text-[#0F172A]">
-              Dual-Unit Warehouse Inventory
-            </h2>
-            <p className="text-xs text-[#64748B]">
-              Central stock balances are stored in base kilograms (kg) and converted automatically across sack and kilogram selling units
-            </p>
-          </div>
-          <div className="overflow-x-auto">
-            <table className="w-full text-left text-sm">
-              <thead className="border-b border-[#E2E8E4] bg-[#F7F9F8] text-xs font-medium text-[#475569]">
-                <tr>
-                  <th className="px-5 py-3">Product & SKU</th>
-                  <th className="px-5 py-3">Category</th>
-                  <th className="px-5 py-3">Selling Units</th>
-                  <th className="px-5 py-3 text-right">Base Balance</th>
-                  <th className="px-5 py-3 text-right">Cost / kg</th>
-                  <th className="px-5 py-3 text-right">Status</th>
-                </tr>
-              </thead>
-              <tbody className="divide-y divide-[#E2E8E4]">
-                {pagedProducts.map((p) => {
-                  const lowStock = p.stock_base < 200;
-                  return (
-                    <tr key={p.id} className="hover:bg-[#F7F9F8]/60">
-                      <td className="px-5 py-3.5">
-                        <div className="font-medium text-[#0F172A]">{p.name}</div>
-                        <div className="font-mono text-xs text-[#64748B]">
-                          {p.sku} {p.barcode ? `· ${p.barcode}` : ''}
-                        </div>
-                      </td>
-                      <td className="px-5 py-3.5 text-xs text-[#475569]">{p.category_name}</td>
-                      <td className="px-5 py-3.5 text-xs text-[#334155]">
-                        {p.units.map((u) => (
-                          <div key={u.id} className="font-mono tabular-nums">
-                            {u.unit_name} = {u.conversion_factor} {p.base_unit} · {formatPHP(u.selling_price)}
-                          </div>
-                        ))}
-                      </td>
-                      <td className="px-5 py-3.5 text-right font-mono text-sm font-semibold text-[#0F172A] tabular-nums">
-                        {p.stock_base.toLocaleString()} {p.base_unit}
-                      </td>
-                      <td className="px-5 py-3.5 text-right font-mono text-xs text-[#475569] tabular-nums">
-                        {formatPHP(p.cost_price)}
-                      </td>
-                      <td className="px-5 py-3.5 text-right">
-                        <StatusLabel
-                          tone={lowStock ? 'amber' : 'green'}
-                          label={lowStock ? 'Low Stock' : 'In Stock'}
-                        />
-                      </td>
-                    </tr>
-                  );
-                })}
-              </tbody>
-            </table>
-          </div>
-          <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E8E4] px-5 py-3">
-            <div className="font-mono text-xs text-[#64748B] tabular-nums">
-              Showing {balanceTotal === 0 ? 0 : (balancePage - 1) * INVENTORY_PAGE_SIZE + 1}–
-              {(balancePage - 1) * INVENTORY_PAGE_SIZE + pagedProducts.length} of {balanceTotal} products
-            </div>
-            <div className="flex items-center gap-1.5">
-              <button
-                type="button"
-                disabled={balancePage <= 1 || balancesQuery.isFetching}
-                onClick={() => setBalancePage((p) => Math.max(1, p - 1))}
-                className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-medium text-[#334155] hover:bg-[#F7F9F8] disabled:opacity-40"
-              >
-                <ChevronLeft className="h-3.5 w-3.5" />
-                <span>Previous</span>
-              </button>
-              <span className="px-2 font-mono text-xs text-[#475569] tabular-nums">
-                Page {balancePage} of {balanceTotalPages}
-              </span>
-              <button
-                type="button"
-                disabled={!balanceHasMore || balancesQuery.isFetching}
-                onClick={() => setBalancePage((p) => p + 1)}
-                className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-medium text-[#334155] hover:bg-[#F7F9F8] disabled:opacity-40"
-              >
-                <span>Next</span>
-                <ChevronRight className="h-3.5 w-3.5" />
-              </button>
-            </div>
-          </div>
-        </div>
+        <InventoryCrudPanel
+          categories={metaQuery.data?.categories || []}
+          canEdit={canEdit}
+          isAdmin={role === 'admin'}
+        />
       ) : null}
 
       {tab === 'movements' ? (
