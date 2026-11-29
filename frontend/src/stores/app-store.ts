@@ -22,6 +22,7 @@ export function getDefaultWorkspaceForRole(role: UserRole): WorkspaceId {
     case 'shareholder':
       return 'shop';
     case 'manager':
+      return 'loans';
     case 'admin':
     default:
       return 'dashboard';
@@ -31,8 +32,8 @@ export function getDefaultWorkspaceForRole(role: UserRole): WorkspaceId {
 export function canAccessWorkspace(role: UserRole, workspace: WorkspaceId): boolean {
   const matrix: Record<UserRole, WorkspaceId[]> = {
     admin: ['dashboard', 'pos', 'shop', 'orders', 'inventory', 'shareholders', 'loans', 'reports', 'settings', 'profile'],
-    manager: ['dashboard', 'pos', 'orders', 'inventory', 'shareholders', 'loans', 'reports', 'settings', 'profile'],
-    cashier: ['pos', 'orders', 'inventory', 'profile'],
+    manager: ['loans', 'profile'],
+    cashier: ['pos', 'profile'],
     shareholder: ['shop', 'orders', 'shareholders', 'loans', 'profile'],
   };
   return matrix[role].includes(workspace);
@@ -139,7 +140,13 @@ export const useAppStore = create<AppState>((set) => ({
     });
   },
 
-  setActiveWorkspace: (activeWorkspace) => set({ activeWorkspace }),
+  setActiveWorkspace: (activeWorkspace) =>
+    set((state) => {
+      if (state.session && !canAccessWorkspace(state.session.user.role, activeWorkspace)) {
+        return { activeWorkspace: getDefaultWorkspaceForRole(state.session.user.role) };
+      }
+      return { activeWorkspace };
+    }),
   setWorkspaceSubTab: (workspace, subTab) =>
     set((state) => ({
       subTabs: {
@@ -149,6 +156,9 @@ export const useAppStore = create<AppState>((set) => ({
     })),
   navigateToWorkspace: (workspace, subTab) =>
     set((state) => {
+      if (state.session && !canAccessWorkspace(state.session.user.role, workspace)) {
+        return { activeWorkspace: getDefaultWorkspaceForRole(state.session.user.role) };
+      }
       if (
         subTab &&
         (workspace === 'pos' ||

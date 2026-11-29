@@ -14,7 +14,7 @@ Route::middleware('argivit.auth')->group(function (): void {
     Route::post('/orders/{id}/confirm', [CommerceController::class, 'confirmOrder']);
     Route::post('/orders/{id}/cancel', [CommerceController::class, 'cancelOrder']);
 
-    Route::middleware('argivit.role:admin,manager,cashier')->group(function (): void {
+    Route::middleware('argivit.role:admin,cashier')->group(function (): void {
         Route::get('/orders', [CommerceController::class, 'orders']);
         Route::get('/pos/orders/scan/{token}', [CommerceController::class, 'scanOrder']);
         Route::post('/pos/orders/{id}/fulfill', [CommerceController::class, 'fulfillOrder']);

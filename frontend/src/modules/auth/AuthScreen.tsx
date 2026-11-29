@@ -31,7 +31,7 @@ const DEMO_ACCOUNTS: Array<{
     name: 'Marco Santos',
     email: 'manager@argivitstore.com',
     password: 'Argivit2026!',
-    scope: 'Ledger Movements · Approvals · Loans · Reports',
+    scope: 'Loan Ledger · Approvals · Disbursements · Repayments',
   },
   {
     portal: 'cashier',
@@ -39,7 +39,7 @@ const DEMO_ACCOUNTS: Array<{
     name: 'Lea Mendoza',
     email: 'cashier@argivitstore.com',
     password: 'Argivit2026!',
-    scope: 'POS Terminal · Stock Balances · Pre-order Pickup',
+    scope: 'POS Terminal · Register · Sales & Returns',
   },
   {
     portal: 'online-shop',
@@ -283,7 +283,7 @@ export function AuthScreen({
     },
     manager: {
       title: 'Manager login',
-      subtitle: 'Sign in to review memberships, approve loans, manage inventory, and view reports.',
+      subtitle: 'Sign in to access the cooperative Loan Ledger, approvals, disbursements, and repayments.',
     },
     cashier: {
       title: 'Cashier POS login',

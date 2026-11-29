@@ -21,7 +21,7 @@ import { ReportsView } from './modules/reports/ReportsView';
 import { ShareholdersView } from './modules/shareholders/ShareholdersView';
 import { membershipQuery } from './modules/shareholders/membershipQuery';
 import { OnlineShopView } from './modules/shop/OnlineShopView';
-import { useAppStore } from './stores/app-store';
+import { canAccessWorkspace, getDefaultWorkspaceForRole, useAppStore } from './stores/app-store';
 import type { AuthSession } from './types/domain';
 
 const queryClient = new QueryClient({
@@ -213,8 +213,11 @@ function ArgivitRouter() {
   const loanAccess = session.user.role !== 'shareholder' || (!membership.isError && membership.data?.loan_access === true);
   const loanPortal = import.meta.env.VITE_ARGIVET_ENTRY === 'loan';
   let workspace = offlineMode && session.user.role === 'cashier' ? 'pos' : activeWorkspace;
+  if (!canAccessWorkspace(session.user.role, workspace)) {
+    workspace = getDefaultWorkspaceForRole(session.user.role);
+  }
   if (loanPortal && session.user.role !== 'shareholder' && !['loans', 'shareholders', 'profile'].includes(workspace)) {
-    workspace = session.user.role === 'cashier' ? 'profile' : 'shareholders';
+    workspace = session.user.role === 'cashier' ? 'profile' : session.user.role === 'manager' ? 'loans' : 'shareholders';
   }
   if (workspace === 'loans' && !loanAccess) workspace = 'shareholders';
   if (publicSiteQuery.data?.maintenance?.enabled && session.user.role !== 'admin') {
