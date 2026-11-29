@@ -344,7 +344,6 @@ final class AdditionalSuppliesSeeder extends Seeder
                 DB::table('categories')->insertOrIgnore([
                     'id' => $item['category_id'],
                     'name' => $item['category_name'],
-                    'description' => $item['category_name'],
                 ]);
 
                 $existing = Sql::one('SELECT id FROM products WHERE lower(sku) = lower(?)', [$item['sku']]);
