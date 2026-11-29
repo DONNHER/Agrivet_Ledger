@@ -842,7 +842,7 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
                 </div>
               </div>
 
-              <div className="min-h-0 flex-1 overflow-y-auto p-3">
+              <div className="min-h-0 flex-1 overflow-y-auto p-3.5">
                 {!offlineMode && searchQuery.isLoading && !searchQuery.data ? (
                   <LoadingSkeleton rows={3} />
                 ) : !offlineMode && searchQuery.isError ? (
@@ -860,14 +860,14 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
                     }
                   />
                 ) : (
-                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
+                  <div className="grid grid-cols-2 gap-3 sm:grid-cols-3 xl:grid-cols-5">
                     {visibleProducts.map((product) => (
                       <div
                         key={product.id}
-                        className="flex flex-col justify-between gap-2 rounded-lg border border-[#E2E8E4] bg-white p-2.5 transition-colors hover:border-[#CBD5E1]"
+                        className="flex min-h-[152px] flex-col justify-between gap-2.5 rounded-lg border border-[#E2E8E4] bg-white p-3 transition-colors hover:border-[#CBD5E1]"
                       >
-                        <div className="flex min-w-0 items-start gap-2">
-                          <div className="h-12 w-9 shrink-0 overflow-hidden rounded border border-[#E2E8E4] bg-[#EEF3F0]">
+                        <div className="flex min-w-0 items-start gap-2.5">
+                          <div className="h-16 w-11 shrink-0 overflow-hidden rounded-md border border-[#E2E8E4] bg-[#EEF3F0]">
                             <img
                               src={resolveProductImage(product.image_url)}
                               alt={product.name}
@@ -876,19 +876,19 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
                             />
                           </div>
                           <div className="min-w-0 flex-1">
-                            <div className="line-clamp-2 text-[11px] font-semibold leading-snug text-[#0F172A]">
+                            <div className="line-clamp-2 text-xs font-semibold leading-snug text-[#0F172A]">
                               {product.name}
                             </div>
-                            <div className="mt-0.5 truncate font-mono text-[10px] text-[#64748B]">
+                            <div className="mt-1 truncate font-mono text-[11px] text-[#64748B]">
                               {product.sku}
                             </div>
-                            <div className="font-mono text-[10px] font-medium text-[#334155] tabular-nums">
+                            <div className="mt-0.5 font-mono text-[11px] font-medium text-[#334155] tabular-nums">
                               {Math.max(0, product.stock_base - (offlineMode ? queuedStock.get(product.id) ?? 0 : 0)).toLocaleString()} {product.base_unit}
                             </div>
                           </div>
                         </div>
 
-                        <div className="flex flex-col gap-1 border-t border-[#F1F5F9] pt-1.5">
+                        <div className="flex flex-col gap-1.5 border-t border-[#F1F5F9] pt-2">
                           {product.units.map((u) => (
                             <button
                               key={u.id}
@@ -904,10 +904,10 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
                                   unit_price: u.selling_price,
                                 })
                               }
-                              className="inline-flex w-full items-center justify-between gap-1 rounded border border-[#CBD5E1] bg-[#F7F9F8] px-1.5 py-1 text-[10px] font-medium text-[#0F172A] hover:border-[#15803D] hover:bg-[#F0FDF4] whitespace-nowrap"
+                              className="inline-flex w-full items-center justify-between gap-1 rounded-md border border-[#CBD5E1] bg-[#F7F9F8] px-2 py-1.5 text-[11px] font-medium text-[#0F172A] hover:border-[#15803D] hover:bg-[#F0FDF4] whitespace-nowrap"
                             >
-                              <span className="inline-flex min-w-0 items-center gap-0.5 truncate">
-                                <Plus className="h-2.5 w-2.5 shrink-0 text-[#15803D]" />
+                              <span className="inline-flex min-w-0 items-center gap-1 truncate">
+                                <Plus className="h-3 w-3 shrink-0 text-[#15803D]" />
                                 <span className="truncate">{u.unit_name}</span>
                               </span>
                               <span className="shrink-0 font-mono font-semibold text-[#15803D] tabular-nums">
