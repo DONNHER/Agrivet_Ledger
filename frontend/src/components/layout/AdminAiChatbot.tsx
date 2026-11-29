@@ -68,8 +68,8 @@ const QUICK_PROMPTS = [
     prompt: 'Generate an inventory valuation report grouped by category from all inventory items and explain where our capital is concentrated.',
   },
   {
-    label: 'BIR Financial & Loan Overview',
-    prompt: 'Generate a cooperative financial summary covering sales, inventory value, verified share capital, active loans, and BIR tax classification, and explain the highlights.',
+    label: 'Accounting & Loan Overview',
+    prompt: 'Generate a cooperative financial summary covering sales, inventory value, verified share capital, active loans, and accounting tax classification, and explain the highlights.',
   },
 ];
 
@@ -316,7 +316,7 @@ export function AdminAiChatbot() {
                 Welcome, Administrator!
               </p>
               <p className="mt-1 text-emerald-900">
-                Every active inventory SKU is fed one-by-one along with live POS sales, margins, loans, share capital, and BIR settings. Ask me to analyze trends or generate exportable Excel, CSV, and PDF reports with explanations.
+                Every active inventory SKU is fed one-by-one along with live POS sales, margins, loans, share capital, and accounting settings. Ask me to analyze trends or generate exportable Excel, CSV, and PDF reports with explanations.
               </p>
             </div>
 

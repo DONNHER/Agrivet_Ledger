@@ -206,7 +206,7 @@ export function SiteSettingsPanel() {
 
   const navItems: Array<{ id: SettingsSection; label: string; icon: typeof Palette }> = [
     { id: 'branding', label: 'Branding', icon: Palette },
-    { id: 'bir', label: 'BIR Tax Profile', icon: FileSpreadsheet },
+    { id: 'bir', label: 'Accounting & Tax Profile', icon: FileSpreadsheet },
     { id: 'email', label: 'Email & SMTP', icon: Mail },
     { id: 'security', label: 'Security Policy', icon: Shield },
     { id: 'backup', label: 'Backup Config', icon: Database },
@@ -329,10 +329,10 @@ export function SiteSettingsPanel() {
             <>
               <div>
                 <h3 className="font-display text-base font-semibold text-[#0F172A]">
-                  BIR Taxpayer Profile & Accounting Classification (Philippines)
+                  Accounting &amp; Tax Profile (Philippines)
                 </h3>
                 <p className="text-xs text-[#64748B]">
-                  Stamped automatically onto all BIR Sales Journals, POS Z-Readings, RMC 57-2015 Annex A Inventory Lists, Cash Books, and Financial Statements
+                  Stamped automatically onto all Accounting Sales Journals, POS Z-Readings, Annex A Inventory Lists, Cash Books, and Financial Statements
                 </p>
               </div>
               <div className="grid grid-cols-1 gap-3 sm:grid-cols-2">

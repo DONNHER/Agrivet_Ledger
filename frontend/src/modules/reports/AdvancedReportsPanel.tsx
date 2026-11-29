@@ -13,8 +13,10 @@ import {
 import { apiRequest } from '../../lib/api';
 import { formatDateTime, formatPHP } from '../../lib/productAssets';
 import { exportGenericDataset, exportSystemUsagePdfWithChart } from '../../lib/reportExport';
+import { canAccessWorkspace, useAppStore } from '../../stores/app-store';
 import { toast } from '../../stores/toast-store';
 import { AdvancedDataTable, type TableColumn } from '../../components/ui/AdvancedDataTable';
+import { RecordDetailDialog, type RecordDetailSpec } from '../../components/ui/RecordDetailDialog';
 import { LoadingSkeleton, StatusLabel } from '../../components/ui/StateViews';
 
 interface UserActivityRow {
@@ -55,6 +57,9 @@ interface ReportScheduleRow {
 }
 
 export function UserActivityReportPanel() {
+  const userRole = useAppStore((s) => s.session?.user.role);
+  const navigateToWorkspace = useAppStore((s) => s.navigateToWorkspace);
+  const [selectedDetail, setSelectedDetail] = useState<RecordDetailSpec | null>(null);
   const [start, setStart] = useState(() => {
     const d = new Date();
     d.setDate(d.getDate() - 30);
@@ -78,6 +83,66 @@ export function UserActivityReportPanel() {
     },
   });
 
+  function openActivityDetail(r: UserActivityRow) {
+    const entity = `${r.entity_type} ${r.action}`.toLowerCase();
+    const actions: NonNullable<RecordDetailSpec['actions']> = [];
+    const canOpen = (ws: 'pos' | 'inventory' | 'orders' | 'loans' | 'shareholders' | 'settings') =>
+      Boolean(userRole && canAccessWorkspace(userRole, ws));
+
+    if ((entity.includes('sale') || entity.includes('pos') || entity.includes('return')) && canOpen('pos')) {
+      actions.push({
+        label: 'Open POS Sales & Returns',
+        primary: true,
+        onClick: () => navigateToWorkspace('pos', 'sales'),
+      });
+    } else if ((entity.includes('product') || entity.includes('inventory')) && canOpen('inventory')) {
+      actions.push({
+        label: 'Open Products & Inventory',
+        primary: true,
+        onClick: () => navigateToWorkspace('inventory', 'balances'),
+      });
+    } else if (entity.includes('order') && canOpen('orders')) {
+      actions.push({
+        label: 'Open Orders',
+        primary: true,
+        onClick: () => navigateToWorkspace('orders', 'all'),
+      });
+    } else if (entity.includes('loan') && canOpen('loans')) {
+      actions.push({
+        label: 'Open Loans',
+        primary: true,
+        onClick: () => navigateToWorkspace('loans'),
+      });
+    } else if (entity.includes('shareholder') && canOpen('shareholders')) {
+      actions.push({
+        label: 'Open Shareholders',
+        primary: true,
+        onClick: () => navigateToWorkspace('shareholders'),
+      });
+    } else if (canOpen('settings')) {
+      actions.push({
+        label: entity.includes('user') || entity.includes('auth') ? 'Open User Management' : 'Open Full Audit Trail',
+        primary: true,
+        onClick: () => navigateToWorkspace('settings', entity.includes('user') ? 'users' : 'audit'),
+      });
+    }
+
+    setSelectedDetail({
+      title: r.action,
+      subtitle: `${r.actor_name} · ${formatDateTime(r.created_at)}`,
+      badge: { label: r.actor_role || 'system', tone: 'green' },
+      fields: [
+        { label: 'User / Actor', value: r.actor_name },
+        { label: 'Role', value: r.actor_role || 'system' },
+        { label: 'Action', value: r.action, mono: true },
+        { label: 'Entity Type', value: r.entity_type, mono: true },
+        { label: 'Entity ID', value: r.entity_id, mono: true },
+        { label: 'Timestamp', value: formatDateTime(r.created_at), mono: true },
+      ],
+      actions,
+    });
+  }
+
   const columns: TableColumn<UserActivityRow>[] = [
     { key: 'actor_name', label: 'User', render: (r) => <span className="font-medium text-[#0F172A]">{r.actor_name}</span> },
     { key: 'actor_role', label: 'Role', exportValue: (r) => r.actor_role || 'system', render: (r) => <span className="capitalize">{r.actor_role || 'system'}</span> },
@@ -89,34 +154,38 @@ export function UserActivityReportPanel() {
   if (query.isLoading) return <LoadingSkeleton rows={5} />;
 
   return (
-    <AdvancedDataTable
-      tableId="report_user_activity"
-      title="User Activity Report"
-      subtitle="Filterable activity report by date range, user role, and action type"
-      rows={query.data?.rows || []}
-      columns={columns}
-      exportFilename="argivit-user-activity-report"
-      filterBar={
-        <>
-          <input type="date" value={start} max={end} onChange={(e) => setStart(e.target.value)} className="rounded-lg border border-[#CBD5E1] bg-white px-2 py-1 text-xs" />
-          <input type="date" value={end} min={start} onChange={(e) => setEnd(e.target.value)} className="rounded-lg border border-[#CBD5E1] bg-white px-2 py-1 text-xs" />
-          <select value={role} onChange={(e) => setRole(e.target.value)} className="rounded-lg border border-[#CBD5E1] bg-white px-2 py-1 text-xs">
-            <option value="">All Roles</option>
-            <option value="admin">Admin</option>
-            <option value="manager">Manager</option>
-            <option value="cashier">Cashier</option>
-            <option value="shareholder">Shareholder</option>
-          </select>
-          <input
-            type="text"
-            value={action}
-            onChange={(e) => setAction(e.target.value)}
-            placeholder="Action prefix (e.g. loan, auth)..."
-            className="rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1 text-xs"
-          />
-        </>
-      }
-    />
+    <>
+      <AdvancedDataTable
+        tableId="report_user_activity"
+        title="User Activity Report"
+        subtitle="Filterable activity report by date range, user role, and action type · Click any row for details"
+        rows={query.data?.rows || []}
+        columns={columns}
+        onRowClick={openActivityDetail}
+        exportFilename="argivit-user-activity-report"
+        filterBar={
+          <>
+            <input type="date" value={start} max={end} onChange={(e) => setStart(e.target.value)} className="rounded-lg border border-[#CBD5E1] bg-white px-2 py-1 text-xs" />
+            <input type="date" value={end} min={start} onChange={(e) => setEnd(e.target.value)} className="rounded-lg border border-[#CBD5E1] bg-white px-2 py-1 text-xs" />
+            <select value={role} onChange={(e) => setRole(e.target.value)} className="rounded-lg border border-[#CBD5E1] bg-white px-2 py-1 text-xs">
+              <option value="">All Roles</option>
+              <option value="admin">Admin</option>
+              <option value="manager">Manager</option>
+              <option value="cashier">Cashier</option>
+              <option value="shareholder">Shareholder</option>
+            </select>
+            <input
+              type="text"
+              value={action}
+              onChange={(e) => setAction(e.target.value)}
+              placeholder="Action prefix (e.g. loan, auth)..."
+              className="rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1 text-xs"
+            />
+          </>
+        }
+      />
+      <RecordDetailDialog detail={selectedDetail} onClose={() => setSelectedDetail(null)} />
+    </>
   );
 }
 
@@ -255,6 +324,9 @@ export function SystemUsageReportPanel() {
 }
 
 export function CustomReportBuilderPanel({ isAdmin }: { isAdmin: boolean }) {
+  const userRole = useAppStore((s) => s.session?.user.role);
+  const navigateToWorkspace = useAppStore((s) => s.navigateToWorkspace);
+  const [selectedDetail, setSelectedDetail] = useState<RecordDetailSpec | null>(null);
   const [dataset, setDataset] = useState<'sales' | 'loans' | 'inventory' | 'users' | 'audit'>('sales');
   const [start, setStart] = useState('');
   const [end, setEnd] = useState('');
@@ -262,6 +334,59 @@ export function CustomReportBuilderPanel({ isAdmin }: { isAdmin: boolean }) {
   const [role, setRole] = useState('');
   const [rows, setRows] = useState<Array<Record<string, unknown>>>([]);
   const [ran, setRan] = useState(false);
+
+  function openCustomRowDetail(r: Record<string, unknown>) {
+    const canOpen = (ws: 'pos' | 'inventory' | 'loans' | 'settings') =>
+      Boolean(userRole && canAccessWorkspace(userRole, ws));
+    const actions: NonNullable<RecordDetailSpec['actions']> = [];
+    if (dataset === 'sales' && canOpen('pos')) {
+      const saleNum = typeof r.sale_number === 'string' ? r.sale_number : '';
+      actions.push({
+        label: 'Open in POS Sales & Returns',
+        primary: true,
+        onClick: () => navigateToWorkspace('pos', 'sales', saleNum ? { query: saleNum } : undefined),
+      });
+    } else if (dataset === 'loans' && canOpen('loans')) {
+      const loanNum = typeof r.loan_number === 'string' ? r.loan_number : '';
+      actions.push({
+        label: 'Open in Loans',
+        primary: true,
+        onClick: () => navigateToWorkspace('loans', undefined, loanNum ? { loanNumber: loanNum } : undefined),
+      });
+    } else if (dataset === 'inventory' && canOpen('inventory')) {
+      const sku = typeof r.sku === 'string' ? r.sku : '';
+      actions.push({
+        label: 'Open in Products & Inventory',
+        primary: true,
+        onClick: () => navigateToWorkspace('inventory', 'balances', sku ? { query: sku } : undefined),
+      });
+    } else if (dataset === 'users' && canOpen('settings')) {
+      actions.push({
+        label: 'Open User Management',
+        primary: true,
+        onClick: () => navigateToWorkspace('settings', 'users'),
+      });
+    } else if (dataset === 'audit' && canOpen('settings')) {
+      actions.push({
+        label: 'Open Full Audit Trail',
+        primary: true,
+        onClick: () => navigateToWorkspace('settings', 'audit'),
+      });
+    }
+
+    const titleVal =
+      String(r.sale_number || r.loan_number || r.sku || r.name || r.action || r.id || `Custom ${dataset} Record`);
+    setSelectedDetail({
+      title: titleVal,
+      subtitle: `Custom Report Builder · ${dataset.toUpperCase()}`,
+      fields: Object.entries(r).map(([k, v]) => ({
+        label: k.replaceAll('_', ' ').replace(/\b\w/g, (c) => c.toUpperCase()),
+        value: v === null || v === undefined || v === '' ? '—' : String(v),
+        mono: true,
+      })),
+      actions,
+    });
+  }
 
   const runMutation = useMutation({
     mutationFn: async () =>
@@ -359,7 +484,11 @@ export function CustomReportBuilderPanel({ isAdmin }: { isAdmin: boolean }) {
               </thead>
               <tbody className="divide-y divide-[#E2E8E4]">
                 {rows.slice(0, 100).map((r, i) => (
-                  <tr key={i}>
+                  <tr
+                    key={i}
+                    onClick={() => openCustomRowDetail(r)}
+                    className="cursor-pointer transition-colors hover:bg-emerald-50/50"
+                  >
                     {headers.map((h) => (
                       <td key={h} className="px-4 py-2 font-mono text-[#334155]">{String(r[h] ?? '—')}</td>
                     ))}
@@ -370,6 +499,8 @@ export function CustomReportBuilderPanel({ isAdmin }: { isAdmin: boolean }) {
           </div>
         </div>
       ) : null}
+
+      <RecordDetailDialog detail={selectedDetail} onClose={() => setSelectedDetail(null)} />
     </div>
   );
 }

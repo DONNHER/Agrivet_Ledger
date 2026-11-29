@@ -9,6 +9,7 @@ import { toast } from '../../stores/toast-store';
 import type { AuditLog, Category, Product } from '../../types/domain';
 import { AdvancedDataTable, type TableColumn } from '../../components/ui/AdvancedDataTable';
 import { PasswordConfirmModal, type ImpactRow } from '../../components/ui/PasswordConfirmModal';
+import { RecordDetailDialog, type RecordDetailSpec } from '../../components/ui/RecordDetailDialog';
 import { LoadingSkeleton, StatusLabel } from '../../components/ui/StateViews';
 
 export function InventoryCrudPanel({
@@ -67,6 +68,35 @@ export function InventoryCrudPanel({
 
   // Detail & audit trail drawer
   const [detailId, setDetailId] = useState<string | null>(null);
+  const [readonlyDetail, setReadonlyDetail] = useState<RecordDetailSpec | null>(null);
+
+  function handleProductRowClick(p: Product) {
+    if (canEdit) {
+      setDetailId(p.id);
+      return;
+    }
+    setReadonlyDetail({
+      title: p.name,
+      subtitle: `SKU ${p.sku}${p.barcode ? ` · Barcode ${p.barcode}` : ''}`,
+      badge: {
+        label: p.deleted_at ? 'Deleted' : p.status === 'inactive' ? 'Inactive' : p.stock_base < 200 ? 'Low Stock' : 'In Stock',
+        tone: p.deleted_at || p.status === 'inactive' ? 'red' : p.stock_base < 200 ? 'amber' : 'green',
+      },
+      fields: [
+        { label: 'SKU', value: p.sku, mono: true },
+        { label: 'Barcode', value: p.barcode || '—', mono: true },
+        { label: 'Category', value: p.category_name || p.category_id },
+        { label: 'Stock on Hand', value: `${p.stock_base.toLocaleString()} ${p.base_unit}`, mono: true },
+        { label: 'Cost / kg', value: formatPHP(p.cost_price), mono: true },
+        {
+          label: 'Selling Units',
+          value: p.units.map((u) => `${u.unit_name} (${u.conversion_factor} ${p.base_unit}) · ${formatPHP(u.selling_price)}`).join(' | '),
+          fullWidth: true,
+        },
+        ...(p.description ? [{ label: 'Description', value: p.description, fullWidth: true }] : []),
+      ],
+    });
+  }
 
   // Soft delete / bulk modal
   const [confirmAction, setConfirmAction] = useState<{
@@ -398,6 +428,7 @@ export function InventoryCrudPanel({
         exportFilename="argivit-inventory-view"
         headerActions={headerActions}
         hideExportButtons
+        onRowClick={handleProductRowClick}
         rowClassName={(p) => (p.deleted_at ? 'bg-red-50/40' : 'hover:bg-[#F7F9F8]/70')}
         serverPagination={{
           page,
@@ -729,6 +760,8 @@ export function InventoryCrudPanel({
         }}
         onConfirm={(password) => deleteOrBulkMutation.mutate({ password })}
       />
+
+      <RecordDetailDialog detail={readonlyDetail} onClose={() => setReadonlyDetail(null)} />
     </div>
   );
 }

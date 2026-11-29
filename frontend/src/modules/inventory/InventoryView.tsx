@@ -19,6 +19,7 @@ import { ProductImportExportPanel } from '../../components/inventory/ProductImpo
 import { Code128BarcodeSvg } from '../../components/pos/ThermalReceipt80mm';
 import { ConfirmDialog, type ConfirmDetailRow } from '../../components/ui/ConfirmDialog';
 import { PaginationBar, type PaginationMeta } from '../../components/ui/PaginationBar';
+import { RecordDetailDialog, type RecordDetailSpec } from '../../components/ui/RecordDetailDialog';
 import { ErrorState, LoadingSkeleton } from '../../components/ui/StateViews';
 import { InventoryCrudPanel } from './InventoryCrudPanel';
 
@@ -32,6 +33,8 @@ const INVENTORY_PAGE_SIZE = 8;
 export function InventoryView() {
   const queryClient = useQueryClient();
   const role = useAppStore((s) => s.session?.user.role);
+  const navigateToWorkspace = useAppStore((s) => s.navigateToWorkspace);
+  const [selectedMovementDetail, setSelectedMovementDetail] = useState<RecordDetailSpec | null>(null);
   const canViewBalances = role === 'admin' || role === 'cashier';
   const canViewMovements = role === 'admin' || role === 'manager';
   const canEdit = role === 'admin' || role === 'manager';
@@ -480,7 +483,49 @@ export function InventoryView() {
                   </thead>
                   <tbody className="divide-y divide-[#E2E8E4]">
                     {(movementsQuery.data?.data || []).map((m) => (
-                      <tr key={m.id}>
+                      <tr
+                        key={m.id}
+                        onClick={() => {
+                          const saleMatch = (m.notes || '').match(/SALE-[A-Z0-9-]+/i);
+                          const actions: NonNullable<RecordDetailSpec['actions']> = [];
+                          if (canViewBalances) {
+                            actions.push({
+                              label: 'Open Product in Stock Balances',
+                              primary: true,
+                              onClick: () =>
+                                navigateToWorkspace('inventory', 'balances', { query: m.product_name || '' }),
+                            });
+                          }
+                          if (saleMatch && role === 'admin') {
+                            actions.push({
+                              label: `Open ${saleMatch[0]} in POS Sales`,
+                              onClick: () => navigateToWorkspace('pos', 'sales', { query: saleMatch[0] }),
+                            });
+                          }
+                          setSelectedMovementDetail({
+                            title: m.product_name || 'Inventory Movement',
+                            subtitle: `Movement ID ${m.id}`,
+                            badge: {
+                              label: m.movement_type.replace('_', ' '),
+                              tone: m.quantity_base >= 0 ? 'green' : 'amber',
+                            },
+                            fields: [
+                              { label: 'Product', value: m.product_name || m.product_id },
+                              { label: 'Movement Type', value: m.movement_type.replace('_', ' ') },
+                              {
+                                label: 'Base Quantity Change',
+                                value: `${m.quantity_base >= 0 ? `+${m.quantity_base}` : m.quantity_base} ${m.base_unit || 'kg'}`,
+                                mono: true,
+                              },
+                              { label: 'Recorded By', value: m.created_by_name || 'System' },
+                              { label: 'Timestamp', value: formatDateTime(m.created_at), mono: true },
+                              { label: 'Notes', value: m.notes || '—', fullWidth: true },
+                            ],
+                            actions,
+                          });
+                        }}
+                        className="cursor-pointer transition-colors hover:bg-emerald-50/50"
+                      >
                         <td className="px-5 py-3 font-medium text-[#0F172A]">{m.product_name}</td>
                         <td className="px-5 py-3 text-xs capitalize text-[#475569]">
                           {m.movement_type.replace('_', ' ')}
@@ -1062,6 +1107,11 @@ export function InventoryView() {
         }
         onCancel={() => setPendingTx(null)}
         onConfirm={() => confirmConfig?.onConfirm()}
+      />
+
+      <RecordDetailDialog
+        detail={selectedMovementDetail}
+        onClose={() => setSelectedMovementDetail(null)}
       />
     </div>
   );

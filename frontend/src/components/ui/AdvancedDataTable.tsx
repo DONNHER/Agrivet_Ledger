@@ -48,6 +48,7 @@ export function AdvancedDataTable<T extends { id: string }>({
   emptyTitle = 'No records found',
   emptyDescription = 'Try adjusting your search or filters.',
   rowClassName,
+  onRowClick,
   serverPagination,
 }: {
   tableId: string;
@@ -63,6 +64,7 @@ export function AdvancedDataTable<T extends { id: string }>({
   emptyTitle?: string;
   emptyDescription?: string;
   rowClassName?: (row: T) => string;
+  onRowClick?: (row: T) => void;
   serverPagination?: ServerPaginationConfig;
 }) {
   const storageKey = `argivit_cols_${tableId}`;
@@ -474,7 +476,20 @@ export function AdvancedDataTable<T extends { id: string }>({
               </tr>
             ) : (
               pageRows.map((row) => (
-                <tr key={row.id} className={rowClassName ? rowClassName(row) : 'hover:bg-[#F7F9F8]/70'}>
+                <tr
+                  key={row.id}
+                  onClick={
+                    onRowClick
+                      ? (event) => {
+                          if ((event.target as HTMLElement).closest('button, a, input, select, label')) return;
+                          onRowClick(row);
+                        }
+                      : undefined
+                  }
+                  className={`${rowClassName ? rowClassName(row) : 'hover:bg-[#F7F9F8]/70'}${
+                    onRowClick ? ' cursor-pointer transition-colors hover:bg-emerald-50/50' : ''
+                  }`}
+                >
                   {enableBulk ? (
                     <td className="px-4 py-3">
                       <input

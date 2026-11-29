@@ -12,6 +12,7 @@ import { formatPHP } from '../../lib/productAssets';
 import { canAccessWorkspace, useAppStore } from '../../stores/app-store';
 import { toast } from '../../stores/toast-store';
 import { AdvancedDataTable, type TableColumn } from '../../components/ui/AdvancedDataTable';
+import { RecordDetailDialog, type RecordDetailSpec } from '../../components/ui/RecordDetailDialog';
 import { ErrorState, LoadingSkeleton, StatusLabel } from '../../components/ui/StateViews';
 
 type BirBookTab = 'z_sales' | 'inventory_purchases' | 'cash_books' | 'loans_ledger' | 'statements';
@@ -26,6 +27,7 @@ export function BirAccountingReportPanel() {
   const [start, setStart] = useState(yearStart);
   const [end, setEnd] = useState(today);
   const [bookTab, setBookTab] = useState<BirBookTab>('z_sales');
+  const [selectedDetail, setSelectedDetail] = useState<RecordDetailSpec | null>(null);
 
   const query = useQuery({
     queryKey: ['bir-accounting', start, end],
@@ -271,12 +273,230 @@ export function BirAccountingReportPanel() {
     { key: 'total_collected', label: 'Collected', align: 'right', render: (r) => <span className="font-mono text-[#15803D]">{formatPHP(r.total_collected)}</span> },
     { key: 'outstanding_balance', label: 'Receivable', align: 'right', render: (r) => <span className="font-mono font-semibold">{formatPHP(r.outstanding_balance)}</span> },
     { key: 'status', label: 'Status', render: (r) => <StatusLabel tone={r.status === 'overdue' ? 'red' : r.status === 'fully_paid' ? 'green' : 'amber'} label={r.status} /> },
-    { key: 'tax_treatment', label: 'BIR Tax Tag', defaultVisible: false, render: (r) => <span className="text-[11px]">{r.tax_treatment}</span> },
+    { key: 'tax_treatment', label: 'Tax Treatment', defaultVisible: false, render: (r) => <span className="text-[11px]">{r.tax_treatment}</span> },
   ];
+
+  function openSalesJournalDetail(r: BirAccountingData['sales_journal'][number]) {
+    setSelectedDetail({
+      title: r.invoice_number,
+      subtitle: `Sales Journal · ${r.date}`,
+      badge: { label: r.payment_method.toUpperCase(), tone: 'green' },
+      fields: [
+        { label: 'Sales Invoice #', value: r.invoice_number, mono: true },
+        { label: 'Date', value: r.date, mono: true },
+        { label: 'Customer / Member', value: `${r.customer_name} (${r.member_type})` },
+        { label: 'Payment Method', value: r.payment_method.toUpperCase() },
+        { label: 'Gross Sales', value: formatPHP(r.gross_sales), mono: true },
+        { label: 'VAT-Exempt Sales', value: formatPHP(r.vat_exempt_sales), mono: true },
+        { label: 'VATable Sales', value: formatPHP(r.vatable_sales), mono: true },
+        { label: 'Output VAT', value: formatPHP(r.output_vat), mono: true },
+        { label: 'Net Sales', value: formatPHP(r.net_sales), mono: true, fullWidth: true },
+      ],
+      actions: canOpen('pos')
+        ? [
+            {
+              label: 'Open in POS Sales & Returns',
+              primary: true,
+              onClick: () => navigateToWorkspace('pos', 'sales', { query: r.invoice_number }),
+            },
+          ]
+        : [],
+    });
+  }
+
+  function openAnnexDetail(r: BirAccountingData['inventory_annex_a']['rows'][number]) {
+    setSelectedDetail({
+      title: r.description,
+      subtitle: `Annex A Inventory · SKU ${r.sku}`,
+      badge: { label: r.classification, tone: 'green' },
+      fields: [
+        { label: 'SKU Code', value: r.sku, mono: true },
+        { label: 'Category', value: r.classification },
+        { label: 'Location', value: r.location },
+        { label: 'Unit of Measure', value: r.unit_of_measure },
+        { label: 'Quantity on Hand', value: r.quantity_on_hand.toLocaleString(), mono: true },
+        { label: 'Unit Cost', value: formatPHP(r.unit_cost), mono: true },
+        { label: 'Total Valuation', value: formatPHP(r.total_cost), mono: true, fullWidth: true },
+      ],
+      actions: canOpen('inventory')
+        ? [
+            {
+              label: 'Open in Products & Inventory',
+              primary: true,
+              onClick: () => navigateToWorkspace('inventory', 'balances', { query: r.sku }),
+            },
+          ]
+        : [],
+    });
+  }
+
+  function openCrjDetail(r: BirAccountingData['cash_receipts_journal']['rows'][number]) {
+    const actions: NonNullable<RecordDetailSpec['actions']> = [];
+    if (r.sales_amount > 0 && canOpen('pos')) {
+      actions.push({
+        label: 'Open in POS Sales & Returns',
+        primary: true,
+        onClick: () => navigateToWorkspace('pos', 'sales', { query: r.reference }),
+      });
+    }
+    if ((r.loan_principal_amount > 0 || r.loan_interest_amount > 0) && canOpen('loans')) {
+      actions.push({
+        label: 'Open in Loans',
+        primary: actions.length === 0,
+        onClick: () => navigateToWorkspace('loans', undefined, { query: r.payor }),
+      });
+    }
+    if (r.share_capital_amount > 0 && canOpen('shareholders')) {
+      actions.push({
+        label: 'Open in Shareholders',
+        primary: actions.length === 0,
+        onClick: () => navigateToWorkspace('shareholders', undefined, { memberQuery: r.payor }),
+      });
+    }
+    setSelectedDetail({
+      title: r.reference,
+      subtitle: `Cash Receipts Journal · ${r.date}`,
+      badge: { label: r.source_book, tone: 'green' },
+      fields: [
+        { label: 'Reference / OR #', value: r.reference, mono: true },
+        { label: 'Date', value: r.date, mono: true },
+        { label: 'Source Book', value: r.source_book },
+        { label: 'Payor / Member', value: r.payor },
+        { label: 'Sales', value: formatPHP(r.sales_amount), mono: true },
+        { label: 'Share Capital', value: formatPHP(r.share_capital_amount), mono: true },
+        { label: 'Loan Principal', value: formatPHP(r.loan_principal_amount), mono: true },
+        { label: 'Interest Income', value: formatPHP(r.loan_interest_amount), mono: true },
+        { label: 'Total Cash In', value: formatPHP(r.total_cash_in), mono: true, fullWidth: true },
+      ],
+      actions,
+    });
+  }
+
+  function openCdjDetail(r: BirAccountingData['cash_disbursements_journal']['rows'][number]) {
+    const actions: NonNullable<RecordDetailSpec['actions']> = [];
+    if (r.loan_principal_out > 0 && canOpen('loans')) {
+      actions.push({
+        label: 'Open Loan Account',
+        primary: true,
+        onClick: () => navigateToWorkspace('loans', undefined, { loanNumber: r.reference }),
+      });
+    }
+    if (r.inventory_purchase_out > 0 && canOpen('inventory')) {
+      actions.push({
+        label: 'Open Inventory Ledger Movements',
+        primary: actions.length === 0,
+        onClick: () => navigateToWorkspace('inventory', 'movements'),
+      });
+    }
+    setSelectedDetail({
+      title: r.reference,
+      subtitle: `Cash Disbursements Journal · ${r.date}`,
+      badge: { label: r.source_book, tone: 'amber' },
+      fields: [
+        { label: 'Reference #', value: r.reference, mono: true },
+        { label: 'Date', value: r.date, mono: true },
+        { label: 'Disbursement Type', value: r.source_book },
+        { label: 'Payee / Member / Supplier', value: r.payee },
+        { label: 'Loans Disbursed', value: formatPHP(r.loan_principal_out), mono: true },
+        { label: 'Inventory Purchases', value: formatPHP(r.inventory_purchase_out), mono: true },
+        { label: 'Total Cash Out', value: formatPHP(r.total_cash_out), mono: true, fullWidth: true },
+      ],
+      actions,
+    });
+  }
+
+  function openLoanLedgerDetail(r: BirAccountingData['loans_subsidiary_ledger']['rows'][number]) {
+    const actions: NonNullable<RecordDetailSpec['actions']> = [];
+    if (canOpen('loans')) {
+      actions.push({
+        label: 'Open Loan Account',
+        primary: true,
+        onClick: () => navigateToWorkspace('loans', undefined, { loanNumber: r.loan_number }),
+      });
+    }
+    if (canOpen('shareholders')) {
+      actions.push({
+        label: 'Open Member Profile',
+        onClick: () =>
+          navigateToWorkspace('shareholders', undefined, {
+            memberQuery: r.membership_number || r.member_name,
+          }),
+      });
+    }
+    setSelectedDetail({
+      title: r.loan_number,
+      subtitle: `${r.member_name} · ${r.membership_number}`,
+      badge: {
+        label: r.status.replaceAll('_', ' '),
+        tone: r.status === 'overdue' ? 'red' : r.status === 'fully_paid' ? 'green' : 'amber',
+      },
+      fields: [
+        { label: 'Loan #', value: r.loan_number, mono: true },
+        { label: 'Disbursed Date', value: r.disbursed_date, mono: true },
+        { label: 'Member', value: `${r.member_name} (${r.membership_number})` },
+        { label: 'Tax Treatment', value: r.tax_treatment },
+        { label: 'Principal', value: formatPHP(r.principal), mono: true },
+        { label: 'Flat Interest', value: formatPHP(r.interest_amount), mono: true },
+        { label: 'Total Collected', value: formatPHP(r.total_collected), mono: true },
+        { label: 'Outstanding Receivable', value: formatPHP(r.outstanding_balance), mono: true },
+      ],
+      actions,
+    });
+  }
+
+  function openTrialBalanceDetail(r: BirAccountingData['financial_statements']['trial_balance']['rows'][number]) {
+    const lower = `${r.account} ${r.category}`.toLowerCase();
+    const actions: NonNullable<RecordDetailSpec['actions']> = [];
+    if (lower.includes('inventory') && canOpen('inventory')) {
+      actions.push({
+        label: 'Open Products & Inventory',
+        primary: true,
+        onClick: () => navigateToWorkspace('inventory', 'balances'),
+      });
+    } else if ((lower.includes('loan') || lower.includes('interest')) && canOpen('loans')) {
+      actions.push({
+        label: 'Open Loans',
+        primary: true,
+        onClick: () => navigateToWorkspace('loans'),
+      });
+    } else if (lower.includes('share capital') && canOpen('shareholders')) {
+      actions.push({
+        label: 'Open Shareholders',
+        primary: true,
+        onClick: () => navigateToWorkspace('shareholders'),
+      });
+    } else if ((lower.includes('sales') || lower.includes('cost of goods')) && canOpen('pos')) {
+      actions.push({
+        label: 'Open POS Sales & Returns',
+        primary: true,
+        onClick: () => navigateToWorkspace('pos', 'sales'),
+      });
+    } else if (lower.includes('cash')) {
+      actions.push({
+        label: 'Open Cash Receipts & Disbursements',
+        primary: true,
+        onClick: () => setBookTab('cash_books'),
+      });
+    }
+    setSelectedDetail({
+      title: `${r.code} — ${r.account}`,
+      subtitle: 'General Ledger Trial Balance Account',
+      badge: { label: r.category, tone: 'green' },
+      fields: [
+        { label: 'Account Code', value: r.code, mono: true },
+        { label: 'Account Title', value: r.account },
+        { label: 'Category', value: r.category },
+        { label: 'Reporting Window', value: `${start} → ${end}`, mono: true },
+        { label: 'Debit Balance', value: r.debit > 0 ? formatPHP(r.debit) : '—', mono: true },
+        { label: 'Credit Balance', value: r.credit > 0 ? formatPHP(r.credit) : '—', mono: true },
+      ],
+      actions,
+    });
+  }
 
   return (
     <div className="space-y-5">
-      {/* Official BIR Taxpayer Header & Export Bar */}
+      {/* Accounting Header & Export Bar */}
       <div className="rounded-xl border border-[#E2E8E4] bg-white p-5 space-y-4">
         <div className="flex flex-wrap items-start justify-between gap-4">
           <div className="space-y-1">
@@ -298,21 +518,21 @@ export function BirAccountingReportPanel() {
               type="button"
               onClick={() => {
                 const file = exportBirExcelWorkbook(data);
-                toast.success(`Exported 8-sheet BIR Excel workbook: ${file}`);
+                toast.success(`Exported 8-sheet Accounting Excel workbook: ${file}`);
               }}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2 text-xs font-semibold text-[#0F172A] hover:border-[#15803D]"
             >
-              <FileSpreadsheet className="h-3.5 w-3.5 text-[#15803D]" /> Export Full BIR Excel (8 Sheets)
+              <FileSpreadsheet className="h-3.5 w-3.5 text-[#15803D]" /> Export Accounting Excel (8 Sheets)
             </button>
             <button
               type="button"
               onClick={() => {
                 const file = exportBirOfficialPdf(data);
-                toast.success(`Exported official BIR PDF with Sworn Certification: ${file}`);
+                toast.success(`Exported Accounting PDF report: ${file}`);
               }}
               className="inline-flex items-center gap-1.5 rounded-lg bg-[#15803D] px-3.5 py-2 text-xs font-semibold text-white hover:bg-[#166534]"
             >
-              <Download className="h-3.5 w-3.5" /> Export Official BIR PDF
+              <Download className="h-3.5 w-3.5" /> Export Accounting PDF
             </button>
           </div>
         </div>
@@ -323,9 +543,9 @@ export function BirAccountingReportPanel() {
             <button type="button" onClick={() => applyPreset('month')} className="rounded-lg border border-[#CBD5E1] px-2.5 py-1 hover:border-[#15803D]">This Month</button>
             <button type="button" onClick={() => applyPreset('quarter')} className="rounded-lg border border-[#CBD5E1] px-2.5 py-1 hover:border-[#15803D]">This Quarter</button>
             <button type="button" onClick={() => applyPreset('ytd')} className="rounded-lg border border-[#CBD5E1] px-2.5 py-1 hover:border-[#15803D]">Year-to-Date</button>
-            <input type="date" value={start} max={end} onChange={(e) => setStart(e.target.value)} className="rounded-lg border border-[#CBD5E1] px-2.5 py-1" aria-label="BIR start date" />
+            <input type="date" value={start} max={end} onChange={(e) => setStart(e.target.value)} className="rounded-lg border border-[#CBD5E1] px-2.5 py-1" aria-label="Accounting start date" />
             <span className="text-[#64748B]">to</span>
-            <input type="date" value={end} min={start} onChange={(e) => setEnd(e.target.value)} className="rounded-lg border border-[#CBD5E1] px-2.5 py-1" aria-label="BIR end date" />
+            <input type="date" value={end} min={start} onChange={(e) => setEnd(e.target.value)} className="rounded-lg border border-[#CBD5E1] px-2.5 py-1" aria-label="Accounting end date" />
           </div>
 
           <div className="inline-flex flex-wrap gap-1 rounded-lg border border-[#E2E8E4] bg-[#F7F9F8] p-1">
@@ -396,11 +616,12 @@ export function BirAccountingReportPanel() {
 
           <AdvancedDataTable
             tableId="bir_sales_journal"
-            title="BIR Sales Journal (SJ)"
-            subtitle="Chronological sales invoice register aligned with EOPT Act (RA 11976)"
+            title="Sales Journal (SJ)"
+            subtitle="Chronological sales invoice register · Click any row to inspect details"
             rows={data.sales_journal}
             columns={salesColumns}
-            exportFilename="bir-sales-journal"
+            onRowClick={openSalesJournalDetail}
+            exportFilename="accounting-sales-journal"
           />
         </div>
       ) : null}
@@ -432,11 +653,12 @@ export function BirAccountingReportPanel() {
 
           <AdvancedDataTable
             tableId="bir_annex_a"
-            title="BIR Annual Inventory List — Annex A (RMC No. 57-2015 / RMC 8-2023)"
-            subtitle="Merchandising / Trading inventory schedule ready for BIR Excel / DVD / USB filing"
+            title="Annual Inventory List — Annex A"
+            subtitle="Merchandising / Trading inventory schedule · Click any row to inspect details"
             rows={data.inventory_annex_a.rows}
             columns={annexColumns}
-            exportFilename="bir-rmc-57-2015-annex-a-inventory"
+            onRowClick={openAnnexDetail}
+            exportFilename="accounting-annex-a-inventory"
           />
         </div>
       ) : null}
@@ -474,19 +696,21 @@ export function BirAccountingReportPanel() {
           <AdvancedDataTable
             tableId="bir_crj"
             title="Cash Receipts Journal (CRJ)"
-            subtitle="All cash inflows across POS Sales, Verified Share Capital, and Loan Repayments (Principal + Interest)"
+            subtitle="All cash inflows across POS Sales, Verified Share Capital, and Loan Repayments · Click any row to inspect details"
             rows={data.cash_receipts_journal.rows}
             columns={crjColumns}
-            exportFilename="bir-cash-receipts-journal"
+            onRowClick={openCrjDetail}
+            exportFilename="accounting-cash-receipts-journal"
           />
 
           <AdvancedDataTable
             tableId="bir_cdj"
             title="Cash Disbursements Journal (CDJ)"
-            subtitle="All cash outflows across Member Loan Disbursements and Supplier Inventory Purchases"
+            subtitle="All cash outflows across Member Loan Disbursements and Supplier Inventory Purchases · Click any row to inspect details"
             rows={data.cash_disbursements_journal.rows}
             columns={cdjColumns}
-            exportFilename="bir-cash-disbursements-journal"
+            onRowClick={openCdjDetail}
+            exportFilename="accounting-cash-disbursements-journal"
           />
         </div>
       ) : null}
@@ -518,11 +742,12 @@ export function BirAccountingReportPanel() {
 
           <AdvancedDataTable
             tableId="bir_loans_sub_ledger"
-            title="Loans Receivable Subsidiary Ledger (Member Credit — RA 9520)"
-            subtitle="Detailed debtor ledger supporting the Loans Receivable General Ledger control account"
+            title="Loans Receivable Subsidiary Ledger"
+            subtitle="Detailed debtor ledger supporting Loans Receivable · Click any row to inspect details"
             rows={data.loans_subsidiary_ledger.rows}
             columns={loanColumns}
-            exportFilename="bir-loans-subsidiary-ledger"
+            onRowClick={openLoanLedgerDetail}
+            exportFilename="accounting-loans-subsidiary-ledger"
           />
         </div>
       ) : null}
@@ -593,9 +818,13 @@ export function BirAccountingReportPanel() {
                 </thead>
                 <tbody className="divide-y divide-[#E2E8E4]">
                   {tb.rows.map((r) => (
-                    <tr key={r.code}>
+                    <tr
+                      key={r.code}
+                      onClick={() => openTrialBalanceDetail(r)}
+                      className="cursor-pointer transition-colors hover:bg-emerald-50/50"
+                    >
                       <td className="px-5 py-2.5 font-mono text-[#64748B]">{r.code}</td>
-                      <td className="px-5 py-2.5 font-medium text-[#0F172A]">{r.account}</td>
+                      <td className="px-5 py-2.5 font-medium text-[#15803D] hover:underline">{r.account}</td>
                       <td className="px-5 py-2.5 text-[#475569]">{r.category}</td>
                       <td className="px-5 py-2.5 text-right font-mono">{r.debit > 0 ? formatPHP(r.debit) : '—'}</td>
                       <td className="px-5 py-2.5 text-right font-mono">{r.credit > 0 ? formatPHP(r.credit) : '—'}</td>
@@ -612,6 +841,8 @@ export function BirAccountingReportPanel() {
           </div>
         </div>
       ) : null}
+
+      <RecordDetailDialog detail={selectedDetail} onClose={() => setSelectedDetail(null)} />
     </div>
   );
 }

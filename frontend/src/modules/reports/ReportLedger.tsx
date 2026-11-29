@@ -44,6 +44,7 @@ interface ReportLedgerProps<T extends { id: string }> {
   columns: LedgerColumn<T>[];
   scopeNote?: string;
   headerAction?: ReactNode;
+  onRowClick?: (row: T) => void;
   options: LedgerOptions;
   searchColumn: string;
   onSearchColumn: (column: string) => void;
@@ -51,7 +52,7 @@ interface ReportLedgerProps<T extends { id: string }> {
 }
 
 export function ReportLedger<T extends { id: string }>({
-  id, title, rows, columns, scopeNote, headerAction, options, searchColumn, onSearchColumn, onOptions,
+  id, title, rows, columns, scopeNote, headerAction, onRowClick, options, searchColumn, onSearchColumn, onOptions,
 }: ReportLedgerProps<T>) {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
@@ -112,7 +113,18 @@ export function ReportLedger<T extends { id: string }>({
             </thead>
             <tbody className="divide-y divide-[#E2E8E4] text-slate-700">
               {rows.slice(start, start + pageSize).map((row) => (
-                <tr key={row.id}>
+                <tr
+                  key={row.id}
+                  onClick={
+                    onRowClick
+                      ? (event) => {
+                          if ((event.target as HTMLElement).closest('button, a, input, select, label')) return;
+                          onRowClick(row);
+                        }
+                      : undefined
+                  }
+                  className={onRowClick ? 'cursor-pointer transition-colors hover:bg-emerald-50/50' : undefined}
+                >
                   {columns.map((column) => (
                     <td key={column.key} className={`px-4 py-2.5 ${column.numeric ? 'text-right font-mono tabular-nums' : ''}`}>
                       {column.render ? column.render(row) : column.value(row)}

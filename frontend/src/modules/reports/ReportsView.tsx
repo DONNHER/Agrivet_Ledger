@@ -20,6 +20,7 @@ import {
 } from '../../lib/reportExport';
 import type { ReportPeriod } from '../../lib/reportPeriods';
 import { EmptyState, ErrorState, LoadingSkeleton } from '../../components/ui/StateViews';
+import { RecordDetailDialog, type RecordDetailSpec } from '../../components/ui/RecordDetailDialog';
 import { canAccessWorkspace, useAppStore } from '../../stores/app-store';
 import { toast } from '../../stores/toast-store';
 import { DEFAULT_LEDGER_OPTIONS, filterLedger, ReportLedger, type LedgerColumn } from './ReportLedger';
@@ -158,7 +159,104 @@ function ReportWorkspace({
   const [ledger, setLedger] = useState(DEFAULT_LEDGER_OPTIONS);
   const [searchColumn, setSearchColumn] = useState('');
   const [favorites, setFavorites] = useState(() => readReportFavorites(userId));
+  const [selectedDetail, setSelectedDetail] = useState<RecordDetailSpec | null>(null);
   const printableContent = useRef<HTMLDivElement>(null);
+
+  function openProductDetail(item: CooperativeReportData['pos_report']['top_products'][number]) {
+    setSelectedDetail({
+      title: item.product_name,
+      subtitle: `SKU ${item.sku} · Top selling product (${period})`,
+      badge: { label: `${item.quantity_base.toLocaleString()} kg sold`, tone: 'green' },
+      fields: [
+        { label: 'Product Name', value: item.product_name, fullWidth: true },
+        { label: 'SKU Code', value: item.sku, mono: true },
+        { label: 'Reporting Period', value: data.period_label },
+        { label: 'Base Quantity Sold', value: `${item.quantity_base.toLocaleString()} kg`, mono: true },
+        { label: 'Period Sales Revenue', value: formatPHP(item.revenue), mono: true },
+      ],
+      actions: canOpen('inventory')
+        ? [
+            {
+              label: 'Open in Products & Inventory',
+              primary: true,
+              onClick: () => navigateToWorkspace('inventory', 'balances', { query: item.sku }),
+            },
+          ]
+        : [],
+    });
+  }
+
+  function openSaleDetail(sale: SaleRow) {
+    const actions: NonNullable<RecordDetailSpec['actions']> = [];
+    if (canOpen('pos')) {
+      actions.push({
+        label: 'Open in POS Sales & Returns',
+        primary: true,
+        onClick: () => navigateToWorkspace('pos', 'sales', { query: sale.sale_number }),
+      });
+    }
+    if (sale.source === 'preorder_fulfillment' && canOpen('orders')) {
+      actions.push({
+        label: 'Open Fulfilled Orders',
+        onClick: () => navigateToWorkspace('orders', 'fulfilled'),
+      });
+    }
+    setSelectedDetail({
+      title: sale.sale_number,
+      subtitle: 'POS Sales Ledger Record',
+      badge: {
+        label: describeSegment(sale.status),
+        tone: sale.status === 'returned' ? 'red' : sale.status === 'completed' ? 'green' : 'amber',
+      },
+      fields: [
+        { label: 'Sale Number', value: sale.sale_number, mono: true },
+        { label: 'Cashier', value: sale.cashier_name },
+        { label: 'Payment Method', value: describeSegment(sale.payment_method) },
+        { label: 'Channel', value: describeSegment(sale.source) },
+        { label: 'Total Amount', value: formatPHP(sale.total), mono: true },
+        { label: 'Timestamp', value: formatDateTime(sale.created_at), mono: true },
+      ],
+      actions,
+    });
+  }
+
+  function openLoanDetail(loan: LoanRow) {
+    const actions: NonNullable<RecordDetailSpec['actions']> = [];
+    if (canOpen('loans')) {
+      actions.push({
+        label: 'Open Loan Account',
+        primary: true,
+        onClick: () => navigateToWorkspace('loans', undefined, { loanNumber: loan.loan_number }),
+      });
+    }
+    if (canOpen('shareholders')) {
+      actions.push({
+        label: 'Open Member Profile',
+        onClick: () =>
+          navigateToWorkspace('shareholders', undefined, {
+            memberQuery: loan.membership_number || loan.shareholder_name,
+          }),
+      });
+    }
+    setSelectedDetail({
+      title: loan.loan_number,
+      subtitle: `${loan.shareholder_name} · ${loan.membership_number}`,
+      badge: {
+        label: describeSegment(loan.status),
+        tone: loan.status === 'fully_paid' ? 'green' : loan.status === 'overdue' ? 'red' : 'amber',
+      },
+      fields: [
+        { label: 'Loan Number', value: loan.loan_number, mono: true },
+        { label: 'Member', value: `${loan.shareholder_name} (${loan.membership_number})` },
+        { label: 'Term', value: `${loan.term_months} month(s)`, mono: true },
+        { label: 'Status', value: describeSegment(loan.status) },
+        { label: 'Principal', value: formatPHP(loan.principal), mono: true },
+        { label: 'Total Paid', value: formatPHP(loan.total_paid), mono: true },
+        { label: 'Outstanding Balance', value: formatPHP(loan.outstanding_balance), mono: true, fullWidth: true },
+      ],
+      actions,
+    });
+  }
 
   const linkedSaleColumns = useMemo<LedgerColumn<SaleRow>[]>(() => {
     const canPos = Boolean(role && canAccessWorkspace(role, 'pos'));
@@ -489,7 +587,7 @@ function ReportWorkspace({
                   : 'text-[#475569] hover:text-[#0F172A]'
               }`}
             >
-              BIR Accounting
+              Accounting
             </button>
           ) : null}
           <button
@@ -888,7 +986,14 @@ function ReportWorkspace({
                     </thead>
                     <tbody className="divide-y divide-[#E2E8E4]">
                       {data.pos_report.top_products.map((item) => (
-                        <tr key={item.sku} className="hover:bg-[#F7F9F8]/70">
+                        <tr
+                          key={item.sku}
+                          onClick={(event) => {
+                            if ((event.target as HTMLElement).closest('button, a')) return;
+                            openProductDetail(item);
+                          }}
+                          className="cursor-pointer transition-colors hover:bg-emerald-50/50"
+                        >
                           <td className="px-4 py-2.5">
                             {canOpen('inventory') ? (
                               <button
@@ -931,6 +1036,7 @@ function ReportWorkspace({
             title="POS Sales Ledger"
             rows={saleRows}
             columns={linkedSaleColumns}
+            onRowClick={openSaleDetail}
             scopeNote={data.pos_report.sales_count > data.pos_report.recent_sales.length ? `Showing matches from the ${data.pos_report.recent_sales.length} most recent sales in this period.` : undefined}
             headerAction={
               canOpen('pos') ? (
@@ -1082,6 +1188,7 @@ function ReportWorkspace({
             title="Cooperative Loan Portfolio Ledger"
             rows={loanRows}
             columns={linkedLoanColumns}
+            onRowClick={openLoanDetail}
             headerAction={
               canOpen('loans') ? (
                 <button
@@ -1103,6 +1210,8 @@ function ReportWorkspace({
       </div>
       </>
       ) : null}
+
+      <RecordDetailDialog detail={selectedDetail} onClose={() => setSelectedDetail(null)} />
     </div>
   );
 }
