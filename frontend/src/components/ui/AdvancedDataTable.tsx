@@ -42,6 +42,7 @@ export function AdvancedDataTable<T extends { id: string }>({
   columns,
   exportFilename,
   headerActions,
+  hideExportButtons = false,
   filterBar,
   bulkActions = [],
   emptyTitle = 'No records found',
@@ -56,6 +57,7 @@ export function AdvancedDataTable<T extends { id: string }>({
   columns: TableColumn<T>[];
   exportFilename: string;
   headerActions?: ReactNode;
+  hideExportButtons?: boolean;
   filterBar?: ReactNode;
   bulkActions?: BulkActionOption<T>[];
   emptyTitle?: string;
@@ -219,7 +221,7 @@ export function AdvancedDataTable<T extends { id: string }>({
           {subtitle ? <p className="text-xs text-[#64748B]">{subtitle}</p> : null}
         </div>
         <div className="flex flex-wrap items-center gap-2">
-          {headerActions}
+          {!hideExportButtons ? headerActions : null}
           <div className="relative">
             <button
               type="button"
@@ -251,38 +253,42 @@ export function AdvancedDataTable<T extends { id: string }>({
             ) : null}
           </div>
 
-          <button
-            type="button"
-            onClick={() => handleExport('xlsx')}
-            disabled={sortedRows.length === 0}
-            className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs font-medium text-[#0F172A] hover:border-[#15803D] disabled:opacity-50"
-          >
-            <FileSpreadsheet className="h-3.5 w-3.5 text-[#15803D]" /> Excel
-          </button>
-          <button
-            type="button"
-            onClick={() => handleExport('csv')}
-            disabled={sortedRows.length === 0}
-            className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs font-medium text-[#0F172A] hover:border-[#15803D] disabled:opacity-50"
-          >
-            CSV
-          </button>
-          <button
-            type="button"
-            onClick={() => handleExport('json')}
-            disabled={sortedRows.length === 0}
-            className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs font-medium text-[#0F172A] hover:border-[#15803D] disabled:opacity-50"
-          >
-            JSON
-          </button>
-          <button
-            type="button"
-            onClick={() => handleExport('pdf')}
-            disabled={sortedRows.length === 0}
-            className="inline-flex items-center gap-1 rounded-lg bg-[#15803D] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[#166534] disabled:opacity-50"
-          >
-            <Download className="h-3.5 w-3.5" /> PDF
-          </button>
+          {hideExportButtons ? headerActions : (
+            <>
+              <button
+                type="button"
+                onClick={() => handleExport('xlsx')}
+                disabled={sortedRows.length === 0}
+                className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs font-medium text-[#0F172A] hover:border-[#15803D] disabled:opacity-50"
+              >
+                <FileSpreadsheet className="h-3.5 w-3.5 text-[#15803D]" /> Excel
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExport('csv')}
+                disabled={sortedRows.length === 0}
+                className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs font-medium text-[#0F172A] hover:border-[#15803D] disabled:opacity-50"
+              >
+                CSV
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExport('json')}
+                disabled={sortedRows.length === 0}
+                className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs font-medium text-[#0F172A] hover:border-[#15803D] disabled:opacity-50"
+              >
+                JSON
+              </button>
+              <button
+                type="button"
+                onClick={() => handleExport('pdf')}
+                disabled={sortedRows.length === 0}
+                className="inline-flex items-center gap-1 rounded-lg bg-[#15803D] px-2.5 py-1.5 text-xs font-medium text-white hover:bg-[#166534] disabled:opacity-50"
+              >
+                <Download className="h-3.5 w-3.5" /> PDF
+              </button>
+            </>
+          )}
         </div>
       </div>
 

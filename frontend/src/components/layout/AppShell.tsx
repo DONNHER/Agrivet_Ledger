@@ -88,10 +88,6 @@ const NAV_ITEMS: NavItem[] = [
     subItems: [
       { id: 'balances', label: 'Stock Balances', roles: ['admin', 'cashier'] },
       { id: 'movements', label: 'Ledger Movements', roles: ['admin', 'manager'] },
-      { id: 'receipt', label: 'Receive Stock', roles: ['admin', 'manager'] },
-      { id: 'adjust', label: 'Adjustment', roles: ['admin', 'manager'] },
-      { id: 'create', label: 'New Product', roles: ['admin', 'manager'] },
-      { id: 'import-export', label: 'Import / Export', roles: ['admin', 'manager'] },
     ],
   },
   { id: 'shareholders', label: 'Shareholders', icon: Users },

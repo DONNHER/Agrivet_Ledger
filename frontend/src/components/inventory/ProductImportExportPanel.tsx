@@ -224,7 +224,7 @@ export function ProductImportExportPanel({
     return true;
   });
 
-  async function handleFilteredExport(format: 'xlsx' | 'csv' | 'pdf') {
+  async function handleFilteredExport(format: 'xlsx' | 'csv' | 'json' | 'pdf') {
     const filename = exportProductsDataset(filteredExportProducts, exportColumns, format);
     onFeedback({
       tone: 'green',
@@ -503,6 +503,15 @@ export function ProductImportExportPanel({
               >
                 <Download className="h-3.5 w-3.5 text-[#15803D]" />
                 <span>Export CSV</span>
+              </button>
+              <button
+                type="button"
+                disabled={filteredExportProducts.length === 0 || exportColumns.length === 0}
+                onClick={() => handleFilteredExport('json')}
+                className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-medium text-[#0F172A] hover:border-[#15803D] disabled:opacity-40"
+              >
+                <Download className="h-3.5 w-3.5 text-[#15803D]" />
+                <span>Export JSON</span>
               </button>
               <button
                 type="button"

@@ -412,7 +412,7 @@ export type ProductExportColumn =
 export function exportProductsDataset(
   products: Product[],
   columns: ProductExportColumn[],
-  format: 'xlsx' | 'csv' | 'pdf'
+  format: 'xlsx' | 'csv' | 'json' | 'pdf'
 ): string {
   const stamp = new Date().toISOString().slice(0, 10);
   const filename = `argivit-inventory-export-${stamp}.${format}`;
@@ -451,6 +451,19 @@ export function exportProductsDataset(
     }
     return out;
   });
+
+  if (format === 'json') {
+    const blob = new Blob([JSON.stringify(rows, null, 2)], { type: 'application/json;charset=utf-8' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = filename;
+    document.body.appendChild(link);
+    link.click();
+    link.remove();
+    URL.revokeObjectURL(url);
+    return filename;
+  }
 
   if (format === 'pdf') {
     const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });

@@ -1,13 +1,14 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowDownToLine,
+  ArrowLeft,
   FileSpreadsheet,
-  History,
   PackagePlus,
   Printer,
   ScanBarcode,
   SlidersHorizontal,
+  X,
 } from 'lucide-react';
 import { apiRequest, ApiError } from '../../lib/api';
 import { formatDateTime, formatPHP } from '../../lib/productAssets';
@@ -38,20 +39,31 @@ export function InventoryView() {
 
   const rawTab = useAppStore((s) => s.subTabs.inventory);
   const setWorkspaceSubTab = useAppStore((s) => s.setWorkspaceSubTab);
-  const tab: 'balances' | 'movements' | 'receipt' | 'adjust' | 'create' | 'import-export' =
-    (rawTab === 'balances' && !canViewBalances) ||
-    (rawTab === 'movements' && !canViewMovements) ||
-    (!canEdit &&
-      (rawTab === 'receipt' || rawTab === 'adjust' || rawTab === 'create' || rawTab === 'import-export'))
-      ? defaultTab
-      : rawTab;
-  const setTab = (next: 'balances' | 'movements' | 'receipt' | 'adjust' | 'create' | 'import-export') =>
+  const tab: 'balances' | 'movements' | 'import-export' =
+    rawTab === 'movements' && canViewMovements
+      ? 'movements'
+      : rawTab === 'import-export' && canEdit
+      ? 'import-export'
+      : rawTab === 'balances' && canViewBalances
+      ? 'balances'
+      : defaultTab;
+  const setTab = (next: 'balances' | 'movements' | 'import-export') =>
     setWorkspaceSubTab('inventory', next);
-  const [balancePage, setBalancePage] = useState(1);
+  const [activeModal, setActiveModal] = useState<'receipt' | 'adjust' | 'create' | null>(null);
+  const [balancePage] = useState(1);
   const [movementsPage, setMovementsPage] = useState(1);
   const [movementsPerPage, setMovementsPerPage] = useState(10);
   const [feedback, setFeedback] = useState<{ tone: 'green' | 'red'; text: string } | null>(null);
   const [pendingTx, setPendingTx] = useState<PendingInventoryTx | null>(null);
+
+  useEffect(() => {
+    if (!activeModal || pendingTx) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') setActiveModal(null);
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [activeModal, pendingTx]);
 
   // Stock Receipt form state
   const [rcptSupplierId, setRcptSupplierId] = useState('sup-1');
@@ -91,7 +103,7 @@ export function InventoryView() {
 
   const allProductsQuery = useQuery({
     queryKey: ['inventory-all-products'],
-    enabled: tab === 'receipt' || tab === 'adjust' || tab === 'import-export',
+    enabled: activeModal === 'receipt' || activeModal === 'adjust' || tab === 'import-export',
     queryFn: async () => (await apiRequest<Product[]>('/products')).data,
   });
 
@@ -131,7 +143,7 @@ export function InventoryView() {
       toast.success(res.message);
       setFeedback({ tone: 'green', text: res.message });
       setRcptNotes('');
-      setTab(defaultTab);
+      setActiveModal(null);
       queryClient.invalidateQueries({ queryKey: ['products-catalog-full'] });
       queryClient.invalidateQueries({ queryKey: ['inventory-balances'] });
       queryClient.invalidateQueries({ queryKey: ['inventory-movements'] });
@@ -157,7 +169,7 @@ export function InventoryView() {
       toast.success(res.message);
       setFeedback({ tone: 'green', text: res.message });
       setAdjNotes('');
-      setTab('movements');
+      setActiveModal(null);
       queryClient.invalidateQueries({ queryKey: ['products-catalog-full'] });
       queryClient.invalidateQueries({ queryKey: ['inventory-balances'] });
       queryClient.invalidateQueries({ queryKey: ['inventory-movements'] });
@@ -198,13 +210,15 @@ export function InventoryView() {
         }),
       }),
     onSuccess: (res) => {
+      toast.success(res.message);
       setFeedback({ tone: 'green', text: res.message });
       setLabelProduct(res.data.barcode ? res.data : null);
       setNewName('');
       setNewSku('');
       setNewBarcode('');
       setNewDesc('');
-      setTab(defaultTab);
+      setActiveModal(null);
+      queryClient.invalidateQueries({ queryKey: ['products-catalog-full'] });
       queryClient.invalidateQueries({ queryKey: ['inventory-balances'] });
       queryClient.invalidateQueries({ queryKey: ['shop-products'] });
       queryClient.invalidateQueries({ queryKey: ['pos-catalog-cache'] });
@@ -358,82 +372,45 @@ export function InventoryView() {
     };
   }
 
+  const inventoryActionButtons = canEdit ? (
+    <>
+      <button
+        type="button"
+        onClick={() => setActiveModal('receipt')}
+        className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs font-medium text-[#0F172A] transition-colors hover:border-[#15803D] hover:text-[#15803D] whitespace-nowrap"
+      >
+        <ArrowDownToLine className="h-3.5 w-3.5 text-[#15803D]" />
+        Receive Stock
+      </button>
+      <button
+        type="button"
+        onClick={() => setActiveModal('adjust')}
+        className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs font-medium text-[#0F172A] transition-colors hover:border-[#15803D] hover:text-[#15803D] whitespace-nowrap"
+      >
+        <SlidersHorizontal className="h-3.5 w-3.5 text-[#15803D]" />
+        Adjustment
+      </button>
+      <button
+        type="button"
+        onClick={() => setActiveModal('create')}
+        className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs font-medium text-[#0F172A] transition-colors hover:border-[#15803D] hover:text-[#15803D] whitespace-nowrap"
+      >
+        <PackagePlus className="h-3.5 w-3.5 text-[#15803D]" />
+        New Product
+      </button>
+      <button
+        type="button"
+        onClick={() => setTab('import-export')}
+        className="inline-flex items-center gap-1.5 rounded-lg bg-[#15803D] px-2.5 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#166534] whitespace-nowrap"
+      >
+        <FileSpreadsheet className="h-3.5 w-3.5" />
+        Import / Export
+      </button>
+    </>
+  ) : null;
+
   return (
     <div className="space-y-5">
-      <div className="flex flex-wrap items-center justify-between gap-3">
-        <div className="flex flex-wrap items-center gap-1 rounded-lg border border-[#E2E8E4] bg-white p-1">
-          {canViewBalances ? (
-            <button
-              type="button"
-              onClick={() => setTab('balances')}
-              className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
-                tab === 'balances' ? 'bg-[#15803D] text-white' : 'text-[#475569] hover:text-[#0F172A]'
-              }`}
-            >
-              Stock Balances
-            </button>
-          ) : null}
-          {canViewMovements ? (
-            <button
-              type="button"
-              onClick={() => setTab('movements')}
-              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
-                tab === 'movements' ? 'bg-[#15803D] text-white' : 'text-[#475569] hover:text-[#0F172A]'
-              }`}
-            >
-              <History className="h-3.5 w-3.5" />
-              Ledger Movements
-            </button>
-          ) : null}
-          {canEdit ? (
-            <>
-              <button
-                type="button"
-                onClick={() => setTab('receipt')}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
-                  tab === 'receipt' ? 'bg-[#15803D] text-white' : 'text-[#475569] hover:text-[#0F172A]'
-                }`}
-              >
-                <ArrowDownToLine className="h-3.5 w-3.5" />
-                Receive Stock
-              </button>
-              <button
-                type="button"
-                onClick={() => setTab('adjust')}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
-                  tab === 'adjust' ? 'bg-[#15803D] text-white' : 'text-[#475569] hover:text-[#0F172A]'
-                }`}
-              >
-                <SlidersHorizontal className="h-3.5 w-3.5" />
-                Adjustment
-              </button>
-              <button
-                type="button"
-                onClick={() => setTab('create')}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
-                  tab === 'create' ? 'bg-[#15803D] text-white' : 'text-[#475569] hover:text-[#0F172A]'
-                }`}
-              >
-                <PackagePlus className="h-3.5 w-3.5" />
-                New Product
-              </button>
-              <button
-                type="button"
-                onClick={() => setTab('import-export')}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
-                  tab === 'import-export'
-                    ? 'bg-[#15803D] text-white'
-                    : 'text-[#475569] hover:text-[#0F172A]'
-                }`}
-              >
-                <FileSpreadsheet className="h-3.5 w-3.5" />
-                Import / Export
-              </button>
-            </>
-          ) : null}
-        </div>
-      </div>
-
       {feedback ? (
         <div
           role="status"
@@ -471,18 +448,24 @@ export function InventoryView() {
           categories={metaQuery.data?.categories || []}
           canEdit={canEdit}
           isAdmin={role === 'admin'}
+          headerActions={inventoryActionButtons}
         />
       ) : null}
 
       {tab === 'movements' && canViewMovements ? (
         <div className="overflow-hidden rounded-xl border border-[#E2E8E4] bg-white">
-          <div className="border-b border-[#E2E8E4] px-5 py-4">
-            <h2 className="font-display text-base font-semibold text-[#0F172A]">
-              Inventory Movements Ledger
-            </h2>
-            <p className="text-xs text-[#64748B]">
-              Append-only audit log of all receipts, POS sales, offline sync batches, returns, and adjustments
-            </p>
+          <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8E4] px-5 py-4">
+            <div>
+              <h2 className="font-display text-base font-semibold text-[#0F172A]">
+                Inventory Movements Ledger
+              </h2>
+              <p className="text-xs text-[#64748B]">
+                Append-only audit log of all receipts, POS sales, offline sync batches, returns, and adjustments
+              </p>
+            </div>
+            {inventoryActionButtons ? (
+              <div className="flex flex-wrap items-center gap-2">{inventoryActionButtons}</div>
+            ) : null}
           </div>
           {movementsQuery.isLoading ? (
             <div className="p-5">
@@ -543,411 +526,533 @@ export function InventoryView() {
         </div>
       ) : null}
 
-      {tab === 'receipt' && canEdit ? (
-        <form
-          onSubmit={handleReceiptSubmit}
-          className="max-w-xl rounded-xl border border-[#E2E8E4] bg-white p-6 space-y-4"
-        >
-          <div>
-            <h2 className="font-display text-base font-semibold text-[#0F172A]">
-              Receive Supplier Stock
-            </h2>
-            <p className="text-xs text-[#64748B]">
-              Incoming sacks or base units are automatically converted into warehouse kilogram balances
-            </p>
-          </div>
-
-          <div>
-            <label htmlFor="rcpt-supplier" className="block text-xs font-medium text-[#334155]">
-              Supplier
-            </label>
-            <select
-              id="rcpt-supplier"
-              value={rcptSupplierId}
-              onChange={(e) => setRcptSupplierId(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-sm"
+      {tab === 'import-export' && canEdit ? (
+        <div className="space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <button
+              type="button"
+              onClick={() => setTab(defaultTab)}
+              className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-medium text-[#334155] transition-colors hover:border-[#15803D] hover:text-[#15803D]"
             >
-              {(metaQuery.data?.suppliers || []).map((s) => (
-                <option key={s.id} value={s.id}>
-                  {s.name}
-                </option>
-              ))}
-            </select>
+              <ArrowLeft className="h-3.5 w-3.5" />
+              {canViewBalances ? 'Back to Stock Balances' : 'Back to Ledger Movements'}
+            </button>
           </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label htmlFor="rcpt-product" className="block text-xs font-medium text-[#334155]">
-                Product
-              </label>
-              <select
-                id="rcpt-product"
-                value={rcptProductId}
-                onChange={(e) => {
-                  setRcptProductId(e.target.value);
-                  setRcptUnitId('');
-                }}
-                className="mt-1 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-sm"
-              >
-                {products.map((p) => (
-                  <option key={p.id} value={p.id}>
-                    {p.name} ({p.sku})
-                  </option>
-                ))}
-              </select>
-            </div>
-
-            <div>
-              <label htmlFor="rcpt-unit" className="block text-xs font-medium text-[#334155]">
-                Receiving Unit
-              </label>
-              <select
-                id="rcpt-unit"
-                value={rcptUnitId || selectedRcptProd?.units[0]?.id || ''}
-                onChange={(e) => setRcptUnitId(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-sm"
-              >
-                {(selectedRcptProd?.units || []).map((u) => (
-                  <option key={u.id} value={u.id}>
-                    {u.unit_name} ({u.conversion_factor} kg)
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div>
-            <label htmlFor="rcpt-qty" className="block text-xs font-medium text-[#334155]">
-              Quantity
-            </label>
-            <input
-              id="rcpt-qty"
-              type="number"
-              min="0.1"
-              step="any"
-              required
-              value={rcptQty}
-              onChange={(e) => setRcptQty(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-sm"
-            />
-          </div>
-
-          <div>
-            <label htmlFor="rcpt-notes" className="block text-xs font-medium text-[#334155]">
-              Delivery Waybill / Notes
-            </label>
-            <input
-              id="rcpt-notes"
-              type="text"
-              value={rcptNotes}
-              onChange={(e) => setRcptNotes(e.target.value)}
-              placeholder="Waybill #WB-4410"
-              className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-sm"
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={receiptMutation.isPending}
-            className="rounded-lg bg-[#15803D] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#166534] disabled:opacity-50"
-          >
-            {receiptMutation.isPending ? 'Posting Receipt...' : 'Post Stock Receipt'}
-          </button>
-        </form>
+          <ProductImportExportPanel
+            categories={metaQuery.data?.categories || []}
+            allProducts={allProductsQuery.data || pagedProducts}
+            onFeedback={setFeedback}
+          />
+        </div>
       ) : null}
 
-      {tab === 'adjust' && canEdit ? (
-        <form
-          onSubmit={handleAdjustSubmit}
-          className="max-w-xl rounded-xl border border-[#E2E8E4] bg-white p-6 space-y-4"
+      {/* Receive Stock Popup Dialog */}
+      {activeModal === 'receipt' && canEdit ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="receive-stock-modal-title"
+          className="fixed inset-0 z-40 flex items-center justify-center p-4"
         >
-          <div>
-            <h2 className="font-display text-base font-semibold text-[#0F172A]">
-              Auditable Inventory Adjustment
-            </h2>
-            <p className="text-xs text-[#64748B]">
-              Record physical cycle-count variances or damaged bag write-offs in base kilograms
-            </p>
-          </div>
-
-          <div>
-            <label htmlFor="adj-prod" className="block text-xs font-medium text-[#334155]">
-              Product
-            </label>
-            <select
-              id="adj-prod"
-              value={adjProductId}
-              onChange={(e) => setAdjProductId(e.target.value)}
-              className="mt-1 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-sm"
-            >
-              {products.map((p) => (
-                <option key={p.id} value={p.id}>
-                  {p.name} (Current: {p.stock_base} {p.base_unit})
-                </option>
-              ))}
-            </select>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label htmlFor="adj-dir" className="block text-xs font-medium text-[#334155]">
-                Adjustment Type
-              </label>
-              <select
-                id="adj-dir"
-                value={adjDirection}
-                onChange={(e) => setAdjDirection(e.target.value as 'increase' | 'decrease')}
-                className="mt-1 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-sm"
-              >
-                <option value="increase">Increase (+ Base kg)</option>
-                <option value="decrease">Decrease (- Base kg)</option>
-              </select>
-            </div>
-            <div>
-              <label htmlFor="adj-qty" className="block text-xs font-medium text-[#334155]">
-                Quantity (Base kg)
-              </label>
-              <input
-                id="adj-qty"
-                type="number"
-                min="0.1"
-                step="any"
-                required
-                value={adjQtyBase}
-                onChange={(e) => setAdjQtyBase(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-sm"
-              />
-            </div>
-          </div>
-
-          <div>
-            <label htmlFor="adj-reason" className="block text-xs font-medium text-[#334155]">
-              Audit Reason
-            </label>
-            <input
-              id="adj-reason"
-              type="text"
-              required
-              value={adjNotes}
-              onChange={(e) => setAdjNotes(e.target.value)}
-              placeholder="Physical warehouse cycle count variance"
-              className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-sm"
-            />
-          </div>
-
-          <button
-            type="submit"
-            disabled={adjustMutation.isPending}
-            className="rounded-lg bg-[#15803D] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#166534] disabled:opacity-50"
+          <div
+            className="fixed inset-0 bg-slate-900/55 backdrop-blur-[1px]"
+            onClick={() => setActiveModal(null)}
+          />
+          <form
+            onSubmit={handleReceiptSubmit}
+            className="relative z-10 flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[#CBD5E1] bg-white shadow-2xl"
           >
-            {adjustMutation.isPending ? 'Recording...' : 'Record Adjustment'}
-          </button>
-        </form>
-      ) : null}
-
-      {tab === 'create' && canEdit ? (
-        <form
-          onSubmit={handleCreateSubmit}
-          className="max-w-2xl rounded-xl border border-[#E2E8E4] bg-white p-6 space-y-4"
-        >
-          <div>
-            <h2 className="font-display text-base font-semibold text-[#0F172A]">
-              Add Dual-Unit Cooperative Product
-            </h2>
-            <p className="text-xs text-[#64748B]">
-              Define base kilogram tracking alongside bulk sack and retail per-kilogram selling prices
-            </p>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
-            <div>
-              <label htmlFor="np-name" className="block text-xs font-medium text-[#334155]">
-                Product Name
-              </label>
-              <input
-                id="np-name"
-                type="text"
-                required
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                placeholder="Ammonium Sulfate 21-0-0"
-                className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-sm"
-              />
-            </div>
-            <div>
-              <label htmlFor="np-cat" className="block text-xs font-medium text-[#334155]">
-                Category
-              </label>
-              <select
-                id="np-cat"
-                value={newCatId}
-                onChange={(e) => setNewCatId(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-sm"
-              >
-                {(metaQuery.data?.categories || []).map((c) => (
-                  <option key={c.id} value={c.id}>
-                    {c.name}
-                  </option>
-                ))}
-              </select>
-            </div>
-          </div>
-
-          <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
-            <div>
-              <label htmlFor="np-sku" className="block text-xs font-medium text-[#334155]">
-                SKU
-              </label>
-              <input
-                id="np-sku"
-                type="text"
-                required
-                value={newSku}
-                onChange={(e) => setNewSku(e.target.value)}
-                placeholder="AGR-FERT-003"
-                className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-sm"
-              />
-            </div>
-            <div>
-              <label htmlFor="np-barcode" className="block text-xs font-medium text-[#334155]">
-                Product barcode
-              </label>
-              <input
-                id="np-barcode"
-                type="text"
-                value={newBarcode}
-                onChange={(e) => setNewBarcode(e.target.value)}
-                onKeyDown={(e) => {
-                  if (e.key === 'Enter') {
-                    e.preventDefault();
-                    setNewBarcode(e.currentTarget.value.trim());
-                  }
-                }}
-                autoComplete="off"
-                spellCheck={false}
-                maxLength={32}
-                pattern={'[\\x20-\\x7E]{3,32}'}
-                aria-describedby="np-barcode-help"
-                placeholder="Scan or enter barcode"
-                className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-sm"
-              />
+            <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[#E2E8E4] px-5 py-4">
+              <div>
+                <h2
+                  id="receive-stock-modal-title"
+                  className="font-display text-base font-semibold text-[#0F172A]"
+                >
+                  Receive Supplier Stock
+                </h2>
+                <p className="text-xs text-[#64748B]">
+                  Incoming sacks or base units are automatically converted into warehouse kilogram balances
+                </p>
+              </div>
               <button
                 type="button"
-                onClick={generateBarcode}
-                disabled={Boolean(newBarcode.trim())}
-                className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-40"
+                aria-label="Close Receive Stock dialog"
+                onClick={() => setActiveModal(null)}
+                className="rounded-lg p-1.5 text-[#64748B] hover:bg-[#F7F9F8] hover:text-[#0F172A]"
               >
-                <ScanBarcode className="h-4 w-4" /> Generate barcode
+                <X className="h-4 w-4" />
               </button>
-              <p id="np-barcode-help" className="mt-1 text-xs text-slate-600">Focus the field to scan a supplier label. Generate a code for an unlabeled product.</p>
             </div>
-            <div>
-              <label htmlFor="np-cost" className="block text-xs font-medium text-[#334155]">
-                Cost / kg (PHP)
-              </label>
-              <input
-                id="np-cost"
-                type="number"
-                min="0"
-                step="any"
-                required
-                value={newCost}
-                onChange={(e) => setNewCost(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-sm"
-              />
-            </div>
-          </div>
 
-          <div>
-            <label htmlFor="np-desc" className="block text-xs font-medium text-[#334155]">
-              Description
-            </label>
-            <input
-              id="np-desc"
-              type="text"
-              required
-              value={newDesc}
-              onChange={(e) => setNewDesc(e.target.value)}
-              placeholder="Nitrogen-sulfur granular fertilizer for lowland rice paddies."
-              className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-sm"
-            />
-          </div>
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
+              <div>
+                <label htmlFor="rcpt-supplier" className="block text-xs font-medium text-[#334155]">
+                  Supplier
+                </label>
+                <select
+                  id="rcpt-supplier"
+                  value={rcptSupplierId}
+                  onChange={(e) => setRcptSupplierId(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-sm"
+                >
+                  {(metaQuery.data?.suppliers || []).map((s) => (
+                    <option key={s.id} value={s.id}>
+                      {s.name}
+                    </option>
+                  ))}
+                </select>
+              </div>
 
-          <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-            <div>
-              <label htmlFor="np-sfac" className="block text-xs font-medium text-[#334155]">
-                Sack Weight (kg)
-              </label>
-              <input
-                id="np-sfac"
-                type="number"
-                min="1"
-                required
-                value={newSackFactor}
-                onChange={(e) => setNewSackFactor(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-sm"
-              />
-            </div>
-            <div>
-              <label htmlFor="np-sprice" className="block text-xs font-medium text-[#334155]">
-                Sack Price (PHP)
-              </label>
-              <input
-                id="np-sprice"
-                type="number"
-                min="1"
-                required
-                value={newSackPrice}
-                onChange={(e) => setNewSackPrice(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-sm"
-              />
-            </div>
-            <div>
-              <label htmlFor="np-kgprice" className="block text-xs font-medium text-[#334155]">
-                Per kg Price (PHP)
-              </label>
-              <input
-                id="np-kgprice"
-                type="number"
-                min="1"
-                required
-                value={newKgPrice}
-                onChange={(e) => setNewKgPrice(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-sm"
-              />
-            </div>
-            <div>
-              <label htmlFor="np-open" className="block text-xs font-medium text-[#334155]">
-                Opening Stock (kg)
-              </label>
-              <input
-                id="np-open"
-                type="number"
-                min="0"
-                required
-                value={newOpeningStock}
-                onChange={(e) => setNewOpeningStock(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-sm"
-              />
-            </div>
-          </div>
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="rcpt-product" className="block text-xs font-medium text-[#334155]">
+                    Product
+                  </label>
+                  <select
+                    id="rcpt-product"
+                    value={rcptProductId}
+                    onChange={(e) => {
+                      setRcptProductId(e.target.value);
+                      setRcptUnitId('');
+                    }}
+                    className="mt-1 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-sm"
+                  >
+                    {products.map((p) => (
+                      <option key={p.id} value={p.id}>
+                        {p.name} ({p.sku})
+                      </option>
+                    ))}
+                  </select>
+                </div>
 
-          <button
-            type="submit"
-            disabled={createProductMutation.isPending}
-            className="rounded-lg bg-[#15803D] px-5 py-2.5 text-sm font-medium text-white hover:bg-[#166534] disabled:opacity-50"
-          >
-            {createProductMutation.isPending ? 'Creating Product...' : 'Create Product'}
-          </button>
-        </form>
+                <div>
+                  <label htmlFor="rcpt-unit" className="block text-xs font-medium text-[#334155]">
+                    Receiving Unit
+                  </label>
+                  <select
+                    id="rcpt-unit"
+                    value={rcptUnitId || selectedRcptProd?.units[0]?.id || ''}
+                    onChange={(e) => setRcptUnitId(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-sm"
+                  >
+                    {(selectedRcptProd?.units || []).map((u) => (
+                      <option key={u.id} value={u.id}>
+                        {u.unit_name} ({u.conversion_factor} kg)
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="rcpt-qty" className="block text-xs font-medium text-[#334155]">
+                  Quantity
+                </label>
+                <input
+                  id="rcpt-qty"
+                  type="number"
+                  min="0.1"
+                  step="any"
+                  required
+                  value={rcptQty}
+                  onChange={(e) => setRcptQty(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-sm"
+                />
+              </div>
+
+              <div>
+                <label htmlFor="rcpt-notes" className="block text-xs font-medium text-[#334155]">
+                  Delivery Waybill / Notes
+                </label>
+                <input
+                  id="rcpt-notes"
+                  type="text"
+                  value={rcptNotes}
+                  onChange={(e) => setRcptNotes(e.target.value)}
+                  placeholder="Waybill #WB-4410"
+                  className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="flex shrink-0 items-center justify-end gap-2 border-t border-[#E2E8E4] bg-[#F7F9F8] px-5 py-3.5">
+              <button
+                type="button"
+                onClick={() => setActiveModal(null)}
+                className="rounded-lg border border-[#CBD5E1] bg-white px-4 py-2 text-xs font-medium text-[#475569] hover:bg-[#F1F5F9]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={receiptMutation.isPending}
+                className="rounded-lg bg-[#15803D] px-5 py-2 text-xs font-semibold text-white hover:bg-[#166534] disabled:opacity-50"
+              >
+                {receiptMutation.isPending ? 'Posting Receipt...' : 'Post Stock Receipt'}
+              </button>
+            </div>
+          </form>
+        </div>
       ) : null}
 
-      {tab === 'import-export' && canEdit ? (
-        <ProductImportExportPanel
-          categories={metaQuery.data?.categories || []}
-          allProducts={allProductsQuery.data || pagedProducts}
-          onFeedback={setFeedback}
-        />
+      {/* Inventory Adjustment Popup Dialog */}
+      {activeModal === 'adjust' && canEdit ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="adjust-stock-modal-title"
+          className="fixed inset-0 z-40 flex items-center justify-center p-4"
+        >
+          <div
+            className="fixed inset-0 bg-slate-900/55 backdrop-blur-[1px]"
+            onClick={() => setActiveModal(null)}
+          />
+          <form
+            onSubmit={handleAdjustSubmit}
+            className="relative z-10 flex max-h-[90vh] w-full max-w-xl flex-col overflow-hidden rounded-2xl border border-[#CBD5E1] bg-white shadow-2xl"
+          >
+            <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[#E2E8E4] px-5 py-4">
+              <div>
+                <h2
+                  id="adjust-stock-modal-title"
+                  className="font-display text-base font-semibold text-[#0F172A]"
+                >
+                  Auditable Inventory Adjustment
+                </h2>
+                <p className="text-xs text-[#64748B]">
+                  Record physical cycle-count variances or damaged bag write-offs in base kilograms
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close Inventory Adjustment dialog"
+                onClick={() => setActiveModal(null)}
+                className="rounded-lg p-1.5 text-[#64748B] hover:bg-[#F7F9F8] hover:text-[#0F172A]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
+              <div>
+                <label htmlFor="adj-prod" className="block text-xs font-medium text-[#334155]">
+                  Product
+                </label>
+                <select
+                  id="adj-prod"
+                  value={adjProductId}
+                  onChange={(e) => setAdjProductId(e.target.value)}
+                  className="mt-1 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-sm"
+                >
+                  {products.map((p) => (
+                    <option key={p.id} value={p.id}>
+                      {p.name} (Current: {p.stock_base} {p.base_unit})
+                    </option>
+                  ))}
+                </select>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="adj-dir" className="block text-xs font-medium text-[#334155]">
+                    Adjustment Type
+                  </label>
+                  <select
+                    id="adj-dir"
+                    value={adjDirection}
+                    onChange={(e) => setAdjDirection(e.target.value as 'increase' | 'decrease')}
+                    className="mt-1 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-sm"
+                  >
+                    <option value="increase">Increase (+ Base kg)</option>
+                    <option value="decrease">Decrease (- Base kg)</option>
+                  </select>
+                </div>
+                <div>
+                  <label htmlFor="adj-qty" className="block text-xs font-medium text-[#334155]">
+                    Quantity (Base kg)
+                  </label>
+                  <input
+                    id="adj-qty"
+                    type="number"
+                    min="0.1"
+                    step="any"
+                    required
+                    value={adjQtyBase}
+                    onChange={(e) => setAdjQtyBase(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-sm"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="adj-reason" className="block text-xs font-medium text-[#334155]">
+                  Audit Reason
+                </label>
+                <input
+                  id="adj-reason"
+                  type="text"
+                  required
+                  value={adjNotes}
+                  onChange={(e) => setAdjNotes(e.target.value)}
+                  placeholder="Physical warehouse cycle count variance"
+                  className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-sm"
+                />
+              </div>
+            </div>
+
+            <div className="flex shrink-0 items-center justify-end gap-2 border-t border-[#E2E8E4] bg-[#F7F9F8] px-5 py-3.5">
+              <button
+                type="button"
+                onClick={() => setActiveModal(null)}
+                className="rounded-lg border border-[#CBD5E1] bg-white px-4 py-2 text-xs font-medium text-[#475569] hover:bg-[#F1F5F9]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={adjustMutation.isPending}
+                className="rounded-lg bg-[#15803D] px-5 py-2 text-xs font-semibold text-white hover:bg-[#166534] disabled:opacity-50"
+              >
+                {adjustMutation.isPending ? 'Recording...' : 'Record Adjustment'}
+              </button>
+            </div>
+          </form>
+        </div>
+      ) : null}
+
+      {/* New Product Popup Dialog */}
+      {activeModal === 'create' && canEdit ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="new-product-modal-title"
+          className="fixed inset-0 z-40 flex items-center justify-center p-4"
+        >
+          <div
+            className="fixed inset-0 bg-slate-900/55 backdrop-blur-[1px]"
+            onClick={() => setActiveModal(null)}
+          />
+          <form
+            onSubmit={handleCreateSubmit}
+            className="relative z-10 flex max-h-[90vh] w-full max-w-2xl flex-col overflow-hidden rounded-2xl border border-[#CBD5E1] bg-white shadow-2xl"
+          >
+            <div className="flex shrink-0 items-start justify-between gap-3 border-b border-[#E2E8E4] px-5 py-4">
+              <div>
+                <h2
+                  id="new-product-modal-title"
+                  className="font-display text-base font-semibold text-[#0F172A]"
+                >
+                  Add Dual-Unit Cooperative Product
+                </h2>
+                <p className="text-xs text-[#64748B]">
+                  Define base kilogram tracking alongside bulk sack and retail per-kilogram selling prices
+                </p>
+              </div>
+              <button
+                type="button"
+                aria-label="Close New Product dialog"
+                onClick={() => setActiveModal(null)}
+                className="rounded-lg p-1.5 text-[#64748B] hover:bg-[#F7F9F8] hover:text-[#0F172A]"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
+                <div>
+                  <label htmlFor="np-name" className="block text-xs font-medium text-[#334155]">
+                    Product Name
+                  </label>
+                  <input
+                    id="np-name"
+                    type="text"
+                    required
+                    value={newName}
+                    onChange={(e) => setNewName(e.target.value)}
+                    placeholder="Ammonium Sulfate 21-0-0"
+                    className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-sm"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="np-cat" className="block text-xs font-medium text-[#334155]">
+                    Category
+                  </label>
+                  <select
+                    id="np-cat"
+                    value={newCatId}
+                    onChange={(e) => setNewCatId(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-sm"
+                  >
+                    {(metaQuery.data?.categories || []).map((c) => (
+                      <option key={c.id} value={c.id}>
+                        {c.name}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              </div>
+
+              <div className="grid grid-cols-1 gap-4 sm:grid-cols-3">
+                <div>
+                  <label htmlFor="np-sku" className="block text-xs font-medium text-[#334155]">
+                    SKU
+                  </label>
+                  <input
+                    id="np-sku"
+                    type="text"
+                    required
+                    value={newSku}
+                    onChange={(e) => setNewSku(e.target.value)}
+                    placeholder="AGR-FERT-003"
+                    className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-sm"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="np-barcode" className="block text-xs font-medium text-[#334155]">
+                    Product barcode
+                  </label>
+                  <input
+                    id="np-barcode"
+                    type="text"
+                    value={newBarcode}
+                    onChange={(e) => setNewBarcode(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        setNewBarcode(e.currentTarget.value.trim());
+                      }
+                    }}
+                    autoComplete="off"
+                    spellCheck={false}
+                    maxLength={32}
+                    pattern={'[\\x20-\\x7E]{3,32}'}
+                    aria-describedby="np-barcode-help"
+                    placeholder="Scan or enter barcode"
+                    className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-sm"
+                  />
+                  <button
+                    type="button"
+                    onClick={generateBarcode}
+                    disabled={Boolean(newBarcode.trim())}
+                    className="mt-2 inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 px-2.5 py-1.5 text-xs font-semibold text-emerald-800 hover:bg-emerald-50 disabled:opacity-40"
+                  >
+                    <ScanBarcode className="h-4 w-4" /> Generate barcode
+                  </button>
+                  <p id="np-barcode-help" className="mt-1 text-xs text-slate-600">
+                    Focus the field to scan a supplier label. Generate a code for an unlabeled product.
+                  </p>
+                </div>
+                <div>
+                  <label htmlFor="np-cost" className="block text-xs font-medium text-[#334155]">
+                    Cost / kg (PHP)
+                  </label>
+                  <input
+                    id="np-cost"
+                    type="number"
+                    min="0"
+                    step="any"
+                    required
+                    value={newCost}
+                    onChange={(e) => setNewCost(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-sm"
+                  />
+                </div>
+              </div>
+
+              <div>
+                <label htmlFor="np-desc" className="block text-xs font-medium text-[#334155]">
+                  Description
+                </label>
+                <input
+                  id="np-desc"
+                  type="text"
+                  required
+                  value={newDesc}
+                  onChange={(e) => setNewDesc(e.target.value)}
+                  placeholder="Nitrogen-sulfur granular fertilizer for lowland rice paddies."
+                  className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-sm"
+                />
+              </div>
+
+              <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
+                <div>
+                  <label htmlFor="np-sfac" className="block text-xs font-medium text-[#334155]">
+                    Sack Weight (kg)
+                  </label>
+                  <input
+                    id="np-sfac"
+                    type="number"
+                    min="1"
+                    required
+                    value={newSackFactor}
+                    onChange={(e) => setNewSackFactor(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-sm"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="np-sprice" className="block text-xs font-medium text-[#334155]">
+                    Sack Price (PHP)
+                  </label>
+                  <input
+                    id="np-sprice"
+                    type="number"
+                    min="1"
+                    required
+                    value={newSackPrice}
+                    onChange={(e) => setNewSackPrice(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-sm"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="np-kgprice" className="block text-xs font-medium text-[#334155]">
+                    Per kg Price (PHP)
+                  </label>
+                  <input
+                    id="np-kgprice"
+                    type="number"
+                    min="1"
+                    required
+                    value={newKgPrice}
+                    onChange={(e) => setNewKgPrice(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-sm"
+                  />
+                </div>
+                <div>
+                  <label htmlFor="np-open" className="block text-xs font-medium text-[#334155]">
+                    Opening Stock (kg)
+                  </label>
+                  <input
+                    id="np-open"
+                    type="number"
+                    min="0"
+                    required
+                    value={newOpeningStock}
+                    onChange={(e) => setNewOpeningStock(e.target.value)}
+                    className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-sm"
+                  />
+                </div>
+              </div>
+            </div>
+
+            <div className="flex shrink-0 items-center justify-end gap-2 border-t border-[#E2E8E4] bg-[#F7F9F8] px-5 py-3.5">
+              <button
+                type="button"
+                onClick={() => setActiveModal(null)}
+                className="rounded-lg border border-[#CBD5E1] bg-white px-4 py-2 text-xs font-medium text-[#475569] hover:bg-[#F1F5F9]"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={createProductMutation.isPending}
+                className="rounded-lg bg-[#15803D] px-5 py-2 text-xs font-semibold text-white hover:bg-[#166534] disabled:opacity-50"
+              >
+                {createProductMutation.isPending ? 'Creating Product...' : 'Create Product'}
+              </button>
+            </div>
+          </form>
+        </div>
       ) : null}
 
       <ConfirmDialog

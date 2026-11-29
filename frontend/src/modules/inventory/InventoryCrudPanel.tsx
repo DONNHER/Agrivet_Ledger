@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Edit3, Eye, RotateCcw, Trash2, X } from 'lucide-react';
 import { apiRequest, ApiError } from '../../lib/api';
@@ -14,10 +14,12 @@ export function InventoryCrudPanel({
   categories,
   canEdit,
   isAdmin,
+  headerActions,
 }: {
   categories: Category[];
   canEdit: boolean;
   isAdmin: boolean;
+  headerActions?: ReactNode;
 }) {
   const queryClient = useQueryClient();
   const [includeDeleted, setIncludeDeleted] = useState(false);
@@ -378,6 +380,8 @@ export function InventoryCrudPanel({
         rows={filtered}
         columns={columns}
         exportFilename="argivit-inventory-view"
+        headerActions={headerActions}
+        hideExportButtons
         rowClassName={(p) => (p.deleted_at ? 'bg-red-50/40' : 'hover:bg-[#F7F9F8]/70')}
         serverPagination={{
           page,
