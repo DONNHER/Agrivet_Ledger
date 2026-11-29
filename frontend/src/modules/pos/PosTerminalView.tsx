@@ -63,7 +63,22 @@ function loadHardwareSettings(): PosHardwareSettings {
 type PendingPosConfirm =
   | { kind: 'checkout' }
   | { kind: 'fulfill'; order: Order }
-  | { kind: 'return'; sale: Sale; reason: string };
+  | { kind: 'return'; sale: Sale; reason: string }
+  | { kind: 'delete-cart-all' }
+  | {
+      kind: 'delete-cart-selected';
+      lines: Array<{
+        product_id: string;
+        unit_id: string;
+        product_name: string;
+        quantity: number;
+        unit_price: number;
+      }>;
+    };
+
+function cartLineKey(line: { product_id: string; unit_id: string }): string {
+  return `${line.product_id}::${line.unit_id}`;
+}
 
 interface PosTerminalViewProps {
   isSyncing: boolean;
@@ -104,6 +119,7 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
   const [productPage, setProductPage] = useState(1);
   const [barcodeInput, setBarcodeInput] = useState('');
   const [tokenInput, setTokenInput] = useState('');
+  const [selectedCartKeys, setSelectedCartKeys] = useState<string[]>([]);
   const [highlightedInput, setHighlightedInput] = useState<'barcode' | 'token' | null>(null);
   const [feedback, setFeedback] = useState<{ tone: 'green' | 'amber' | 'red'; text: string } | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingPosConfirm | null>(null);
@@ -127,6 +143,14 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
     times: [],
     lastAt: 0,
   });
+
+  const selectedCartLines = cart.filter((line) => selectedCartKeys.includes(cartLineKey(line)));
+
+  const toggleCartLineSelection = useCallback((key: string) => {
+    setSelectedCartKeys((prev) =>
+      prev.includes(key) ? prev.filter((item) => item !== key) : [...prev, key]
+    );
+  }, []);
 
   const scannerConnected = Boolean(serialScannerHandle) || hidScannerDetected;
 
@@ -316,6 +340,7 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
       checkoutAttempt.current = null;
       setPendingConfirm(null);
       clearCart();
+      setSelectedCartKeys([]);
       setLastReceipt(sale);
       if (sale.payment_method === 'cash') setPreviewReceiptSale(sale);
       if (queued) {
@@ -430,6 +455,18 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
         }
         fulfillMutation.mutate(pendingConfirm.order.id);
         break;
+      case 'delete-cart-selected':
+        for (const line of pendingConfirm.lines) {
+          removeLine(line.product_id, line.unit_id);
+        }
+        setSelectedCartKeys([]);
+        setPendingConfirm(null);
+        break;
+      case 'delete-cart-all':
+        clearCart();
+        setSelectedCartKeys([]);
+        setPendingConfirm(null);
+        break;
     }
   }
 
@@ -481,6 +518,35 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
                 { label: t('Reason'), value: pendingConfirm.reason },
               ],
               confirmLabel: t('Confirm Refund'),
+              tone: 'red',
+            };
+          case 'delete-cart-selected': {
+            const selectedTotal = roundCurrency(
+              pendingConfirm.lines.reduce((sum, line) => sum + line.quantity * line.unit_price, 0)
+            );
+            return {
+              title: t('Delete Selected Cart Items'),
+              description: t('Remove the selected item(s) from the current transaction cart?'),
+              details: [
+                {
+                  label: t('Selected Items'),
+                  value: t('{count} line(s)', { count: pendingConfirm.lines.length }),
+                },
+                { label: t('Selected Subtotal'), value: formatPHP(selectedTotal) },
+              ],
+              confirmLabel: t('Delete Selected'),
+              tone: 'red',
+            };
+          }
+          case 'delete-cart-all':
+            return {
+              title: t('Clear Entire Cart'),
+              description: t('Remove all items from the current transaction cart?'),
+              details: [
+                { label: t('Line Items'), value: t('{count} line(s)', { count: cart.length }) },
+                { label: t('Cart Total'), value: formatPHP(getTotal()) },
+              ],
+              confirmLabel: t('Delete All'),
               tone: 'red',
             };
         }
@@ -1130,10 +1196,34 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
                   {cart.length > 0 ? (
                     <button
                       type="button"
-                      onClick={clearCart}
-                      className="text-xs font-medium text-[#DC2626] hover:underline whitespace-nowrap"
+                      aria-label={
+                        selectedCartLines.length > 0
+                          ? t('Delete selected cart items ({count})', { count: selectedCartLines.length })
+                          : t('Delete All')
+                      }
+                      title={
+                        selectedCartLines.length > 0
+                          ? t('Delete selected cart items ({count})', { count: selectedCartLines.length })
+                          : t('Delete All')
+                      }
+                      onClick={() => {
+                        if (selectedCartLines.length > 0) {
+                          setPendingConfirm({
+                            kind: 'delete-cart-selected',
+                            lines: selectedCartLines,
+                          });
+                        } else {
+                          setPendingConfirm({ kind: 'delete-cart-all' });
+                        }
+                      }}
+                      className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2 py-1 text-xs font-medium text-[#DC2626] transition-colors hover:bg-red-100 whitespace-nowrap"
                     >
-                      {t('Clear Cart')}
+                      <Trash2 className="h-3.5 w-3.5 shrink-0" />
+                      {selectedCartLines.length > 0 ? (
+                        <span className="font-mono text-[11px] font-semibold tabular-nums">
+                          {selectedCartLines.length}
+                        </span>
+                      ) : null}
                     </button>
                   ) : null}
                 </div>
@@ -1147,62 +1237,70 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
                   </p>
                 ) : (
                   <div className="divide-y divide-[#E2E8E4]">
-                    {cart.map((line) => (
-                      <div key={`${line.product_id}-${line.unit_id}`} className="py-2.5 space-y-1.5">
-                        <div className="flex items-start justify-between gap-2">
-                          <div className="min-w-0">
-                            <div className="text-sm font-medium leading-snug text-[#0F172A]">
-                              {line.product_name}
+                    {cart.map((line) => {
+                      const key = cartLineKey(line);
+                      const isSelected = selectedCartKeys.includes(key);
+                      return (
+                        <div
+                          key={key}
+                          className={`py-2.5 space-y-1.5 transition-colors ${
+                            isSelected ? '-mx-4 bg-red-50/40 px-4' : ''
+                          }`}
+                        >
+                          <div className="flex items-start gap-2.5">
+                            <input
+                              type="checkbox"
+                              checked={isSelected}
+                              aria-label={t('Select {product}', { product: line.product_name })}
+                              onChange={() => toggleCartLineSelection(key)}
+                              className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer rounded border-[#CBD5E1] accent-[#DC2626]"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <div className="text-sm font-medium leading-snug text-[#0F172A]">
+                                {line.product_name}
+                              </div>
+                              <div className="font-mono text-[11px] text-[#64748B]">
+                                {line.unit_name} · {line.conversion_factor} kg/unit ·{' '}
+                                {formatPHP(line.unit_price)}
+                              </div>
                             </div>
-                            <div className="font-mono text-[11px] text-[#64748B]">
-                              {line.unit_name} · {line.conversion_factor} kg/unit ·{' '}
-                              {formatPHP(line.unit_price)}
-                            </div>
-                          </div>
-                          <button
-                            type="button"
-                            aria-label={t('Remove {product}', { product: line.product_name })}
-                            onClick={() => removeLine(line.product_id, line.unit_id)}
-                            className="rounded p-1 text-[#64748B] hover:bg-red-50 hover:text-[#DC2626]"
-                          >
-                            <Trash2 className="h-4 w-4" />
-                          </button>
-                        </div>
-
-                        <div className="flex items-center justify-between">
-                          <div className="inline-flex items-center rounded-lg border border-[#CBD5E1]">
-                            <button
-                              type="button"
-                              aria-label={t('Decrease quantity for {product}', { product: line.product_name })}
-                              onClick={() => updateQty(line.product_id, line.unit_id, line.quantity - 1)}
-                              className="px-2.5 py-1 text-[#334155] hover:bg-[#F7F9F8]"
-                            >
-                              <Minus className="h-3.5 w-3.5" />
-                            </button>
-                            <span className="px-3 font-mono text-xs font-semibold tabular-nums">
-                              {line.quantity}
-                            </span>
-                            <button
-                              type="button"
-                              aria-label={t('Increase quantity for {product}', { product: line.product_name })}
-                              onClick={() => updateQty(line.product_id, line.unit_id, line.quantity + 1)}
-                              className="px-2.5 py-1 text-[#334155] hover:bg-[#F7F9F8]"
-                            >
-                              <Plus className="h-3.5 w-3.5" />
-                            </button>
                           </div>
 
-                          <div className="text-right">
-                            <div className="font-mono text-sm font-semibold text-[#0F172A] tabular-nums">
-                              {formatPHP(line.quantity * line.unit_price)}
+                          <div className="flex items-center justify-between pl-6">
+                            <div className="inline-flex items-center rounded-lg border border-[#CBD5E1]">
+                              <button
+                                type="button"
+                                aria-label={t('Decrease quantity for {product}', { product: line.product_name })}
+                                onClick={() => updateQty(line.product_id, line.unit_id, line.quantity - 1)}
+                                className="px-2.5 py-1 text-[#334155] hover:bg-[#F7F9F8]"
+                              >
+                                <Minus className="h-3.5 w-3.5" />
+                              </button>
+                              <span className="px-3 font-mono text-xs font-semibold tabular-nums">
+                                {line.quantity}
+                              </span>
+                              <button
+                                type="button"
+                                aria-label={t('Increase quantity for {product}', { product: line.product_name })}
+                                onClick={() => updateQty(line.product_id, line.unit_id, line.quantity + 1)}
+                                className="px-2.5 py-1 text-[#334155] hover:bg-[#F7F9F8]"
+                              >
+                                <Plus className="h-3.5 w-3.5" />
+                              </button>
                             </div>
-                            <div className="font-mono text-[11px] text-[#64748B] tabular-nums">
-                              -{convertToBaseUnit(line.quantity, line.conversion_factor)} kg base
+
+                            <div className="text-right">
+                              <div className="font-mono text-sm font-semibold text-[#0F172A] tabular-nums">
+                                {formatPHP(line.quantity * line.unit_price)}
+                              </div>
+                              <div className="font-mono text-[11px] text-[#64748B] tabular-nums">
+                                -{convertToBaseUnit(line.quantity, line.conversion_factor)} kg base
+                              </div>
                             </div>
                           </div>
                         </div>
-                      </div>
-                    ))}
+                      );
+                    })}
                   </div>
                 )}
               </div>
