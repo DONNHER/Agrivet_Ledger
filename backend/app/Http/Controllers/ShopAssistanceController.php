@@ -102,8 +102,23 @@ final class ShopAssistanceController
             return $this->unavailable($isAdmin, $inventoryCount);
         }
 
-        $allowed = array_column($inventory, 'id');
-        $validIds = array_filter($answer['product_ids'], static fn ($id) => is_string($id) && in_array($id, $allowed, true));
+        $idByKey = [];
+        foreach ($inventory as $item) {
+            $idByKey[$item['id']] = $item['id'];
+            $idByKey[mb_strtolower($item['sku'])] = $item['id'];
+        }
+        $validIds = [];
+        foreach ($answer['product_ids'] as $rawId) {
+            if (!is_string($rawId)) {
+                continue;
+            }
+            $trimmed = trim($rawId);
+            if (isset($idByKey[$trimmed])) {
+                $validIds[] = $idByKey[$trimmed];
+            } elseif (isset($idByKey[mb_strtolower($trimmed)])) {
+                $validIds[] = $idByKey[mb_strtolower($trimmed)];
+            }
+        }
         $ids = array_slice(array_values(array_unique($validIds)), 0, 8);
         $latest = $ids === [] ? [] : array_column(Catalog::hydrate($this->availableProducts($category, $ids)), null, 'id');
         $products = [];
@@ -118,7 +133,7 @@ final class ShopAssistanceController
             $explanation = $products === []
                 ? 'The matching supplies sold out while I was checking. Try another product or check back later.'
                 : 'Stock changed while I was checking. The supplies below are still available.';
-        } elseif (count($validIds) < count($answer['product_ids'])) {
+        } elseif (!$isAdmin && count($validIds) < count($answer['product_ids'])) {
             $explanation = $products === []
                 ? 'I couldn’t verify a matching supply. Try a product name, crop, or shorter question.'
                 : 'These are the suggestions I could verify against our current stock.';
