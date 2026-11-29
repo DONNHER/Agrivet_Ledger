@@ -9,29 +9,44 @@ import { getDesktopPosBridge } from '../../lib/posOffline';
 
 export type AuthPortal = 'admin' | 'manager' | 'cashier' | 'online-shop';
 
-const DEMO_ACCOUNTS = [
+const DEMO_ACCOUNTS: Array<{
+  portal: AuthPortal;
+  role: string;
+  name: string;
+  email: string;
+  password: string;
+  scope: string;
+}> = [
   {
+    portal: 'admin',
     role: 'Admin',
     name: 'Elena Rostova',
     email: 'admin@argivitstore.com',
-    scope: 'Full system · Users · Settings · Impersonation',
+    password: 'Argivit2026!',
+    scope: 'Full system · Stock Balances · Ledger · AI Analyst',
   },
   {
+    portal: 'manager',
     role: 'Manager',
     name: 'Marco Santos',
     email: 'manager@argivitstore.com',
-    scope: 'Approvals · Inventory · Loans · Reports',
+    password: 'Argivit2026!',
+    scope: 'Ledger Movements · Approvals · Loans · Reports',
   },
   {
+    portal: 'cashier',
     role: 'Cashier',
     name: 'Lea Mendoza',
     email: 'cashier@argivitstore.com',
-    scope: 'POS Terminal · Offline Sync · Pre-order Pickup',
+    password: 'Argivit2026!',
+    scope: 'POS Terminal · Stock Balances · Pre-order Pickup',
   },
   {
+    portal: 'online-shop',
     role: 'Shareholder',
     name: 'Mateo Cruz',
     email: 'mateo@argivitstore.com',
+    password: 'Argivit2026!',
     scope: 'Online Shop · Membership · Loans (6× Capital)',
   },
 ];
@@ -74,19 +89,20 @@ export function AuthScreen({
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
   const [fieldErrors, setFieldErrors] = useState<Record<string, string[]>>({});
   const [touchedErrors, setTouchedErrors] = useState<Record<string, string>>({});
-  const [demoEmails, setDemoEmails] = useState<string[]>([]);
   const [challenge, setChallenge] = useState<EmailChallenge | null>(null);
   const [code, setCode] = useState('');
   const [captcha, setCaptcha] = useState<CaptchaChallenge | null>(null);
   const [captchaAnswer, setCaptchaAnswer] = useState('');
-  const demoAccounts = DEMO_ACCOUNTS.filter((account) => demoEmails.includes(account.email));
+  const sampleAccounts = [
+    ...DEMO_ACCOUNTS.filter((account) => account.portal === portal),
+    ...DEMO_ACCOUNTS.filter((account) => account.portal !== portal),
+  ];
 
   useEffect(() => {
     let active = true;
-    void apiRequest<{ demo_account_emails?: string[]; password_recovery?: boolean }>('/auth/config')
+    void apiRequest<{ password_recovery?: boolean }>('/auth/config')
       .then((res) => {
         if (active) {
-          setDemoEmails(res.data.demo_account_emails ?? []);
           setRecoveryAvailable(res.data.password_recovery === true);
         }
       })
@@ -554,29 +570,56 @@ export function AuthScreen({
             </button>
           </form>
 
-          {mode === 'login' && demoAccounts.length > 0 ? (
+          {mode === 'login' ? (
             <div className="border-t border-[#E2E8E4] pt-5">
-              <div className="mb-3 text-xs font-medium text-[#475569]">
-                Quick Workspace Access (Seeded Roles)
+              <div className="mb-2.5 flex items-center justify-between gap-2">
+                <span className="text-xs font-semibold text-[#334155]">
+                  Sample Accounts (Click to Sign In)
+                </span>
+                <span className="rounded bg-[#F1F5F9] px-2 py-0.5 font-mono text-[11px] text-[#475569]">
+                  Pass: Argivit2026!
+                </span>
               </div>
               <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                {demoAccounts.map((acct) => (
-                  <button
-                    key={acct.email}
-                    type="button"
-                    disabled={loading}
-                    onClick={() => handleLogin(acct.email, 'Argivit2026!')}
-                    className="flex flex-col items-start rounded-lg border border-[#E2E8E4] bg-white px-3.5 py-2.5 text-left transition-colors hover:border-[#15803D] hover:bg-[#F0FDF4]"
-                  >
-                    <div className="flex w-full items-center justify-between text-xs font-semibold text-[#0F172A]">
-                      <span>{acct.role}</span>
-                      <span className="font-mono text-[11px] font-normal text-[#15803D]">
-                        {acct.name.split(' ')[0]}
+                {sampleAccounts.map((acct) => {
+                  const isCurrentPortal = acct.portal === portal;
+                  return (
+                    <button
+                      key={acct.email}
+                      type="button"
+                      disabled={loading}
+                      onClick={() => {
+                        setEmail(acct.email);
+                        setPassword(acct.password);
+                        void handleLogin(acct.email, acct.password);
+                      }}
+                      className={`flex flex-col items-start rounded-lg border px-3 py-2.5 text-left transition-colors disabled:opacity-50 ${
+                        isCurrentPortal
+                          ? 'border-[#15803D] bg-[#F0FDF4] hover:bg-[#DCFCE7]'
+                          : 'border-[#E2E8E4] bg-white hover:border-[#15803D] hover:bg-[#F0FDF4]'
+                      }`}
+                    >
+                      <div className="flex w-full items-center justify-between gap-1 text-xs font-semibold text-[#0F172A]">
+                        <span>{acct.role}</span>
+                        {isCurrentPortal ? (
+                          <span className="rounded-full bg-[#15803D] px-1.5 py-0.5 text-[10px] font-medium text-white">
+                            This portal
+                          </span>
+                        ) : (
+                          <span className="font-mono text-[11px] font-normal text-[#15803D]">
+                            {acct.name.split(' ')[0]}
+                          </span>
+                        )}
+                      </div>
+                      <span className="mt-0.5 w-full truncate font-mono text-[11px] text-[#334155]">
+                        {acct.email}
                       </span>
-                    </div>
-                    <span className="mt-0.5 line-clamp-1 text-[11px] text-[#64748B]">{acct.scope}</span>
-                  </button>
-                ))}
+                      <span className="mt-0.5 line-clamp-1 text-[10px] text-[#64748B]">
+                        {acct.scope}
+                      </span>
+                    </button>
+                  );
+                })}
               </div>
             </div>
           ) : null}
