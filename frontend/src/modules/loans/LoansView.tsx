@@ -9,6 +9,7 @@ import { formatPHP, formatShortDate } from '../../lib/productAssets';
 import { LoanApplicationForm, type LoanApplicationDraft } from './LoanApplicationForm';
 import { MemberLoansOverview, type MemberLoanSection } from './MemberLoansOverview';
 import { useAppStore } from '../../stores/app-store';
+import { toast } from '../../stores/toast-store';
 import type {
   Loan,
   LoanApplication,
@@ -54,7 +55,9 @@ export function LoansView() {
   const [appsPerPage, setAppsPerPage] = useState(10);
   const [loansPage, setLoansPage] = useState(1);
   const [loansPerPage, setLoansPerPage] = useState(5);
-  const [feedback, setFeedback] = useState<{ tone: 'green' | 'amber' | 'red'; text: string } | null>(null);
+  const setFeedback = (next: { tone: 'green' | 'amber' | 'red'; text: string } | null) => {
+    if (next) toast.feedback(next.tone, next.text);
+  };
   const [pendingConfirm, setPendingConfirm] = useState<PendingLoanConfirm | null>(null);
 
   const dashboardQuery = useQuery({
@@ -330,24 +333,6 @@ export function LoansView() {
 
   return (
     <div className="space-y-6">
-      {feedback ? (
-        <div
-          role="status"
-          className={`flex items-center justify-between rounded-xl border px-4 py-3 text-sm ${
-            feedback.tone === 'green'
-              ? 'border-emerald-200 bg-emerald-50 text-[#14532D]'
-              : feedback.tone === 'amber'
-              ? 'border-amber-200 bg-amber-50 text-[#92400E]'
-              : 'border-red-200 bg-red-50 text-[#991B1B]'
-          }`}
-        >
-          <span>{feedback.text}</span>
-          <button type="button" onClick={() => setFeedback(null)} className="text-xs underline">
-            Dismiss
-          </button>
-        </div>
-      ) : null}
-
       {/* SHAREHOLDER MAIN LOANS OVERVIEW PAGE */}
       {isShareholder && applicationOpen && data.evaluation.eligible ? (
         <LoanApplicationForm

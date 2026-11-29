@@ -54,7 +54,9 @@ export function InventoryView() {
   const [balancePage] = useState(1);
   const [movementsPage, setMovementsPage] = useState(1);
   const [movementsPerPage, setMovementsPerPage] = useState(10);
-  const [feedback, setFeedback] = useState<{ tone: 'green' | 'red'; text: string } | null>(null);
+  const setFeedback = (next: { tone: 'green' | 'red'; text: string } | null) => {
+    if (next) toast.feedback(next.tone, next.text);
+  };
   const [pendingTx, setPendingTx] = useState<PendingInventoryTx | null>(null);
 
   useEffect(() => {
@@ -142,7 +144,6 @@ export function InventoryView() {
     },
     onSuccess: (res) => {
       toast.success(res.message);
-      setFeedback({ tone: 'green', text: res.message });
       setRcptNotes('');
       setActiveModal(null);
       queryClient.invalidateQueries({ queryKey: ['products-catalog-full'] });
@@ -168,7 +169,6 @@ export function InventoryView() {
       }),
     onSuccess: (res) => {
       toast.success(res.message);
-      setFeedback({ tone: 'green', text: res.message });
       setAdjNotes('');
       setActiveModal(null);
       queryClient.invalidateQueries({ queryKey: ['products-catalog-full'] });
@@ -212,7 +212,6 @@ export function InventoryView() {
       }),
     onSuccess: (res) => {
       toast.success(res.message);
-      setFeedback({ tone: 'green', text: res.message });
       setLabelProduct(res.data.barcode ? res.data : null);
       setNewName('');
       setNewSku('');
@@ -421,22 +420,6 @@ export function InventoryView() {
 
   return (
     <div className="space-y-5">
-      {feedback ? (
-        <div
-          role="status"
-          className={`flex items-center justify-between rounded-xl border px-4 py-3 text-sm ${
-            feedback.tone === 'green'
-              ? 'border-emerald-200 bg-emerald-50 text-[#14532D]'
-              : 'border-red-200 bg-red-50 text-[#991B1B]'
-          }`}
-        >
-          <span>{feedback.text}</span>
-          <button type="button" onClick={() => setFeedback(null)} className="text-xs underline">
-            Dismiss
-          </button>
-        </div>
-      ) : null}
-
       {(tab === 'balances' || tab === 'movements') && labelProduct?.barcode && (
         <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-emerald-200 bg-white p-4">
           <div ref={labelRef} className="max-w-full text-center text-sm text-slate-900">

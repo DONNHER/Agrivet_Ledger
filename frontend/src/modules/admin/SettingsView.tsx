@@ -80,7 +80,9 @@ export function SettingsView() {
   const setTab = (next: 'users' | 'site' | 'policy' | 'sync' | 'audit' | 'data') =>
     setWorkspaceSubTab('settings', next);
   const [logSubTab, setLogSubTab] = useState<'audit' | 'errors' | 'access'>('audit');
-  const [feedback, setFeedback] = useState<{ tone: 'green' | 'red'; text: string } | null>(null);
+  const setFeedback = (next: { tone: 'green' | 'red'; text: string } | null) => {
+    if (next) toast.feedback(next.tone, next.text);
+  };
   const [pendingTx, setPendingTx] = useState<PendingAdminTx | null>(null);
   const [auditSearch, setAuditSearch] = useState('');
   const [auditActionFilter, setAuditActionFilter] = useState('');
@@ -261,7 +263,6 @@ export function SettingsView() {
       // Non-blocking audit export telemetry
     }
     toast.success(`Exported ${rows.length} audit record(s) to ${filename}.`);
-    setFeedback({ tone: 'green', text: `Exported ${rows.length} audit record(s) to ${filename}.` });
   }
 
   let confirmConfig: {
@@ -356,21 +357,6 @@ export function SettingsView() {
           </button>
         ))}
       </div>
-
-      {feedback ? (
-        <div
-          role="status"
-          className={`flex items-center justify-between rounded-xl border px-4 py-3 text-sm ${feedback.tone === 'green'
-            ? 'border-emerald-200 bg-emerald-50 text-[#14532D]'
-            : 'border-red-200 bg-red-50 text-[#991B1B]'
-            }`}
-        >
-          <span>{feedback.text}</span>
-          <button type="button" onClick={() => setFeedback(null)} className="text-xs underline">
-            Dismiss
-          </button>
-        </div>
-      ) : null}
 
       {tab === 'users' && isAdmin ? <UsersManagementPanel /> : null}
 

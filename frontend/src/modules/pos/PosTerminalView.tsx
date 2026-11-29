@@ -31,6 +31,7 @@ import {
 import { formatPHP, resolveProductImage } from '../../lib/productAssets';
 import { useAppStore } from '../../stores/app-store';
 import { usePosStore } from '../../stores/pos-store';
+import { toast } from '../../stores/toast-store';
 import type { OfflineSyncEventPayload, Order, Product, Sale } from '../../types/domain';
 import {
   PosHardwareModal,
@@ -85,7 +86,7 @@ interface PosTerminalViewProps {
   syncMessage: { tone: 'green' | 'amber' | 'red'; text: string } | null;
 }
 
-export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps) {
+export function PosTerminalView({ isSyncing }: PosTerminalViewProps) {
   const queryClient = useQueryClient();
   const t = useTranslate();
   const {
@@ -121,7 +122,12 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
   const [tokenInput, setTokenInput] = useState('');
   const [selectedCartKeys, setSelectedCartKeys] = useState<string[]>([]);
   const [highlightedInput, setHighlightedInput] = useState<'barcode' | 'token' | null>(null);
-  const [feedback, setFeedback] = useState<{ tone: 'green' | 'amber' | 'red'; text: string } | null>(null);
+  const setFeedback = useCallback(
+    (next: { tone: 'green' | 'amber' | 'red'; text: string } | null) => {
+      if (next) toast.feedback(next.tone, next.text);
+    },
+    []
+  );
   const [pendingConfirm, setPendingConfirm] = useState<PendingPosConfirm | null>(null);
 
   // Wired 1D Barcode Scanner & 80mm Thermal Printer states
@@ -814,6 +820,17 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
     setPreviewReceiptSale(sampleSale);
   }
 
+  const offlineCatalogWarnedRef = useRef(false);
+  useEffect(() => {
+    const needsCatalog = Boolean(offlineMode && !catalogCacheQuery.data && !catalogCacheQuery.isLoading);
+    if (needsCatalog && !offlineCatalogWarnedRef.current) {
+      offlineCatalogWarnedRef.current = true;
+      toast.warning(t('Connect once to download the product catalog before taking offline sales.'));
+    } else if (!needsCatalog) {
+      offlineCatalogWarnedRef.current = false;
+    }
+  }, [offlineMode, catalogCacheQuery.data, catalogCacheQuery.isLoading, t]);
+
   return (
     <div
       className={
@@ -822,39 +839,6 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
           : 'space-y-5'
       }
     >
-      {syncMessage && (
-        <p role="status" className={`shrink-0 rounded-lg border px-3.5 py-2 text-xs font-medium ${
-          syncMessage.tone === 'green' ? 'border-emerald-200 bg-emerald-50 text-emerald-900' :
-          syncMessage.tone === 'amber' ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-red-200 bg-red-50 text-red-900'
-        }`}>{syncMessage.text}</p>
-      )}
-      {offlineMode && !catalogCacheQuery.data && (
-        <p role="status" className="shrink-0 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-medium text-amber-900">
-          {t('Connect once to download the product catalog before taking offline sales.')}
-        </p>
-      )}
-      {feedback ? (
-        <div
-          role="status"
-          className={`flex shrink-0 items-center justify-between gap-3 rounded-xl border px-3.5 py-2 text-xs font-medium ${
-            feedback.tone === 'green'
-              ? 'border-emerald-200 bg-emerald-50 text-[#14532D]'
-              : feedback.tone === 'amber'
-              ? 'border-amber-200 bg-amber-50 text-[#92400E]'
-              : 'border-red-200 bg-red-50 text-[#991B1B]'
-          }`}
-        >
-          <span>{feedback.text}</span>
-          <button
-            type="button"
-            onClick={() => setFeedback(null)}
-            className="text-xs font-semibold underline whitespace-nowrap"
-          >
-            {t('Dismiss')}
-          </button>
-        </div>
-      ) : null}
-
       {tab === 'register' ? (
         <div className="grid grid-cols-1 gap-3 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1fr)_328px] lg:overflow-hidden">
           {/* Left Column: Wired 1D Scanner + Paginated Product Search + Pre-Order Fulfillment */}

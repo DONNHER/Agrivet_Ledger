@@ -21,6 +21,7 @@ import {
 import type { ReportPeriod } from '../../lib/reportPeriods';
 import { EmptyState, ErrorState, LoadingSkeleton } from '../../components/ui/StateViews';
 import { useAppStore } from '../../stores/app-store';
+import { toast } from '../../stores/toast-store';
 import { DEFAULT_LEDGER_OPTIONS, filterLedger, ReportLedger, type LedgerColumn } from './ReportLedger';
 import { printReport } from './printReport';
 import { readReportFavorites, writeReportFavorites, type ReportPreset } from './reportPreferences';
@@ -146,7 +147,9 @@ function ReportWorkspace({
   const [reportTab, setReportTab] = useState<ReportTabView>(defaultDomainTab);
   const [extendedTab, setExtendedTab] = useState<ExtendedReportTab>(defaultDomainTab);
   const [period, setPeriod] = useState<ReportPeriod>('monthly');
-  const [exportMessage, setExportMessage] = useState<string | null>(null);
+  const setExportMessage = (msg: string | null) => {
+    if (msg) toast.success(msg);
+  };
   const [segment, setSegment] = useState('');
   const [ledger, setLedger] = useState(DEFAULT_LEDGER_OPTIONS);
   const [searchColumn, setSearchColumn] = useState('');
@@ -491,18 +494,6 @@ function ReportWorkspace({
           </div>
         ))}
       </section>
-
-      {exportMessage ? (
-        <div
-          role="status"
-          className="flex items-center justify-between rounded-xl border border-emerald-200 bg-emerald-50 px-4 py-2.5 text-xs text-[#14532D]"
-        >
-          <span>{exportMessage}</span>
-          <button type="button" onClick={() => setExportMessage(null)} className="underline">
-            Dismiss
-          </button>
-        </div>
-      ) : null}
 
       <div ref={printableContent}>
       {/* OVERVIEW REPORT TAB */}

@@ -5,6 +5,7 @@ import { apiRequest, ApiError } from '../../lib/api';
 import { formatDateTime, formatPHP } from '../../lib/productAssets';
 import { downloadVerificationDocument, uploadVerificationDocument } from '../../lib/verificationDocuments';
 import { useAppStore } from '../../stores/app-store';
+import { toast } from '../../stores/toast-store';
 import type {
   LandPaperType,
   ShareCapitalAccount,
@@ -52,7 +53,9 @@ export function ShareholdersView() {
   const role = user?.role;
   const isStaff = role === 'admin' || role === 'manager';
 
-  const [feedback, setFeedback] = useState<{ tone: 'green' | 'red'; text: string } | null>(null);
+  const setFeedback = (next: { tone: 'green' | 'red'; text: string } | null) => {
+    if (next) toast.feedback(next.tone, next.text);
+  };
   const [selectedShId, setSelectedShId] = useState<string | null>(null);
   const [pendingTx, setPendingTx] = useState<PendingShareholderTx | null>(null);
 
@@ -324,22 +327,6 @@ export function ShareholdersView() {
 
     return (
       <div className="space-y-5">
-        {feedback ? (
-          <div
-            role="status"
-            className={`flex items-center justify-between rounded-xl border px-4 py-3 text-sm ${
-              feedback.tone === 'green'
-                ? 'border-emerald-200 bg-emerald-50 text-[#14532D]'
-                : 'border-red-200 bg-red-50 text-[#991B1B]'
-            }`}
-          >
-            <span>{feedback.text}</span>
-            <button type="button" onClick={() => setFeedback(null)} className="text-xs underline">
-              Dismiss
-            </button>
-          </div>
-        ) : null}
-
         <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
           {/* Member Directory */}
           <div className="rounded-xl border border-[#E2E8E4] bg-white lg:col-span-5">
@@ -689,22 +676,6 @@ export function ShareholdersView() {
 
   return (
     <div className="space-y-6">
-      {feedback ? (
-        <div
-          role="status"
-          className={`flex items-center justify-between rounded-xl border px-4 py-3 text-sm ${
-            feedback.tone === 'green'
-              ? 'border-emerald-200 bg-emerald-50 text-[#14532D]'
-              : 'border-red-200 bg-red-50 text-[#991B1B]'
-          }`}
-        >
-          <span>{feedback.text}</span>
-          <button type="button" onClick={() => setFeedback(null)} className="text-xs underline">
-            Dismiss
-          </button>
-        </div>
-      ) : null}
-
       <header className="flex flex-wrap items-center justify-between gap-3">
         <div>
           <h1 className="text-2xl font-bold tracking-tight text-slate-950">Membership verification</h1>

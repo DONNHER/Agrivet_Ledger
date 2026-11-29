@@ -7,6 +7,7 @@ import {
   receiptBarcode,
   saleReceiptDetails,
 } from '../../lib/saleReceipt';
+import { createSaleReceiptPdf } from '../../lib/saleReceiptPdf';
 import type { Sale } from '../../types/domain';
 
 interface Code128BarcodeSvgProps {
@@ -118,11 +119,10 @@ export function ThermalReceiptModal({ sale, cashierName, onClose }: ThermalRecei
     onClose();
   }
 
-  async function exportPdf(receipt: Sale) {
+  function exportPdf(receipt: Sale) {
     setExporting(true);
     setExportError(false);
     try {
-      const { createSaleReceiptPdf } = await import('../../lib/saleReceiptPdf');
       const filename = receipt.sale_number.replace(/[^\w-]/g, '-');
       createSaleReceiptPdf(receipt, cashierName).save('receipt-' + filename + '.pdf');
     } catch {

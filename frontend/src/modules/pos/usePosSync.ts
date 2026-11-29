@@ -1,9 +1,10 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, apiRequest } from '../../lib/api';
-import { useTranslate, type MessageKey } from '../../lib/language';
+import { useTranslate } from '../../lib/language';
 import { isPosConnectionError } from '../../lib/posOffline';
 import { canAccessWorkspace, useAppStore } from '../../stores/app-store';
+import { toast } from '../../stores/toast-store';
 
 export function usePosSync() {
   const queryClient = useQueryClient();
@@ -11,7 +12,6 @@ export function usePosSync() {
   const { session, terminalId, offlineMode, setOfflineMode, offlineOutbox, removeSyncedEvents } = useAppStore();
   const user = session?.user;
   const enabled = Boolean(user && canAccessWorkspace(user.role, 'pos') && !session?.impersonated_by);
-  const [syncMessage, setSyncMessage] = useState<{ tone: 'green' | 'amber' | 'red'; message: MessageKey; count?: number } | null>(null);
   const attempted = useRef('');
   const health = useQuery({
     queryKey: ['api-connectivity', user?.id],
@@ -68,22 +68,32 @@ export function usePosSync() {
       const completed = data.results.filter((result) =>
         ['processed', 'duplicate_ignored', 'conflict'].includes(result.status)
       );
-      setSyncMessage(conflicts.length
-        ? { tone: 'amber', message: '{count} offline sale(s) need manager review in Settings → Offline Sync & Conflicts.', count: conflicts.length }
-        : { tone: 'green', message: '{count} offline sale(s) synced.', count: completed.length });
+      if (conflicts.length) {
+        toast.warning(
+          t('{count} offline sale(s) need manager review in Settings → Offline Sync & Conflicts.', {
+            count: conflicts.length,
+          })
+        );
+      } else {
+        toast.success(t('{count} offline sale(s) synced.', { count: completed.length }));
+      }
       try {
         await removeSyncedEvents(completed.map((result) => result.event_id));
       } catch {
-        setSyncMessage({ tone: 'red', message: 'Sales reached the server, but the register could not update its queue.' });
+        toast.error(t('Sales reached the server, but the register could not update its queue.'));
       }
       await Promise.all(['pos-catalog-cache', 'pos-product-search', 'pos-sales', 'reports-overview', 'sync-telemetry']
         .map((key) => queryClient.invalidateQueries({ queryKey: [key] })));
     },
     onError: (error) => {
       if (isPosConnectionError(error)) setOfflineMode(true);
-      setSyncMessage({ tone: 'red', message: error instanceof ApiError && error.status === 401
-        ? 'Sign in again to sync saved sales.'
-        : 'Sales are still saved on this computer. Sync will retry when the server responds.' });
+      toast.error(
+        t(
+          error instanceof ApiError && error.status === 401
+            ? 'Sign in again to sync saved sales.'
+            : 'Sales are still saved on this computer. Sync will retry when the server responds.'
+        )
+      );
     },
   });
 
@@ -97,9 +107,6 @@ export function usePosSync() {
 
   return {
     isSyncing: isPending,
-    syncMessage: syncMessage && {
-      tone: syncMessage.tone,
-      text: t(syncMessage.message, { count: syncMessage.count ?? 0 }),
-    },
+    syncMessage: null,
   };
 }
