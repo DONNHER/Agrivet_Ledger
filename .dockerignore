@@ -33,3 +33,6 @@
 !frontend/src/**
 !frontend/public/
 !frontend/public/**
+!docs/
+!docs/api/
+!docs/api/openapi.yaml
