@@ -163,7 +163,7 @@ final class NotificationInbox
         });
     }
 
-    private static function operators(array $roles, string $key, string $kind, string $title, string $message): void
+    public static function operators(array $roles, string $key, string $kind, string $title, string $message): void
     {
         $users = DB::table('users')->whereIn('role', $roles)->where('account_status', 'active')->whereNull('deleted_at')->pluck('id');
         foreach ($users as $id) {
