@@ -22,6 +22,7 @@ import { roundCurrency } from '../../lib/domainRules';
 import { useAppStore } from '../../stores/app-store';
 import { toast } from '../../stores/toast-store';
 import type { PosReturnRecord, ReturnApprovalRequest, Sale, SaleItem } from '../../types/domain';
+import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { PaginationBar, type PaginationMeta } from '../../components/ui/PaginationBar';
 import { EmptyState, ErrorState, LoadingSkeleton, StatusLabel } from '../../components/ui/StateViews';
 
@@ -127,6 +128,19 @@ export function PosSalesReturnsLedger({
   const [adminDirectModalOpen, setAdminDirectModalOpen] = useState(false);
   const [adminDirectPassword, setAdminDirectPassword] = useState('');
   const [adminDirectError, setAdminDirectError] = useState<string | null>(null);
+  const [closeReturnConfirmOpen, setCloseReturnConfirmOpen] = useState(false);
+
+  useEffect(() => {
+    if (!returningSale || pendingApproval || adminDirectModalOpen || closeReturnConfirmOpen) return;
+    function onKeyDown(e: KeyboardEvent) {
+      if (e.key === 'Escape') {
+        e.preventDefault();
+        setCloseReturnConfirmOpen(true);
+      }
+    }
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [returningSale, pendingApproval, adminDirectModalOpen, closeReturnConfirmOpen]);
 
   useEffect(() => {
     const t = setTimeout(() => {
@@ -226,6 +240,7 @@ export function PosSalesReturnsLedger({
 
   function openReturnProcessor(sale: Sale) {
     setReturningSale(sale);
+    setCloseReturnConfirmOpen(false);
     setReturnError(null);
     setPendingApproval(null);
     setApprovedApproval(null);
@@ -245,6 +260,19 @@ export function PosSalesReturnsLedger({
     }
     setSelectedQtyByItem(qtyMap);
     setSelectedFlagByItem(flagMap);
+  }
+
+  function confirmCloseReturnDialog() {
+    if (pendingApproval) {
+      cancelApprovalMutation.mutate(pendingApproval.id);
+    }
+    setCloseReturnConfirmOpen(false);
+    setReturningSale(null);
+    setApprovedApproval(null);
+    setReturnError(null);
+    setAdminDirectModalOpen(false);
+    setAdminDirectPassword('');
+    setAdminDirectError(null);
   }
 
   function resetAllRemaining() {
@@ -552,11 +580,10 @@ export function PosSalesReturnsLedger({
               <button
                 type="button"
                 onClick={() => setLedgerView('sales')}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                  ledgerView === 'sales'
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${ledgerView === 'sales'
                     ? 'bg-[#15803D] text-white'
                     : 'text-[#475569] hover:text-[#0F172A]'
-                }`}
+                  }`}
               >
                 <Receipt className="h-3.5 w-3.5" />
                 Sales Ledger ({summary?.sales_count ?? salesMeta.total ?? 0})
@@ -564,11 +591,10 @@ export function PosSalesReturnsLedger({
               <button
                 type="button"
                 onClick={() => setLedgerView('returns')}
-                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-                  ledgerView === 'returns'
+                className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${ledgerView === 'returns'
                     ? 'bg-[#15803D] text-white'
                     : 'text-[#475569] hover:text-[#0F172A]'
-                }`}
+                  }`}
               >
                 <History className="h-3.5 w-3.5" />
                 Processed Returns ({summary?.returns_count ?? returnsMeta.total ?? 0})
@@ -717,8 +743,8 @@ export function PosSalesReturnsLedger({
                                 sale.status === 'completed'
                                   ? 'green'
                                   : sale.status === 'partially_returned'
-                                  ? 'amber'
-                                  : 'neutral'
+                                    ? 'amber'
+                                    : 'neutral'
                               }
                               label={sale.status.replace('_', ' ')}
                             />
@@ -778,255 +804,6 @@ export function PosSalesReturnsLedger({
                 />
               </div>
             )}
-
-            {/* Interactive Per-Item Partial/Full Return Processor */}
-            {returningSale ? (
-              <div className="border-t-2 border-amber-300 bg-[#FFFDF7] p-5 space-y-4">
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div>
-                    <h3 className="font-display text-sm font-bold text-[#0F172A]">
-                      Process Return &amp; Refund — {returningSale.sale_number}
-                    </h3>
-                    <p className="text-xs text-[#64748B]">
-                      {isAdmin
-                        ? 'Select the items and quantities to return, then confirm with your Administrator password.'
-                        : 'Select items and quantities to return, request Administrator verification, then click Finish to refund and restore stock.'}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-2">
-                    {!isLockedByApproval ? (
-                      <button
-                        type="button"
-                        onClick={resetAllRemaining}
-                        className="rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1 text-xs font-medium text-[#334155] hover:border-[#15803D]"
-                      >
-                        Select All Remaining
-                      </button>
-                    ) : null}
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (pendingApproval) {
-                          cancelApprovalMutation.mutate(pendingApproval.id);
-                        }
-                        setReturningSale(null);
-                        setApprovedApproval(null);
-                        setReturnError(null);
-                      }}
-                      className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1 text-xs font-medium text-[#64748B] hover:text-[#0F172A]"
-                    >
-                      <X className="h-3.5 w-3.5" />
-                      Cancel
-                    </button>
-                  </div>
-                </div>
-
-                {/* Admin Approved Ready-to-Finish Banner for Cashier */}
-                {approvedApproval && !isAdmin ? (
-                  <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-xs text-[#14532D]">
-                    <div className="flex items-center gap-2">
-                      <ShieldCheck className="h-5 w-5 shrink-0 text-[#15803D]" />
-                      <div>
-                        <div className="font-semibold">
-                          Verified by Admin {approvedApproval.approved_by_name}
-                          {approvedApproval.approved_via === 'admin_remote'
-                            ? ' (Approved remotely)'
-                            : ' (Verified at register)'}
-                        </div>
-                        <div className="text-[11px] text-[#166534]">
-                          Click <strong>Finish Refund &amp; Restore Stock</strong> below to complete this return.
-                        </div>
-                      </div>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() => setApprovedApproval(null)}
-                      className="text-[11px] font-medium text-emerald-900 underline underline-offset-2"
-                    >
-                      Edit items (clears approval)
-                    </button>
-                  </div>
-                ) : null}
-
-                {returnError ? (
-                  <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-[#991B1B]">
-                    {returnError}
-                  </div>
-                ) : null}
-
-                {/* Per-item selection table */}
-                <div className="overflow-x-auto rounded-lg border border-[#E2E8E4] bg-white">
-                  <table className="w-full text-left text-xs">
-                    <thead className="border-b border-[#E2E8E4] bg-[#F7F9F8] text-[#475569]">
-                      <tr>
-                        <th className="px-3 py-2.5 w-10">Return</th>
-                        <th className="px-3 py-2.5">Product &amp; Selling Unit</th>
-                        <th className="px-3 py-2.5 text-right">Sold</th>
-                        <th className="px-3 py-2.5 text-right">Remaining</th>
-                        <th className="px-3 py-2.5 text-right">Return Qty</th>
-                        <th className="px-3 py-2.5 text-right">Stock Restored</th>
-                        <th className="px-3 py-2.5 text-right">Refund</th>
-                      </tr>
-                    </thead>
-                    <tbody className="divide-y divide-[#E2E8E4]">
-                      {returningSale.items.map((item) => {
-                        const rem = getRemainingQty(item);
-                        const checked = Boolean(selectedFlagByItem[item.id]) && rem > 0;
-                        const qtyNum = checked
-                          ? Math.min(rem, Math.max(0, Number(selectedQtyByItem[item.id] ?? 0) || 0))
-                          : 0;
-                        const restoredBase = Number((qtyNum * item.conversion_factor).toFixed(4));
-                        const lineRefund = roundCurrency(qtyNum * item.unit_price);
-
-                        return (
-                          <tr key={item.id} className={rem <= 0 ? 'bg-slate-50 opacity-60' : ''}>
-                            <td className="px-3 py-2.5">
-                              <input
-                                type="checkbox"
-                                aria-label={`Return ${item.product_name}`}
-                                disabled={rem <= 0 || isLockedByApproval}
-                                checked={checked}
-                                onChange={(e) =>
-                                  setSelectedFlagByItem((prev) => ({
-                                    ...prev,
-                                    [item.id]: e.target.checked,
-                                  }))
-                                }
-                                className="h-4 w-4 accent-[#15803D]"
-                              />
-                            </td>
-                            <td className="px-3 py-2.5">
-                              <div className="font-medium text-[#0F172A]">{item.product_name}</div>
-                              <div className="font-mono text-[11px] text-[#64748B]">
-                                {item.sku} · {item.unit_name} ({item.conversion_factor} {item.base_unit || 'kg'}/unit) · {formatPHP(item.unit_price)}
-                              </div>
-                            </td>
-                            <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[#475569]">
-                              {item.quantity}
-                            </td>
-                            <td className="px-3 py-2.5 text-right font-mono font-semibold tabular-nums text-[#0F172A]">
-                              {rem}
-                            </td>
-                            <td className="px-3 py-2.5 text-right">
-                              <input
-                                type="number"
-                                min="0.01"
-                                max={rem}
-                                step="any"
-                                disabled={!checked || rem <= 0 || isLockedByApproval}
-                                value={selectedQtyByItem[item.id] ?? ''}
-                                onChange={(e) =>
-                                  setSelectedQtyByItem((prev) => ({
-                                    ...prev,
-                                    [item.id]: e.target.value,
-                                  }))
-                                }
-                                className="w-24 rounded-md border border-[#CBD5E1] bg-white px-2 py-1 text-right font-mono text-xs disabled:bg-slate-100"
-                              />
-                            </td>
-                            <td className="px-3 py-2.5 text-right font-mono font-semibold tabular-nums text-[#15803D]">
-                              {qtyNum > 0 ? `+${restoredBase} ${item.base_unit || 'kg'}` : '—'}
-                            </td>
-                            <td className="px-3 py-2.5 text-right font-mono font-semibold tabular-nums text-[#B91C1C]">
-                              {qtyNum > 0 ? formatPHP(lineRefund) : '—'}
-                            </td>
-                          </tr>
-                        );
-                      })}
-                    </tbody>
-                  </table>
-                </div>
-
-                {/* Quick Reason Presets + Action Button */}
-                <div className="space-y-2">
-                  {!isLockedByApproval ? (
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="text-[11px] font-medium text-[#64748B]">Quick reasons:</span>
-                      {REASON_PRESETS.map((preset) => (
-                        <button
-                          key={preset}
-                          type="button"
-                          onClick={() => setReturnReason(preset)}
-                          className={`rounded-full border px-2.5 py-0.5 text-[11px] transition-colors ${
-                            returnReason === preset
-                              ? 'border-[#15803D] bg-[#F0FDF4] font-medium text-[#14532D]'
-                              : 'border-[#CBD5E1] bg-white text-[#475569] hover:border-[#15803D]'
-                          }`}
-                        >
-                          {preset}
-                        </button>
-                      ))}
-                    </div>
-                  ) : null}
-
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-center">
-                    <input
-                      type="text"
-                      disabled={isLockedByApproval}
-                      value={returnReason}
-                      onChange={(e) => setReturnReason(e.target.value)}
-                      placeholder="Enter return reason (minimum 3 characters)..."
-                      className="flex-1 rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A] disabled:bg-slate-100"
-                    />
-                    <div className="flex flex-wrap items-center gap-3">
-                      <div className="text-right font-mono text-xs tabular-nums">
-                        <div className="font-bold text-[#B91C1C]">Refund: {formatPHP(draftRefundTotal)}</div>
-                        <div className="text-[11px] text-[#15803D]">Restore: +{draftBaseRestored} base units</div>
-                      </div>
-
-                      {isAdmin ? (
-                        <button
-                          type="button"
-                          disabled={
-                            returnMutation.isPending ||
-                            draftReturnLines.length === 0 ||
-                            returnReason.trim().length < 3
-                          }
-                          onClick={() => {
-                            setAdminDirectError(null);
-                            setAdminDirectPassword('');
-                            setAdminDirectModalOpen(true);
-                          }}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#DC2626] px-4 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50 whitespace-nowrap"
-                        >
-                          <Lock className="h-3.5 w-3.5" />
-                          Verify &amp; Finish Refund
-                        </button>
-                      ) : approvedApproval ? (
-                        <button
-                          type="button"
-                          disabled={returnMutation.isPending}
-                          onClick={() => returnMutation.mutate({ approvalId: approvedApproval.id })}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#15803D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#166534] disabled:opacity-50 whitespace-nowrap"
-                        >
-                          <CheckCircle2 className="h-4 w-4" />
-                          {returnMutation.isPending ? 'Finishing…' : 'Finish Refund & Restore Stock'}
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          disabled={
-                            requestApprovalMutation.isPending ||
-                            draftReturnLines.length === 0 ||
-                            returnReason.trim().length < 3
-                          }
-                          onClick={() => {
-                            setReturnError(null);
-                            requestApprovalMutation.mutate();
-                          }}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#B45309] px-4 py-2 text-xs font-semibold text-white hover:bg-[#92400E] disabled:opacity-50 whitespace-nowrap"
-                        >
-                          <ShieldCheck className="h-4 w-4" />
-                          {requestApprovalMutation.isPending
-                            ? 'Requesting Admin…'
-                            : 'Request Admin Verification'}
-                        </button>
-                      )}
-                    </div>
-                  </div>
-                </div>
-              </div>
-            ) : null}
           </>
         ) : (
           /* PROCESSED RETURNS LEDGER VIEW */
@@ -1126,6 +903,312 @@ export function PosSalesReturnsLedger({
           </>
         )}
       </div>
+
+      {/* PROCESS RETURN & REFUND POPUP DIALOG */}
+      {returningSale ? (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="process-return-dialog-title"
+          className="fixed inset-0 z-40 flex items-center justify-center p-4"
+        >
+          <div
+            className="fixed inset-0 bg-slate-900/55 backdrop-blur-[1px]"
+            onClick={() => setCloseReturnConfirmOpen(true)}
+          />
+          <div className="relative z-10 flex max-h-[90vh] w-full max-w-4xl flex-col overflow-hidden rounded-2xl border border-[#CBD5E1] bg-white shadow-2xl">
+            {/* Dialog Header */}
+            <div className="flex shrink-0 flex-wrap items-start justify-between gap-3 border-b border-amber-200 bg-[#FFFDF7] px-5 py-4">
+              <div className="flex items-start gap-2.5">
+                <div className="mt-0.5 flex h-9 w-9 shrink-0 items-center justify-center rounded-xl bg-amber-100 text-[#B45309]">
+                  <RotateCcw className="h-4 w-4" />
+                </div>
+                <div>
+                  <h3
+                    id="process-return-dialog-title"
+                    className="font-display text-base font-bold text-[#0F172A]"
+                  >
+                    Process Return &amp; Refund — {returningSale.sale_number}
+                  </h3>
+                  <p className="mt-0.5 text-xs text-[#64748B]">
+                    {isAdmin
+                      ? 'Select the items and quantities to return, then confirm with your Administrator password.'
+                      : 'Select items and quantities to return, request Administrator verification, then click Finish to refund and restore stock.'}
+                  </p>
+                </div>
+              </div>
+              <div className="flex items-center gap-2">
+                {!isLockedByApproval ? (
+                  <button
+                    type="button"
+                    onClick={resetAllRemaining}
+                    className="rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs font-medium text-[#334155] hover:border-[#15803D]"
+                  >
+                    Select All Remaining
+                  </button>
+                ) : null}
+                <button
+                  type="button"
+                  aria-label="Close Process Return & Refund dialog"
+                  onClick={() => setCloseReturnConfirmOpen(true)}
+                  className="inline-flex items-center gap-1 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs font-medium text-[#64748B] hover:border-red-200 hover:bg-red-50 hover:text-[#DC2626]"
+                >
+                  <X className="h-3.5 w-3.5" />
+                  Close
+                </button>
+              </div>
+            </div>
+
+            {/* Scrollable Dialog Body */}
+            <div className="min-h-0 flex-1 space-y-4 overflow-y-auto p-5">
+              {/* Admin Approved Ready-to-Finish Banner for Cashier */}
+              {approvedApproval && !isAdmin ? (
+                <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-emerald-300 bg-emerald-50 px-4 py-3 text-xs text-[#14532D]">
+                  <div className="flex items-center gap-2">
+                    <ShieldCheck className="h-5 w-5 shrink-0 text-[#15803D]" />
+                    <div>
+                      <div className="font-semibold">
+                        Verified by Admin {approvedApproval.approved_by_name}
+                        {approvedApproval.approved_via === 'admin_remote'
+                          ? ' (Approved remotely)'
+                          : ' (Verified at register)'}
+                      </div>
+                      <div className="text-[11px] text-[#166534]">
+                        Click <strong>Finish Refund &amp; Restore Stock</strong> below to complete this return.
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setApprovedApproval(null)}
+                    className="text-[11px] font-medium text-emerald-900 underline underline-offset-2"
+                  >
+                    Edit items (clears approval)
+                  </button>
+                </div>
+              ) : null}
+
+              {returnError ? (
+                <div role="alert" className="rounded-lg border border-red-200 bg-red-50 px-3 py-2 text-xs text-[#991B1B]">
+                  {returnError}
+                </div>
+              ) : null}
+
+              {/* Per-item selection table */}
+              <div className="overflow-x-auto rounded-lg border border-[#E2E8E4] bg-white">
+                <table className="w-full text-left text-xs">
+                  <thead className="border-b border-[#E2E8E4] bg-[#F7F9F8] text-[#475569]">
+                    <tr>
+                      <th className="w-10 px-3 py-2.5">Return</th>
+                      <th className="px-3 py-2.5">Product &amp; Selling Unit</th>
+                      <th className="px-3 py-2.5 text-right">Sold</th>
+                      <th className="px-3 py-2.5 text-right">Remaining</th>
+                      <th className="px-3 py-2.5 text-right">Return Qty</th>
+                      <th className="px-3 py-2.5 text-right">Stock Restored</th>
+                      <th className="px-3 py-2.5 text-right">Refund</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E2E8E4]">
+                    {returningSale.items.map((item) => {
+                      const rem = getRemainingQty(item);
+                      const checked = Boolean(selectedFlagByItem[item.id]) && rem > 0;
+                      const qtyNum = checked
+                        ? Math.min(rem, Math.max(0, Number(selectedQtyByItem[item.id] ?? 0) || 0))
+                        : 0;
+                      const restoredBase = Number((qtyNum * item.conversion_factor).toFixed(4));
+                      const lineRefund = roundCurrency(qtyNum * item.unit_price);
+
+                      return (
+                        <tr key={item.id} className={rem <= 0 ? 'bg-slate-50 opacity-60' : ''}>
+                          <td className="px-3 py-2.5">
+                            <input
+                              type="checkbox"
+                              aria-label={`Return ${item.product_name}`}
+                              disabled={rem <= 0 || isLockedByApproval}
+                              checked={checked}
+                              onChange={(e) =>
+                                setSelectedFlagByItem((prev) => ({
+                                  ...prev,
+                                  [item.id]: e.target.checked,
+                                }))
+                              }
+                              className="h-4 w-4 accent-[#15803D]"
+                            />
+                          </td>
+                          <td className="px-3 py-2.5">
+                            <div className="font-medium text-[#0F172A]">{item.product_name}</div>
+                            <div className="font-mono text-[11px] text-[#64748B]">
+                              {item.sku} · {item.unit_name} ({item.conversion_factor} {item.base_unit || 'kg'}/unit) · {formatPHP(item.unit_price)}
+                            </div>
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono tabular-nums text-[#475569]">
+                            {item.quantity}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono font-semibold tabular-nums text-[#0F172A]">
+                            {rem}
+                          </td>
+                          <td className="px-3 py-2.5 text-right">
+                            <input
+                              type="number"
+                              min="0.01"
+                              max={rem}
+                              step="any"
+                              disabled={!checked || rem <= 0 || isLockedByApproval}
+                              value={selectedQtyByItem[item.id] ?? ''}
+                              onChange={(e) =>
+                                setSelectedQtyByItem((prev) => ({
+                                  ...prev,
+                                  [item.id]: e.target.value,
+                                }))
+                              }
+                              className="w-24 rounded-md border border-[#CBD5E1] bg-white px-2 py-1 text-right font-mono text-xs disabled:bg-slate-100"
+                            />
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono font-semibold tabular-nums text-[#15803D]">
+                            {qtyNum > 0 ? `+${restoredBase} ${item.base_unit || 'kg'}` : '—'}
+                          </td>
+                          <td className="px-3 py-2.5 text-right font-mono font-semibold tabular-nums text-[#B91C1C]">
+                            {qtyNum > 0 ? formatPHP(lineRefund) : '—'}
+                          </td>
+                        </tr>
+                      );
+                    })}
+                  </tbody>
+                </table>
+              </div>
+
+              {/* Quick Reason Presets & Reason Input */}
+              <div className="space-y-2">
+                {!isLockedByApproval ? (
+                  <div className="flex flex-wrap items-center gap-1.5">
+                    <span className="text-[11px] font-medium text-[#64748B]">Quick reasons:</span>
+                    {REASON_PRESETS.map((preset) => (
+                      <button
+                        key={preset}
+                        type="button"
+                        onClick={() => setReturnReason(preset)}
+                        className={`rounded-full border px-2.5 py-0.5 text-[11px] transition-colors ${
+                          returnReason === preset
+                            ? 'border-[#15803D] bg-[#F0FDF4] font-medium text-[#14532D]'
+                            : 'border-[#CBD5E1] bg-white text-[#475569] hover:border-[#15803D]'
+                        }`}
+                      >
+                        {preset}
+                      </button>
+                    ))}
+                  </div>
+                ) : null}
+
+                <div>
+                  <label htmlFor="return-reason-input" className="mb-1 block text-xs font-medium text-[#334155]">
+                    Return Reason
+                  </label>
+                  <input
+                    id="return-reason-input"
+                    type="text"
+                    disabled={isLockedByApproval}
+                    value={returnReason}
+                    onChange={(e) => setReturnReason(e.target.value)}
+                    placeholder="Enter return reason (minimum 3 characters)..."
+                    className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs text-[#0F172A] focus:border-[#15803D] focus:outline-none focus:ring-2 focus:ring-[#15803D]/20 disabled:bg-slate-100"
+                  />
+                </div>
+              </div>
+            </div>
+
+            {/* Pinned Dialog Footer */}
+            <div className="flex shrink-0 flex-wrap items-center justify-between gap-3 border-t border-[#E2E8E4] bg-[#F7F9F8] px-5 py-3.5">
+              <div className="font-mono text-xs tabular-nums">
+                <div className="font-bold text-[#B91C1C]">Refund: {formatPHP(draftRefundTotal)}</div>
+                <div className="text-[11px] text-[#15803D]">Restore: +{draftBaseRestored} base units</div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => setCloseReturnConfirmOpen(true)}
+                  className="rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2 text-xs font-medium text-[#475569] hover:bg-[#F1F5F9]"
+                >
+                  Cancel
+                </button>
+                {isAdmin ? (
+                  <button
+                    type="button"
+                    disabled={
+                      returnMutation.isPending ||
+                      draftReturnLines.length === 0 ||
+                      returnReason.trim().length < 3
+                    }
+                    onClick={() => {
+                      setAdminDirectError(null);
+                      setAdminDirectPassword('');
+                      setAdminDirectModalOpen(true);
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#DC2626] px-4 py-2 text-xs font-semibold text-white hover:bg-red-700 disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <Lock className="h-3.5 w-3.5" />
+                    Verify &amp; Finish Refund
+                  </button>
+                ) : approvedApproval ? (
+                  <button
+                    type="button"
+                    disabled={returnMutation.isPending}
+                    onClick={() => returnMutation.mutate({ approvalId: approvedApproval.id })}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#15803D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#166534] disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <CheckCircle2 className="h-4 w-4" />
+                    {returnMutation.isPending ? 'Finishing…' : 'Finish Refund & Restore Stock'}
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    disabled={
+                      requestApprovalMutation.isPending ||
+                      draftReturnLines.length === 0 ||
+                      returnReason.trim().length < 3
+                    }
+                    onClick={() => {
+                      setReturnError(null);
+                      requestApprovalMutation.mutate();
+                    }}
+                    className="inline-flex items-center gap-1.5 rounded-lg bg-[#B45309] px-4 py-2 text-xs font-semibold text-white hover:bg-[#92400E] disabled:opacity-50 whitespace-nowrap"
+                  >
+                    <ShieldCheck className="h-4 w-4" />
+                    {requestApprovalMutation.isPending
+                      ? 'Requesting Admin…'
+                      : 'Request Admin Verification'}
+                  </button>
+                )}
+              </div>
+            </div>
+          </div>
+        </div>
+      ) : null}
+
+      {/* CLOSE CONFIRMATION DIALOG FOR PROCESS RETURN & REFUND */}
+      <ConfirmDialog
+        open={Boolean(returningSale && closeReturnConfirmOpen)}
+        title="Close Return & Refund Dialog?"
+        description={
+          approvedApproval
+            ? 'This return already has Administrator approval. Closing will discard this in-progress refund.'
+            : 'Closing this dialog will discard your selected return items and return reason.'
+        }
+        details={
+          returningSale
+            ? [
+                { label: 'Sale Number', value: returningSale.sale_number },
+                { label: 'Selected Items', value: `${draftReturnLines.length} line(s)` },
+                { label: 'Draft Refund', value: formatPHP(draftRefundTotal) },
+              ]
+            : []
+        }
+        confirmLabel="Close Dialog"
+        cancelLabel="Keep Editing"
+        tone="amber"
+        onConfirm={confirmCloseReturnDialog}
+        onCancel={() => setCloseReturnConfirmOpen(false)}
+      />
 
       {/* CASHIER SCREEN: Admin Login Verification Modal (supports BOTH local Admin login OR remote Admin approval) */}
       {!isAdmin && pendingApproval ? (
