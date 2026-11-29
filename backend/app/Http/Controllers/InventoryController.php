@@ -19,24 +19,53 @@ final class InventoryController
     {
         $rawQuery = $request->query('q');
         $query = is_string($rawQuery) ? trim($rawQuery) : '';
-        $perPage = min(30, max(1, (int) $request->query('per_page', 10)));
+        $perPage = min(30, max(1, (int) $request->query('per_page', 10) ?: 10));
+        $page = max(1, (int) $request->query('page', 1));
+        $offset = ($page - 1) * $perPage;
+
         if ($query === '') {
-            return Api::fail('The submitted data is invalid.', 422, ['q' => ['Search query is required.']]);
+            $total = (int) (Sql::one(<<<'SQL'
+                SELECT COUNT(*) AS count
+                FROM products p
+                WHERE p.status = 'active' AND p.deleted_at IS NULL
+                SQL)['count'] ?? 0);
+
+            $rows = Sql::all(Catalog::SELECT_WITH_STOCK.' '.<<<'SQL'
+                WHERE p.status = 'active' AND p.deleted_at IS NULL
+                ORDER BY p.name ASC, p.id ASC
+                LIMIT ? OFFSET ?
+                SQL, [$perPage, $offset]);
+        } else {
+            $prefix = $query.'%';
+            $contains = '%'.$query.'%';
+
+            $total = (int) (Sql::one(<<<'SQL'
+                SELECT COUNT(*) AS count
+                FROM products p
+                WHERE p.status = 'active' AND p.deleted_at IS NULL
+                  AND (p.barcode = ? OR lower(p.sku) LIKE lower(?) OR lower(p.name) LIKE lower(?))
+                SQL, [$query, $prefix, $contains])['count'] ?? 0);
+
+            $rows = Sql::all(Catalog::SELECT_WITH_STOCK.' '.<<<'SQL'
+                WHERE p.status = 'active' AND p.deleted_at IS NULL
+                  AND (p.barcode = ? OR lower(p.sku) LIKE lower(?) OR lower(p.name) LIKE lower(?))
+                ORDER BY CASE WHEN p.barcode = ? THEN 0 WHEN lower(p.sku) LIKE lower(?) THEN 1 ELSE 2 END,
+                  p.name ASC, p.id ASC
+                LIMIT ? OFFSET ?
+                SQL, [$query, $prefix, $contains, $query, $prefix, $perPage, $offset]);
         }
 
-        $prefix = $query.'%';
-        $rows = Sql::all(Catalog::SELECT_WITH_STOCK.' '.<<<'SQL'
-            WHERE p.status = 'active' AND p.deleted_at IS NULL
-              AND (p.barcode = ? OR lower(p.sku) LIKE lower(?) OR lower(p.name) LIKE lower(?))
-            ORDER BY CASE WHEN p.barcode = ? THEN 0 WHEN lower(p.sku) LIKE lower(?) THEN 1 ELSE 2 END,
-              p.name ASC
-            LIMIT ?
-            SQL, [$query, $prefix, '%'.$query.'%', $query, $prefix, $perPage]);
+        $totalPages = max(1, (int) ceil($total / $perPage));
 
         return Api::ok('Products retrieved successfully.', Catalog::hydrate($rows), [
             'query' => $query,
             'limit' => $perPage,
             'count' => count($rows),
+            'page' => $page,
+            'per_page' => $perPage,
+            'total' => $total,
+            'total_pages' => $totalPages,
+            'has_more' => $page < $totalPages,
         ]);
     }
 

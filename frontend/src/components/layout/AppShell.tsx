@@ -719,9 +719,15 @@ export function AppShell({ children, activeWorkspace, loanAccess }: { children: 
 
   const miniMenuSubItems = miniMenuItem ? getVisibleSubItems(miniMenuItem, user.role) : [];
   const miniMenuActiveSub = miniMenuItem ? getActiveSubTabFor(miniMenuItem.id) : null;
+  const isPosRegisterViewportLocked =
+    activeWorkspace === 'pos' && (offlineMode || subTabs.pos === 'register');
 
   return (
-    <div className="flex min-h-screen bg-[#F7F9F8] text-[#0F172A]">
+    <div
+      className={`flex min-h-screen bg-[#F7F9F8] text-[#0F172A] ${
+        isPosRegisterViewportLocked ? 'lg:h-screen lg:overflow-hidden' : ''
+      }`}
+    >
       {/* Wide & Landscape Persistent Sidebar (Icon Rail by default; expandable) */}
       <div ref={sidebarContainerRef} className="relative hidden shrink-0 md:block landscape:block">
         <aside
@@ -853,9 +859,13 @@ export function AppShell({ children, activeWorkspace, loanAccess }: { children: 
       ) : null}
 
       {/* Main Content Shell */}
-      <div className="flex min-w-0 flex-1 flex-col">
+      <div
+        className={`flex min-w-0 flex-1 flex-col ${
+          isPosRegisterViewportLocked ? 'lg:min-h-0 lg:overflow-hidden' : ''
+        }`}
+      >
         {impersonated_by ? (
-          <div className="flex items-center justify-between gap-4 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-[#92400E] sm:px-6">
+          <div className="flex shrink-0 items-center justify-between gap-4 border-b border-amber-200 bg-amber-50 px-4 py-2 text-xs text-[#92400E] sm:px-6">
             <span>
               {t('Impersonating {user} ({role}) · Admin: {admin}', { user: user.name, role: t(user.role), admin: impersonated_by.name })}
             </span>
@@ -869,7 +879,7 @@ export function AppShell({ children, activeWorkspace, loanAccess }: { children: 
           </div>
         ) : null}
 
-        <header className="sticky top-0 z-30 flex h-14 items-center justify-between gap-4 border-b border-[#E2E8E4] bg-white px-4 sm:px-6">
+        <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-4 border-b border-[#E2E8E4] bg-white px-4 sm:px-6">
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"
@@ -923,7 +933,13 @@ export function AppShell({ children, activeWorkspace, loanAccess }: { children: 
           </div>
         </header>
 
-        <main className="mx-auto w-full max-w-[1600px] flex-1 p-4 sm:p-6">
+        <main
+          className={`mx-auto w-full max-w-[1600px] flex-1 ${
+            isPosRegisterViewportLocked
+              ? 'p-3 sm:p-4 lg:flex lg:min-h-0 lg:flex-col lg:overflow-hidden'
+              : 'p-4 sm:p-6'
+          }`}
+        >
           {children}
         </main>
       </div>

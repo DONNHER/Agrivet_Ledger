@@ -15,6 +15,7 @@ export function PaginationBar({
   totalPages,
   itemCount,
   isFetching = false,
+  compact = false,
   pageSizes = [10, 25, 50],
   onPageChange,
   onPerPageChange,
@@ -25,6 +26,7 @@ export function PaginationBar({
   totalPages: number;
   itemCount: number;
   isFetching?: boolean;
+  compact?: boolean;
   pageSizes?: number[];
   onPageChange: (nextPage: number) => void;
   onPerPageChange?: (nextPerPage: number) => void;
@@ -34,7 +36,11 @@ export function PaginationBar({
   const end = total === 0 || itemCount === 0 ? 0 : Math.min((safePage - 1) * perPage + itemCount, total);
 
   return (
-    <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E2E8E4] bg-[#F7F9F8] px-4 py-3 text-xs text-[#475569]">
+    <div
+      className={`flex flex-wrap items-center justify-between gap-2 border-t border-[#E2E8E4] bg-[#F7F9F8] text-xs text-[#475569] ${
+        compact ? 'px-3 py-2' : 'px-4 py-3'
+      }`}
+    >
       <div className="flex items-center gap-2">
         <span>
           Showing{' '}

@@ -7,13 +7,10 @@ import {
   QrCode,
   Receipt,
   RefreshCw,
-  RotateCcw,
   ScanBarcode,
   Search,
   Sliders,
   Trash2,
-  Wifi,
-  WifiOff,
 } from 'lucide-react';
 import { apiRequest, ApiError } from '../../lib/api';
 import { useTranslate } from '../../lib/language';
@@ -31,7 +28,7 @@ import {
   playScannerBeep,
   type ConnectedThermalPrinter,
 } from '../../lib/posHardware';
-import { formatDateTime, formatPHP, resolveProductImage } from '../../lib/productAssets';
+import { formatPHP, resolveProductImage } from '../../lib/productAssets';
 import { useAppStore } from '../../stores/app-store';
 import { usePosStore } from '../../stores/pos-store';
 import type { OfflineSyncEventPayload, Order, Product, Sale } from '../../types/domain';
@@ -39,13 +36,11 @@ import {
   PosHardwareModal,
   type PosHardwareSettings,
 } from '../../components/pos/PosHardwareModal';
-import {
-  ThermalReceipt80mmSheet,
-  ThermalReceiptModal,
-} from '../../components/pos/ThermalReceipt80mm';
+import { ThermalReceiptModal } from '../../components/pos/ThermalReceipt80mm';
 import { PosSalesReturnsLedger } from './PosSalesReturnsLedger';
 import { ConfirmDialog, type ConfirmDetailRow } from '../../components/ui/ConfirmDialog';
-import { EmptyState, ErrorState, LoadingSkeleton, StatusLabel } from '../../components/ui/StateViews';
+import { PaginationBar, type PaginationMeta } from '../../components/ui/PaginationBar';
+import { EmptyState, ErrorState, LoadingSkeleton } from '../../components/ui/StateViews';
 
 const HARDWARE_STORAGE_KEY = 'argivit-pos-hardware-v1';
 
@@ -106,10 +101,9 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
   const cashierName = session?.user.name ?? 'POS Cashier';
   const selectedTab = useAppStore((s) => s.subTabs.pos);
   const tab = offlineMode ? 'register' : selectedTab;
-  const setWorkspaceSubTab = useAppStore((s) => s.setWorkspaceSubTab);
-  const setTab = (next: 'register' | 'sales') => setWorkspaceSubTab('pos', next);
-  const [searchInput, setSearchInput] = useState('AGR');
-  const [debouncedQuery, setDebouncedQuery] = useState('AGR');
+  const [searchInput, setSearchInput] = useState('');
+  const [debouncedQuery, setDebouncedQuery] = useState('');
+  const [productPage, setProductPage] = useState(1);
   const [barcodeInput, setBarcodeInput] = useState('');
   const [tokenInput, setTokenInput] = useState('');
   const [feedback, setFeedback] = useState<{ tone: 'green' | 'amber' | 'red'; text: string } | null>(null);
@@ -132,8 +126,11 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
   });
 
   useEffect(() => {
-    const t = setTimeout(() => setDebouncedQuery(searchInput.trim()), 180);
-    return () => clearTimeout(t);
+    const timer = setTimeout(() => {
+      setDebouncedQuery(searchInput.trim());
+      setProductPage(1);
+    }, 180);
+    return () => clearTimeout(timer);
   }, [searchInput]);
 
   // Cached active catalog for instant 1D barcode resolution (online + offline POS mode)
@@ -158,25 +155,60 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
       queuedStock.set(item.product_id, (queuedStock.get(item.product_id) ?? 0) + item.quantity_base);
     }
   }
+  const PRODUCTS_PER_PAGE = 10;
   const catalog = catalogCacheQuery.data ?? [];
-  const offlineResults = offlineMode && debouncedQuery
-    ? catalog.filter((p) => p.status === 'active' && (
-        p.barcode === debouncedQuery || p.sku.toLowerCase().startsWith(debouncedQuery.toLowerCase()) ||
-        p.name.toLowerCase().includes(debouncedQuery.toLowerCase())
-      )).slice(0, 10)
+  const offlineFiltered = offlineMode
+    ? catalog.filter((p) => {
+        if (p.status !== 'active') return false;
+        if (!debouncedQuery) return true;
+        const lower = debouncedQuery.toLowerCase();
+        return (
+          p.barcode === debouncedQuery ||
+          p.sku.toLowerCase().startsWith(lower) ||
+          p.name.toLowerCase().includes(lower)
+        );
+      })
     : [];
+  const offlineTotal = offlineFiltered.length;
+  const offlineTotalPages = Math.max(1, Math.ceil(offlineTotal / PRODUCTS_PER_PAGE));
+  const safeOfflinePage = Math.min(productPage, offlineTotalPages);
+  const offlineResults = offlineFiltered.slice(
+    (safeOfflinePage - 1) * PRODUCTS_PER_PAGE,
+    safeOfflinePage * PRODUCTS_PER_PAGE
+  );
 
-  // Indexed search endpoint: never loads entire catalog into UI list
+  // Indexed paginated search endpoint: fetches only 10 products per page on demand
   const searchQuery = useQuery({
-    queryKey: ['pos-product-search', debouncedQuery],
-    enabled: !offlineMode && debouncedQuery.length >= 1,
+    queryKey: ['pos-product-search', debouncedQuery, productPage],
+    enabled: !offlineMode,
+    placeholderData: (prev) => prev,
     queryFn: async () => {
-      const res = await apiRequest<Product[]>(
-        `/products/search?q=${encodeURIComponent(debouncedQuery)}&per_page=10`
-      );
-      return res.data;
+      const params = new URLSearchParams({
+        page: String(productPage),
+        per_page: String(PRODUCTS_PER_PAGE),
+      });
+      if (debouncedQuery) {
+        params.set('q', debouncedQuery);
+      }
+      const res = await apiRequest<Product[]>(`/products/search?${params.toString()}`);
+      const meta = (res.meta ?? {}) as PaginationMeta;
+      const total = typeof meta.total === 'number' ? meta.total : res.data.length;
+      const totalPages =
+        typeof meta.total_pages === 'number'
+          ? Math.max(1, meta.total_pages)
+          : Math.max(1, Math.ceil(total / PRODUCTS_PER_PAGE));
+      return {
+        items: res.data,
+        total,
+        totalPages,
+      };
     },
   });
+
+  const visibleProducts = offlineMode ? offlineResults : searchQuery.data?.items ?? [];
+  const totalProducts = offlineMode ? offlineTotal : searchQuery.data?.total ?? visibleProducts.length;
+  const totalProductPages = offlineMode ? offlineTotalPages : searchQuery.data?.totalPages ?? 1;
+  const currentProductPage = offlineMode ? safeOfflinePage : Math.min(productPage, totalProductPages);
 
   const updateHardwareSettings = useCallback((patch: Partial<PosHardwareSettings>) => {
     setHardwareSettings((prev) => {
@@ -555,7 +587,14 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
 
   function handleBarcodeFormSubmit(e: FormEvent) {
     e.preventDefault();
-    if (!barcodeInput.trim()) return;
+    if (!barcodeInput.trim()) {
+      setFeedback({
+        tone: 'amber',
+        text: t('Scan a barcode, enter a SKU/barcode, or enter a pickup token (ARG-ORD-...) first.'),
+      });
+      barcodeInputRef.current?.focus();
+      return;
+    }
     const code = barcodeInput;
     setBarcodeInput('');
     void processScannedBarcode(code);
@@ -661,80 +700,28 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
   }
 
   return (
-    <div className="space-y-5">
-      {/* POS Top Utility Strip */}
-      <div className="flex flex-wrap items-center justify-between gap-3 rounded-xl border border-[#E2E8E4] bg-white px-4 py-3">
-        <div className="flex items-center gap-2">
-          <button
-            type="button"
-            onClick={() => setTab('register')}
-            className={`rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-              tab === 'register'
-                ? 'bg-[#15803D] text-white'
-                : 'bg-[#F7F9F8] text-[#475569] hover:text-[#0F172A]'
-            }`}
-          >
-            {t('Checkout Register')}
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('sales')}
-            disabled={offlineMode}
-            className={`rounded-lg px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-              tab === 'sales'
-                ? 'bg-[#15803D] text-white'
-                : 'bg-[#F7F9F8] text-[#475569] hover:text-[#0F172A]'
-            }`}
-          >
-            {t('Sales & Returns')}
-          </button>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2.5">
-          <span className="font-mono text-xs text-[#475569]">{terminalId}</span>
-
-          <button
-            type="button"
-            onClick={() => setHardwareModalOpen(true)}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-medium text-[#334155] transition-colors hover:border-[#15803D] hover:text-[#15803D] whitespace-nowrap"
-          >
-            <ScanBarcode className="h-3.5 w-3.5 text-[#15803D]" />
-            <span>{t('1D Scanner & 80mm Printer')}</span>
-          </button>
-
-          <span
-            role="status"
-            className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-1.5 text-xs font-medium ${
-              offlineMode ? 'border-amber-300 bg-amber-50 text-amber-900' : 'border-emerald-200 bg-emerald-50 text-emerald-800'
-            }`}
-          >
-            {offlineMode ? <WifiOff className="h-3.5 w-3.5" /> : <Wifi className="h-3.5 w-3.5" />}
-            {t(offlineMode ? 'Offline · Cash only' : 'Online')}
-          </span>
-          {offlineOutbox.length > 0 && (
-            <span role="status" className="inline-flex items-center gap-1.5 text-xs font-medium text-slate-600">
-              {isSyncing && <RefreshCw className="h-3.5 w-3.5 animate-spin" />}
-              {offlineOutbox.length} {t(isSyncing ? 'syncing' : 'pending sync')}
-            </span>
-          )}
-        </div>
-      </div>
-
+    <div
+      className={
+        tab === 'register'
+          ? 'flex flex-col gap-3 lg:h-full lg:min-h-0 lg:overflow-hidden'
+          : 'space-y-5'
+      }
+    >
       {syncMessage && (
-        <p role="status" className={`rounded-lg border px-4 py-2 text-sm ${
+        <p role="status" className={`shrink-0 rounded-lg border px-3.5 py-2 text-xs font-medium ${
           syncMessage.tone === 'green' ? 'border-emerald-200 bg-emerald-50 text-emerald-900' :
           syncMessage.tone === 'amber' ? 'border-amber-200 bg-amber-50 text-amber-900' : 'border-red-200 bg-red-50 text-red-900'
         }`}>{syncMessage.text}</p>
       )}
       {offlineMode && !catalogCacheQuery.data && (
-        <p role="status" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-2 text-sm text-amber-900">
+        <p role="status" className="shrink-0 rounded-lg border border-amber-200 bg-amber-50 px-3.5 py-2 text-xs font-medium text-amber-900">
           {t('Connect once to download the product catalog before taking offline sales.')}
         </p>
       )}
       {feedback ? (
         <div
           role="status"
-          className={`flex items-center justify-between gap-3 rounded-xl border px-4 py-3 text-sm ${
+          className={`flex shrink-0 items-center justify-between gap-3 rounded-xl border px-3.5 py-2 text-xs font-medium ${
             feedback.tone === 'green'
               ? 'border-emerald-200 bg-emerald-50 text-[#14532D]'
               : feedback.tone === 'amber'
@@ -746,7 +733,7 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
           <button
             type="button"
             onClick={() => setFeedback(null)}
-            className="text-xs font-medium underline whitespace-nowrap"
+            className="text-xs font-semibold underline whitespace-nowrap"
           >
             {t('Dismiss')}
           </button>
@@ -754,42 +741,64 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
       ) : null}
 
       {tab === 'register' ? (
-        <div className="grid grid-cols-1 gap-4 lg:grid-cols-[minmax(0,1fr)_316px]">
-          {/* Left Column: Indexed Product Search + Pre-Order Token Scanner */}
-          <div className="min-w-0 space-y-5">
+        <div className="grid grid-cols-1 gap-3 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1fr)_328px] lg:overflow-hidden">
+          {/* Left Column: Wired 1D Scanner + Paginated Product Search + Pre-Order Fulfillment */}
+          <div className="flex min-w-0 flex-col gap-3 lg:min-h-0 lg:overflow-hidden">
             {/* Wired 1D Barcode Scanner Input Card */}
-            <div className="rounded-xl border border-[#E2E8E4] bg-white p-4 space-y-3">
+            <div className="shrink-0 rounded-xl border border-[#E2E8E4] bg-white px-3.5 py-3 space-y-2">
               <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2">
-                  <ScanBarcode className="h-4 w-4 text-[#15803D]" />
-                  <div>
-                    <h2 className="font-display text-sm font-semibold text-[#0F172A]">
+                <div className="flex items-center gap-2 min-w-0">
+                  <ScanBarcode className="h-4 w-4 shrink-0 text-[#15803D]" />
+                  <div className="min-w-0">
+                    <h2 className="font-display text-sm font-semibold leading-tight text-[#0F172A]">
                       {t('Wired 1D Barcode Scanner')}
                     </h2>
-                    <p className="text-xs text-[#64748B]">
+                    <p className="truncate text-[11px] text-[#64748B]">
                       {t('Scan 1D product barcode (e.g. 480001001001) or pickup token (ARG-ORD-...) to auto-add to cart')}
                     </p>
                   </div>
                 </div>
-                <button
-                  type="button"
-                  onClick={() =>
-                    updateHardwareSettings({ hidWedgeArmed: !hardwareSettings.hidWedgeArmed })
-                  }
-                  className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium whitespace-nowrap ${
-                    hardwareSettings.hidWedgeArmed
-                      ? 'border-emerald-200 bg-emerald-50 text-[#15803D]'
-                      : 'border-[#CBD5E1] bg-[#F7F9F8] text-[#475569]'
-                  }`}
-                >
-                  <Sliders className="h-3 w-3" />
-                  {t(hardwareSettings.hidWedgeArmed ? 'USB HID Wedge: Armed' : 'Input Focus Only')}
-                </button>
+                <div className="flex flex-wrap items-center gap-1.5">
+                  <span className="rounded-md border border-[#E2E8E4] bg-[#F7F9F8] px-2 py-1 font-mono text-[11px] font-medium text-[#475569]">
+                    {terminalId}
+                  </span>
+                  {offlineOutbox.length > 0 && (
+                    <span
+                      role="status"
+                      className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-800 whitespace-nowrap"
+                    >
+                      {isSyncing && <RefreshCw className="h-3 w-3 animate-spin" />}
+                      {offlineOutbox.length} {t(isSyncing ? 'syncing' : 'pending sync')}
+                    </span>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setHardwareModalOpen(true)}
+                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1 text-xs font-medium text-[#334155] transition-colors hover:border-[#15803D] hover:text-[#15803D] whitespace-nowrap"
+                  >
+                    <ScanBarcode className="h-3.5 w-3.5 text-[#15803D]" />
+                    <span>{t('1D Scanner & 80mm Printer')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      updateHardwareSettings({ hidWedgeArmed: !hardwareSettings.hidWedgeArmed })
+                    }
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium whitespace-nowrap ${
+                      hardwareSettings.hidWedgeArmed
+                        ? 'border-emerald-200 bg-emerald-50 text-[#15803D]'
+                        : 'border-[#CBD5E1] bg-[#F7F9F8] text-[#475569]'
+                    }`}
+                  >
+                    <Sliders className="h-3 w-3" />
+                    {t(hardwareSettings.hidWedgeArmed ? 'USB HID Wedge: Armed' : 'Input Focus Only')}
+                  </button>
+                </div>
               </div>
 
               <form onSubmit={handleBarcodeFormSubmit} className="flex gap-2">
                 <div className="relative flex-1">
-                  <ScanBarcode className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#64748B]" />
+                  <ScanBarcode className="pointer-events-none absolute left-3 top-2 h-4 w-4 text-[#64748B]" />
                   <input
                     ref={barcodeInputRef}
                     type="text"
@@ -797,179 +806,186 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
                     value={barcodeInput}
                     onChange={(e) => setBarcodeInput(e.target.value)}
                     placeholder={t('Focus here or pull wired 1D scanner trigger (480001001001)...')}
-                    className="w-full rounded-lg border border-[#CBD5E1] bg-white py-2 pl-9 pr-3 font-mono text-sm focus:border-[#15803D] focus:outline-none focus:ring-2 focus:ring-[#15803D]/20"
+                    className="w-full rounded-lg border border-[#CBD5E1] bg-white py-1.5 pl-9 pr-3 font-mono text-sm focus:border-[#15803D] focus:outline-none focus:ring-2 focus:ring-[#15803D]/20"
                   />
                 </div>
                 <button
                   type="submit"
-                  className="rounded-lg bg-[#15803D] px-4 py-2 text-xs font-semibold text-white hover:bg-[#166534] whitespace-nowrap shrink-0"
+                  className="rounded-lg bg-[#15803D] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#166534] whitespace-nowrap shrink-0"
                 >
                   {t('Scan / Add')}
                 </button>
               </form>
             </div>
 
-            {/* Indexed Search Card */}
-            <div className="rounded-xl border border-[#E2E8E4] bg-white p-4 space-y-4">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div>
-                  <h2 className="font-display text-base font-semibold text-[#0F172A]">
+            {/* Indexed Search Card (10 per page with on-demand pagination) */}
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-[#E2E8E4] bg-white">
+              <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#F1F5F9] px-3.5 py-2.5">
+                <div className="min-w-0">
+                  <h2 className="font-display text-sm font-semibold leading-tight text-[#0F172A]">
                     {t('Product & Barcode Search')}
                   </h2>
-                  <p className="text-xs text-[#64748B]">
-                    {t('Indexed lookup by SKU prefix, exact barcode, or product name (max 10 results)')}
+                  <p className="truncate text-[11px] text-[#64748B]">
+                    {t('Browse all active items or search by SKU prefix, exact barcode, or product name (10 per page)')}
                   </p>
                 </div>
-              </div>
-
-              <div className="relative">
-                <Search className="pointer-events-none absolute left-3.5 top-2.5 h-4 w-4 text-[#64748B]" />
-                <input
-                  type="search"
-                  aria-label={t('Search POS products by name, SKU, or barcode')}
-                  value={searchInput}
-                  onChange={(e) => setSearchInput(e.target.value)}
-                  placeholder={t('Search SKU (AGR-FERT), barcode (480001001001), or product name...')}
-                  className="w-full rounded-lg border border-[#CBD5E1] bg-white py-2 pl-10 pr-4 text-sm focus:border-[#15803D] focus:outline-none focus:ring-2 focus:ring-[#15803D]/20"
-                />
-              </div>
-
-              {/* 4 Standard UI States: Empty query, Loading, Error, Empty results, Success */}
-              {debouncedQuery.length === 0 ? (
-                <EmptyState
-                  title={t('Start typing to search catalog')}
-                  description={t('Enter at least 1 character of a product name, SKU prefix, or scan a barcode.')}
-                />
-              ) : !offlineMode && searchQuery.isLoading ? (
-                <LoadingSkeleton rows={3} />
-              ) : !offlineMode && searchQuery.isError ? (
-                <ErrorState
-                  message={(searchQuery.error as Error).message}
-                  onRetry={() => searchQuery.refetch()}
-                />
-              ) : (offlineMode ? offlineResults : searchQuery.data ?? []).length === 0 ? (
-                <EmptyState
-                  title={t('No matching products')}
-                  description={t('No active inventory items matched "{query}". Try searching "AGR", "Fertilizer", or "Seeds".', { query: debouncedQuery })}
-                />
-              ) : (
-                <div className="grid max-h-[640px] grid-cols-[repeat(auto-fill,minmax(176px,1fr))] gap-2.5 overflow-y-auto pr-0.5">
-                  {(offlineMode ? offlineResults : searchQuery.data ?? []).map((product) => (
-                    <div
-                      key={product.id}
-                      className="flex flex-col justify-between gap-3 rounded-lg border border-[#E2E8E4] bg-white p-3 transition-colors hover:border-[#CBD5E1]"
-                    >
-                      <div className="flex min-w-0 items-start gap-2.5">
-                        <div className="h-16 w-10 shrink-0 overflow-hidden rounded-md border border-[#E2E8E4] bg-[#EEF3F0]">
-                          <img
-                            src={resolveProductImage(product.image_url)}
-                            alt={product.name}
-                            referrerPolicy="no-referrer"
-                            className="h-full w-full object-cover"
-                          />
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <div className="line-clamp-2 text-xs font-semibold leading-snug text-[#0F172A]">
-                            {product.name}
-                          </div>
-                          <div className="mt-1 truncate font-mono text-[11px] text-[#64748B]">
-                            {product.sku}
-                          </div>
-                          <div className="mt-0.5 font-mono text-[11px] font-medium text-[#334155] tabular-nums">
-                            {Math.max(0, product.stock_base - (offlineMode ? queuedStock.get(product.id) ?? 0 : 0)).toLocaleString()} {product.base_unit}
-                          </div>
-                          {product.barcode ? (
-                            <div className="truncate font-mono text-[10px] text-[#94A3B8]">
-                              {product.barcode}
-                            </div>
-                          ) : null}
-                        </div>
-                      </div>
-
-                      <div className="flex flex-col gap-1.5 border-t border-[#F1F5F9] pt-2">
-                        {product.units.map((u) => (
-                          <button
-                            key={u.id}
-                            type="button"
-                            onClick={() =>
-                              addToCart({
-                                product_id: product.id,
-                                product_name: product.name,
-                                sku: product.sku,
-                                unit_id: u.id,
-                                unit_name: u.unit_name,
-                                conversion_factor: u.conversion_factor,
-                                unit_price: u.selling_price,
-                              })
-                            }
-                            className="inline-flex w-full items-center justify-between gap-1 rounded-md border border-[#CBD5E1] bg-[#F7F9F8] px-2 py-1.5 text-[11px] font-medium text-[#0F172A] hover:border-[#15803D] hover:bg-[#F0FDF4] whitespace-nowrap"
-                          >
-                            <span className="inline-flex min-w-0 items-center gap-1 truncate">
-                              <Plus className="h-3 w-3 shrink-0 text-[#15803D]" />
-                              <span className="truncate">{u.unit_name}</span>
-                            </span>
-                            <span className="shrink-0 font-mono font-semibold text-[#15803D] tabular-nums">
-                              {formatPHP(u.selling_price)}
-                            </span>
-                          </button>
-                        ))}
-                      </div>
-                    </div>
-                  ))}
+                <div className="relative w-full sm:w-72 md:w-80">
+                  <Search className="pointer-events-none absolute left-3 top-2 h-3.5 w-3.5 text-[#64748B]" />
+                  <input
+                    type="search"
+                    aria-label={t('Search POS products by name, SKU, or barcode')}
+                    value={searchInput}
+                    onChange={(e) => setSearchInput(e.target.value)}
+                    placeholder={t('Search SKU (AGR-FERT), barcode (480001001001), or product name...')}
+                    className="w-full rounded-lg border border-[#CBD5E1] bg-white py-1.5 pl-8 pr-3 text-xs focus:border-[#15803D] focus:outline-none focus:ring-2 focus:ring-[#15803D]/20"
+                  />
                 </div>
-              )}
+              </div>
+
+              <div className="min-h-0 flex-1 overflow-y-auto p-3">
+                {!offlineMode && searchQuery.isLoading && !searchQuery.data ? (
+                  <LoadingSkeleton rows={3} />
+                ) : !offlineMode && searchQuery.isError ? (
+                  <ErrorState
+                    message={(searchQuery.error as Error).message}
+                    onRetry={() => searchQuery.refetch()}
+                  />
+                ) : visibleProducts.length === 0 ? (
+                  <EmptyState
+                    title={t('No matching products')}
+                    description={
+                      debouncedQuery
+                        ? t('No active inventory items matched "{query}". Try searching "AGR", "Fertilizer", or "Seeds".', { query: debouncedQuery })
+                        : t('Enter at least 1 character of a product name, SKU prefix, or scan a barcode.')
+                    }
+                  />
+                ) : (
+                  <div className="grid grid-cols-2 gap-2 sm:grid-cols-3 xl:grid-cols-5">
+                    {visibleProducts.map((product) => (
+                      <div
+                        key={product.id}
+                        className="flex flex-col justify-between gap-2 rounded-lg border border-[#E2E8E4] bg-white p-2.5 transition-colors hover:border-[#CBD5E1]"
+                      >
+                        <div className="flex min-w-0 items-start gap-2">
+                          <div className="h-12 w-9 shrink-0 overflow-hidden rounded border border-[#E2E8E4] bg-[#EEF3F0]">
+                            <img
+                              src={resolveProductImage(product.image_url)}
+                              alt={product.name}
+                              referrerPolicy="no-referrer"
+                              className="h-full w-full object-cover"
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <div className="line-clamp-2 text-[11px] font-semibold leading-snug text-[#0F172A]">
+                              {product.name}
+                            </div>
+                            <div className="mt-0.5 truncate font-mono text-[10px] text-[#64748B]">
+                              {product.sku}
+                            </div>
+                            <div className="font-mono text-[10px] font-medium text-[#334155] tabular-nums">
+                              {Math.max(0, product.stock_base - (offlineMode ? queuedStock.get(product.id) ?? 0 : 0)).toLocaleString()} {product.base_unit}
+                            </div>
+                          </div>
+                        </div>
+
+                        <div className="flex flex-col gap-1 border-t border-[#F1F5F9] pt-1.5">
+                          {product.units.map((u) => (
+                            <button
+                              key={u.id}
+                              type="button"
+                              onClick={() =>
+                                addToCart({
+                                  product_id: product.id,
+                                  product_name: product.name,
+                                  sku: product.sku,
+                                  unit_id: u.id,
+                                  unit_name: u.unit_name,
+                                  conversion_factor: u.conversion_factor,
+                                  unit_price: u.selling_price,
+                                })
+                              }
+                              className="inline-flex w-full items-center justify-between gap-1 rounded border border-[#CBD5E1] bg-[#F7F9F8] px-1.5 py-1 text-[10px] font-medium text-[#0F172A] hover:border-[#15803D] hover:bg-[#F0FDF4] whitespace-nowrap"
+                            >
+                              <span className="inline-flex min-w-0 items-center gap-0.5 truncate">
+                                <Plus className="h-2.5 w-2.5 shrink-0 text-[#15803D]" />
+                                <span className="truncate">{u.unit_name}</span>
+                              </span>
+                              <span className="shrink-0 font-mono font-semibold text-[#15803D] tabular-nums">
+                                {formatPHP(u.selling_price)}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                    ))}
+                  </div>
+                )}
+              </div>
+
+              <div className="shrink-0">
+                <PaginationBar
+                  compact
+                  page={currentProductPage}
+                  perPage={PRODUCTS_PER_PAGE}
+                  total={totalProducts}
+                  totalPages={totalProductPages}
+                  itemCount={visibleProducts.length}
+                  isFetching={!offlineMode && searchQuery.isFetching}
+                  onPageChange={setProductPage}
+                />
+              </div>
             </div>
 
             {/* Pre-Order Token Scanner */}
-            <div className="rounded-xl border border-[#E2E8E4] bg-white p-5 space-y-4">
-              <div>
-                <h2 className="font-display text-base font-semibold text-[#0F172A]">
+            <div className="shrink-0 rounded-xl border border-[#E2E8E4] bg-white px-3.5 py-3 space-y-2">
+              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
+                <h2 className="font-display text-sm font-semibold text-[#0F172A]">
                   {t('Online Pre-Order Token Fulfillment')}
                 </h2>
-                <p className="text-xs text-[#64748B]">
+                <p className="text-[11px] text-[#64748B]">
                   {t('Scan or enter a shareholder pickup token (e.g. ARG-ORD-8821) to convert an online pre-order into a POS sale')}
                 </p>
               </div>
 
               <form onSubmit={handleScanSubmit} className="flex gap-2">
                 <div className="relative flex-1">
-                  <QrCode className="pointer-events-none absolute left-3 top-2.5 h-4 w-4 text-[#64748B]" />
+                  <QrCode className="pointer-events-none absolute left-3 top-2 h-4 w-4 text-[#64748B]" />
                   <input
                     type="text"
                     aria-label={t('Pre-order fulfillment token')}
                     value={tokenInput}
                     onChange={(e) => setTokenInput(e.target.value)}
                     placeholder={t('Enter token code (e.g. ARG-ORD-8821)')}
-                    className="w-full rounded-lg border border-[#CBD5E1] bg-white py-2 pl-9 pr-3 font-mono text-sm focus:border-[#15803D] focus:outline-none focus:ring-2 focus:ring-[#15803D]/20"
+                    className="w-full rounded-lg border border-[#CBD5E1] bg-white py-1.5 pl-9 pr-3 font-mono text-sm focus:border-[#15803D] focus:outline-none focus:ring-2 focus:ring-[#15803D]/20"
                   />
                 </div>
                 <button
                   type="submit"
                   disabled={scanMutation.isPending}
-                  className="rounded-lg border border-[#15803D] bg-white px-4 py-2 text-xs font-medium text-[#15803D] hover:bg-[#F0FDF4] whitespace-nowrap shrink-0"
+                  className="rounded-lg border border-[#15803D] bg-white px-4 py-1.5 text-xs font-medium text-[#15803D] hover:bg-[#F0FDF4] whitespace-nowrap shrink-0"
                 >
                   {scanMutation.isPending ? t('Checking...') : t('Retrieve Order')}
                 </button>
               </form>
 
               {scannedOrder ? (
-                <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-4 space-y-3">
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-3 space-y-2">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <div>
-                      <div className="font-mono text-sm font-semibold text-[#0F172A]">
+                      <div className="font-mono text-xs font-semibold text-[#0F172A]">
                         {scannedOrder.order_number} · {scannedOrder.token_code}
                       </div>
-                      <div className="text-xs text-[#475569]">
+                      <div className="text-[11px] text-[#475569]">
                         {t('Shareholder')}: {scannedOrder.shareholder_name} ({scannedOrder.membership_number})
                       </div>
                     </div>
-                    <div className="font-mono text-base font-bold text-[#15803D] tabular-nums">
+                    <div className="font-mono text-sm font-bold text-[#15803D] tabular-nums">
                       {formatPHP(scannedOrder.total)}
                     </div>
                   </div>
-                  <div className="divide-y divide-emerald-200/70 border-t border-emerald-200 pt-2 text-xs">
+                  <div className="max-h-24 divide-y divide-emerald-200/70 overflow-y-auto border-t border-emerald-200 pt-1.5 text-xs">
                     {scannedOrder.items.map((item) => (
-                      <div key={item.id} className="flex justify-between py-1.5">
+                      <div key={item.id} className="flex justify-between py-1">
                         <span>
                           {item.product_name} · {item.quantity} × {item.unit_name}
                         </span>
@@ -981,7 +997,7 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
                     <button
                       type="button"
                       onClick={() => setScannedOrder(null)}
-                      className="rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-medium text-[#334155]"
+                      className="rounded-lg border border-[#CBD5E1] bg-white px-3 py-1 text-xs font-medium text-[#334155]"
                     >
                       {t('Clear')}
                     </button>
@@ -989,7 +1005,7 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
                       type="button"
                       disabled={fulfillMutation.isPending}
                       onClick={() => setPendingConfirm({ kind: 'fulfill', order: scannedOrder })}
-                      className="rounded-lg bg-[#15803D] px-4 py-1.5 text-xs font-medium text-white hover:bg-[#166534]"
+                      className="rounded-lg bg-[#15803D] px-3.5 py-1 text-xs font-medium text-white hover:bg-[#166534]"
                     >
                       {fulfillMutation.isPending ? t('Fulfilling...') : t('Fulfill & Deduct Stock')}
                     </button>
@@ -999,90 +1015,116 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
             </div>
           </div>
 
-          {/* Right Column: POS Checkout Cart & Receipt */}
-          <div className="space-y-5">
-            <div className="rounded-xl border border-[#E2E8E4] bg-white p-4 sm:p-5 space-y-4">
-              <div className="flex items-center justify-between border-b border-[#E2E8E4] pb-3">
-                <h2 className="font-display text-base font-semibold text-[#0F172A]">
-                  {t('Current Transaction')}
-                </h2>
-                {cart.length > 0 ? (
-                  <button
-                    type="button"
-                    onClick={clearCart}
-                    className="text-xs font-medium text-[#DC2626] hover:underline"
-                  >
-                    {t('Clear Cart')}
-                  </button>
-                ) : null}
+          {/* Right Column: Viewport-locked Scrollable POS Checkout Cart */}
+          <div className="flex min-h-0 flex-col lg:h-full lg:overflow-hidden">
+            <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-[#E2E8E4] bg-white">
+              {/* Pinned Cart Header */}
+              <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#E2E8E4] px-4 py-3">
+                <div className="flex items-center gap-2 min-w-0">
+                  <h2 className="truncate font-display text-base font-semibold text-[#0F172A]">
+                    {t('Current Transaction')}
+                  </h2>
+                  {cart.length > 0 ? (
+                    <span className="rounded-full bg-[#F0FDF4] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#15803D] tabular-nums">
+                      {cart.length}
+                    </span>
+                  ) : null}
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  {lastReceipt ? (
+                    <button
+                      type="button"
+                      onClick={() => setPreviewReceiptSale(lastReceipt)}
+                      className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2 py-1 text-[11px] font-medium text-[#15803D] hover:bg-emerald-100 whitespace-nowrap"
+                    >
+                      <Receipt className="h-3 w-3" />
+                      <span>{t('Last Receipt')}</span>
+                    </button>
+                  ) : null}
+                  {cart.length > 0 ? (
+                    <button
+                      type="button"
+                      onClick={clearCart}
+                      className="text-xs font-medium text-[#DC2626] hover:underline whitespace-nowrap"
+                    >
+                      {t('Clear Cart')}
+                    </button>
+                  ) : null}
+                </div>
               </div>
 
-              {cart.length === 0 ? (
-                <p className="py-8 text-center text-sm text-[#64748B]">
-                  {t('Select a product unit on the left to begin checkout.')}
-                </p>
-              ) : (
-                <div className="divide-y divide-[#E2E8E4]">
-                  {cart.map((line) => (
-                    <div key={`${line.product_id}-${line.unit_id}`} className="py-3 space-y-2">
-                      <div className="flex items-start justify-between gap-2">
-                        <div className="min-w-0">
-                          <div className="text-sm font-medium text-[#0F172A]">{line.product_name}</div>
-                          <div className="font-mono text-xs text-[#64748B]">
-                            {line.unit_name} · {line.conversion_factor} kg/unit ·{' '}
-                            {formatPHP(line.unit_price)}
+              {/* Internally Scrollable Cart Line Items */}
+              <div className="min-h-0 flex-1 overflow-y-auto px-4">
+                {cart.length === 0 ? (
+                  <p className="py-10 text-center text-sm text-[#64748B]">
+                    {t('Select a product unit on the left to begin checkout.')}
+                  </p>
+                ) : (
+                  <div className="divide-y divide-[#E2E8E4]">
+                    {cart.map((line) => (
+                      <div key={`${line.product_id}-${line.unit_id}`} className="py-2.5 space-y-1.5">
+                        <div className="flex items-start justify-between gap-2">
+                          <div className="min-w-0">
+                            <div className="text-sm font-medium leading-snug text-[#0F172A]">
+                              {line.product_name}
+                            </div>
+                            <div className="font-mono text-[11px] text-[#64748B]">
+                              {line.unit_name} · {line.conversion_factor} kg/unit ·{' '}
+                              {formatPHP(line.unit_price)}
+                            </div>
                           </div>
-                        </div>
-                        <button
-                          type="button"
-                          aria-label={t('Remove {product}', { product: line.product_name })}
-                          onClick={() => removeLine(line.product_id, line.unit_id)}
-                          className="rounded p-1 text-[#64748B] hover:bg-red-50 hover:text-[#DC2626]"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
-
-                      <div className="flex items-center justify-between">
-                        <div className="inline-flex items-center rounded-lg border border-[#CBD5E1]">
                           <button
                             type="button"
-                            aria-label={t('Decrease quantity for {product}', { product: line.product_name })}
-                            onClick={() => updateQty(line.product_id, line.unit_id, line.quantity - 1)}
-                            className="px-2.5 py-1 text-[#334155] hover:bg-[#F7F9F8]"
+                            aria-label={t('Remove {product}', { product: line.product_name })}
+                            onClick={() => removeLine(line.product_id, line.unit_id)}
+                            className="rounded p-1 text-[#64748B] hover:bg-red-50 hover:text-[#DC2626]"
                           >
-                            <Minus className="h-3.5 w-3.5" />
-                          </button>
-                          <span className="px-3 font-mono text-xs font-semibold tabular-nums">
-                            {line.quantity}
-                          </span>
-                          <button
-                            type="button"
-                            aria-label={t('Increase quantity for {product}', { product: line.product_name })}
-                            onClick={() => updateQty(line.product_id, line.unit_id, line.quantity + 1)}
-                            className="px-2.5 py-1 text-[#334155] hover:bg-[#F7F9F8]"
-                          >
-                            <Plus className="h-3.5 w-3.5" />
+                            <Trash2 className="h-4 w-4" />
                           </button>
                         </div>
 
-                        <div className="text-right">
-                          <div className="font-mono text-sm font-semibold text-[#0F172A] tabular-nums">
-                            {formatPHP(line.quantity * line.unit_price)}
+                        <div className="flex items-center justify-between">
+                          <div className="inline-flex items-center rounded-lg border border-[#CBD5E1]">
+                            <button
+                              type="button"
+                              aria-label={t('Decrease quantity for {product}', { product: line.product_name })}
+                              onClick={() => updateQty(line.product_id, line.unit_id, line.quantity - 1)}
+                              className="px-2.5 py-1 text-[#334155] hover:bg-[#F7F9F8]"
+                            >
+                              <Minus className="h-3.5 w-3.5" />
+                            </button>
+                            <span className="px-3 font-mono text-xs font-semibold tabular-nums">
+                              {line.quantity}
+                            </span>
+                            <button
+                              type="button"
+                              aria-label={t('Increase quantity for {product}', { product: line.product_name })}
+                              onClick={() => updateQty(line.product_id, line.unit_id, line.quantity + 1)}
+                              className="px-2.5 py-1 text-[#334155] hover:bg-[#F7F9F8]"
+                            >
+                              <Plus className="h-3.5 w-3.5" />
+                            </button>
                           </div>
-                          <div className="font-mono text-[11px] text-[#64748B] tabular-nums">
-                            -{convertToBaseUnit(line.quantity, line.conversion_factor)} kg base
+
+                          <div className="text-right">
+                            <div className="font-mono text-sm font-semibold text-[#0F172A] tabular-nums">
+                              {formatPHP(line.quantity * line.unit_price)}
+                            </div>
+                            <div className="font-mono text-[11px] text-[#64748B] tabular-nums">
+                              -{convertToBaseUnit(line.quantity, line.conversion_factor)} kg base
+                            </div>
                           </div>
                         </div>
                       </div>
-                    </div>
-                  ))}
-                </div>
-              )}
+                    ))}
+                  </div>
+                )}
+              </div>
 
-              <div className="border-t border-[#E2E8E4] pt-4 space-y-4">
+              {/* Pinned Cart Checkout Footer */}
+              <div className="shrink-0 border-t border-[#E2E8E4] bg-white px-4 py-3 space-y-3">
                 <div>
-                  <span className="block text-xs font-medium text-[#475569] mb-1.5">
+                  <span className="mb-1.5 block text-xs font-medium text-[#475569]">
                     {t('Payment Method')}
                   </span>
                   <div className="grid grid-cols-3 gap-1.5">
@@ -1092,7 +1134,7 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
                         type="button"
                         onClick={() => setPaymentMethod(method)}
                         disabled={offlineMode && method !== 'cash'}
-                        className={`rounded-lg border px-1.5 py-2 text-xs font-medium capitalize transition-colors whitespace-nowrap disabled:opacity-40 ${
+                        className={`rounded-lg border px-1.5 py-1.5 text-xs font-medium capitalize transition-colors whitespace-nowrap disabled:opacity-40 ${
                           paymentMethod === method
                             ? 'border-[#15803D] bg-[#F0FDF4] text-[#15803D]'
                             : 'border-[#E2E8E4] bg-white text-[#475569] hover:bg-[#F7F9F8]'
@@ -1115,7 +1157,7 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
                   type="button"
                   disabled={cart.length === 0 || checkoutMutation.isPending}
                   onClick={() => setPendingConfirm({ kind: 'checkout' })}
-                  className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#15803D] px-4 py-3 text-sm font-semibold text-white transition-colors hover:bg-[#166534] disabled:opacity-50"
+                  className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#15803D] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#166534] disabled:opacity-50"
                 >
                   <CheckCircle2 className="h-4 w-4" />
                   <span>
@@ -1128,35 +1170,6 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
                 </button>
               </div>
             </div>
-
-            {lastReceipt ? (
-              <div className="rounded-xl border border-[#E2E8E4] bg-white p-4 space-y-3">
-                <div className="flex items-center justify-between gap-2">
-                  <div className="flex items-center gap-2 font-display text-sm font-semibold text-[#0F172A]">
-                    <Receipt className="h-4 w-4 text-[#15803D]" />
-                    <span>{t('80mm Thermal Receipt')}</span>
-                  </div>
-                  <StatusLabel
-                    tone={lastReceipt.source === 'offline_sync' ? 'amber' : 'green'}
-                    label={lastReceipt.source === 'offline_sync' ? t('Offline Receipt') : t('Posted')}
-                  />
-                </div>
-
-                <div className="overflow-x-auto rounded-lg bg-[#F7F9F8] p-2">
-                  <ThermalReceipt80mmSheet sale={lastReceipt} cashierName={cashierName} />
-                </div>
-
-                <div>
-                  <button
-                    type="button"
-                    onClick={() => setPreviewReceiptSale(lastReceipt)}
-                    className="w-full rounded-lg border border-emerald-200 bg-white px-3 py-2 text-xs font-medium text-emerald-800 hover:bg-emerald-50"
-                  >
-                    {t('Preview Receipt')}
-                  </button>
-                </div>
-              </div>
-            ) : null}
           </div>
         </div>
       ) : (
