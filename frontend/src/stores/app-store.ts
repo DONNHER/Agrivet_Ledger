@@ -127,10 +127,14 @@ export const useAppStore = create<AppState>((set) => ({
         isSameUser && canAccessWorkspace(session.user.role, state.activeWorkspace)
           ? state.activeWorkspace
           : getDefaultWorkspaceForRole(session.user.role);
+      const defaultSubTabs: WorkspaceSubTabs = {
+        ...DEFAULT_SUB_TABS,
+        inventory: session.user.role === 'manager' ? 'movements' : 'balances',
+      };
       return {
         session,
         activeWorkspace: nextWorkspace,
-        ...(isSameUser ? {} : { subTabs: { ...DEFAULT_SUB_TABS } }),
+        ...(isSameUser ? {} : { subTabs: defaultSubTabs }),
       };
     });
   },

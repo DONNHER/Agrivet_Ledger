@@ -30,14 +30,19 @@ const INVENTORY_PAGE_SIZE = 8;
 export function InventoryView() {
   const queryClient = useQueryClient();
   const role = useAppStore((s) => s.session?.user.role);
+  const canViewBalances = role === 'admin' || role === 'cashier';
+  const canViewMovements = role === 'admin' || role === 'manager';
   const canEdit = role === 'admin' || role === 'manager';
+  const defaultTab: 'balances' | 'movements' = canViewBalances ? 'balances' : 'movements';
 
   const rawTab = useAppStore((s) => s.subTabs.inventory);
   const setWorkspaceSubTab = useAppStore((s) => s.setWorkspaceSubTab);
   const tab: 'balances' | 'movements' | 'receipt' | 'adjust' | 'create' | 'import-export' =
-    !canEdit &&
-    (rawTab === 'receipt' || rawTab === 'adjust' || rawTab === 'create' || rawTab === 'import-export')
-      ? 'balances'
+    (rawTab === 'balances' && !canViewBalances) ||
+    (rawTab === 'movements' && !canViewMovements) ||
+    (!canEdit &&
+      (rawTab === 'receipt' || rawTab === 'adjust' || rawTab === 'create' || rawTab === 'import-export'))
+      ? defaultTab
       : rawTab;
   const setTab = (next: 'balances' | 'movements' | 'receipt' | 'adjust' | 'create' | 'import-export') =>
     setWorkspaceSubTab('inventory', next);
@@ -74,6 +79,7 @@ export function InventoryView() {
 
   const balancesQuery = useQuery({
     queryKey: ['inventory-balances', balancePage],
+    enabled: canViewBalances && tab === 'balances',
     queryFn: async () =>
       apiRequest<Product[]>(
         `/inventory/balances?page=${balancePage}&per_page=${INVENTORY_PAGE_SIZE}`
@@ -94,7 +100,7 @@ export function InventoryView() {
 
   const movementsQuery = useQuery({
     queryKey: ['inventory-movements'],
-    enabled: tab === 'movements',
+    enabled: canViewMovements && tab === 'movements',
     queryFn: async () => (await apiRequest<InventoryMovement[]>('/inventory/movements')).data,
   });
 
@@ -118,7 +124,7 @@ export function InventoryView() {
       toast.success(res.message);
       setFeedback({ tone: 'green', text: res.message });
       setRcptNotes('');
-      setTab('balances');
+      setTab(defaultTab);
       queryClient.invalidateQueries({ queryKey: ['products-catalog-full'] });
       queryClient.invalidateQueries({ queryKey: ['inventory-balances'] });
       queryClient.invalidateQueries({ queryKey: ['inventory-movements'] });
@@ -191,7 +197,7 @@ export function InventoryView() {
       setNewSku('');
       setNewBarcode('');
       setNewDesc('');
-      setTab('balances');
+      setTab(defaultTab);
       queryClient.invalidateQueries({ queryKey: ['inventory-balances'] });
       queryClient.invalidateQueries({ queryKey: ['shop-products'] });
       queryClient.invalidateQueries({ queryKey: ['pos-catalog-cache'] });
@@ -228,8 +234,8 @@ export function InventoryView() {
     printWindow.print();
   }
 
-  if (balancesQuery.isLoading) return <LoadingSkeleton rows={6} />;
-  if (balancesQuery.isError) {
+  if (canViewBalances && tab === 'balances' && balancesQuery.isLoading) return <LoadingSkeleton rows={6} />;
+  if (canViewBalances && tab === 'balances' && balancesQuery.isError) {
     return (
       <ErrorState
         message={(balancesQuery.error as Error).message}
@@ -349,25 +355,29 @@ export function InventoryView() {
     <div className="space-y-5">
       <div className="flex flex-wrap items-center justify-between gap-3">
         <div className="flex flex-wrap items-center gap-1 rounded-lg border border-[#E2E8E4] bg-white p-1">
-          <button
-            type="button"
-            onClick={() => setTab('balances')}
-            className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
-              tab === 'balances' ? 'bg-[#15803D] text-white' : 'text-[#475569] hover:text-[#0F172A]'
-            }`}
-          >
-            Stock Balances
-          </button>
-          <button
-            type="button"
-            onClick={() => setTab('movements')}
-            className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
-              tab === 'movements' ? 'bg-[#15803D] text-white' : 'text-[#475569] hover:text-[#0F172A]'
-            }`}
-          >
-            <History className="h-3.5 w-3.5" />
-            Ledger Movements
-          </button>
+          {canViewBalances ? (
+            <button
+              type="button"
+              onClick={() => setTab('balances')}
+              className={`rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
+                tab === 'balances' ? 'bg-[#15803D] text-white' : 'text-[#475569] hover:text-[#0F172A]'
+              }`}
+            >
+              Stock Balances
+            </button>
+          ) : null}
+          {canViewMovements ? (
+            <button
+              type="button"
+              onClick={() => setTab('movements')}
+              className={`inline-flex items-center gap-1.5 rounded-md px-3 py-1.5 text-xs font-medium whitespace-nowrap ${
+                tab === 'movements' ? 'bg-[#15803D] text-white' : 'text-[#475569] hover:text-[#0F172A]'
+              }`}
+            >
+              <History className="h-3.5 w-3.5" />
+              Ledger Movements
+            </button>
+          ) : null}
           {canEdit ? (
             <>
               <button
@@ -433,7 +443,7 @@ export function InventoryView() {
         </div>
       ) : null}
 
-      {tab === 'balances' && labelProduct?.barcode && (
+      {(tab === 'balances' || tab === 'movements') && labelProduct?.barcode && (
         <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-emerald-200 bg-white p-4">
           <div ref={labelRef} className="max-w-full text-center text-sm text-slate-900">
             <strong>{labelProduct.name}</strong>
@@ -449,7 +459,7 @@ export function InventoryView() {
         </section>
       )}
 
-      {tab === 'balances' ? (
+      {tab === 'balances' && canViewBalances ? (
         <InventoryCrudPanel
           categories={metaQuery.data?.categories || []}
           canEdit={canEdit}
@@ -457,7 +467,7 @@ export function InventoryView() {
         />
       ) : null}
 
-      {tab === 'movements' ? (
+      {tab === 'movements' && canViewMovements ? (
         <div className="overflow-hidden rounded-xl border border-[#E2E8E4] bg-white">
           <div className="border-b border-[#E2E8E4] px-5 py-4">
             <h2 className="font-display text-base font-semibold text-[#0F172A]">
