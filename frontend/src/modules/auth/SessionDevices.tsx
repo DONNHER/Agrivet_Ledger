@@ -8,9 +8,11 @@ import type { AccountDevice } from '../../types/domain';
 export function SessionDevices({
   userId,
   admin = false,
+  hideHeading = false,
 }: {
   userId: string;
   admin?: boolean;
+  hideHeading?: boolean;
 }) {
   const [selected, setSelected] = useState<string | null>(null);
   const [working, setWorking] = useState(false);
@@ -38,7 +40,7 @@ export function SessionDevices({
 
   return (
     <section className="space-y-3">
-      <h3 className="font-semibold text-slate-900">Sign-in history</h3>
+      {!hideHeading && <h3 className="font-semibold text-slate-900">Sign-in history</h3>}
       {devices.isLoading && <p role="status" className="text-sm text-slate-600">Loading devices…</p>}
       {devices.isError && <p role="alert" className="text-sm text-red-700">{devices.error.message}</p>}
       {error && <p role="alert" className="text-sm text-red-700">{error}</p>}

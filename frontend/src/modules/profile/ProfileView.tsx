@@ -1,5 +1,6 @@
+import { useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { LogOut, Mail, ShieldCheck, User as UserIcon, Wallet } from 'lucide-react';
+import { ChevronDown, ChevronUp, History, LogOut, Mail, ShieldCheck, User as UserIcon, Wallet } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
 import { formatDateTime, formatPHP } from '../../lib/productAssets';
 import { useAppStore } from '../../stores/app-store';
@@ -11,6 +12,7 @@ import { SessionDevices } from '../auth/SessionDevices';
 export function ProfileView() {
   const queryClient = useQueryClient();
   const { session, setSession, logout } = useAppStore();
+  const [showSignInHistory, setShowSignInHistory] = useState(false);
 
   const user = session?.user;
   const impersonatedBy = session?.impersonated_by ?? null;
@@ -48,11 +50,6 @@ export function ProfileView() {
 
   return (
     <div className="mx-auto max-w-3xl space-y-6">
-      {session?.session && !impersonatedBy && (
-        <div className="rounded-xl border border-slate-200 bg-white p-5">
-          <SessionDevices userId={user.id} />
-        </div>
-      )}
       {/* Account Summary Card */}
       <section className="rounded-xl border border-[#E2E8E4] bg-white p-6 space-y-5">
         <div className="flex flex-wrap items-center justify-between gap-4 border-b border-[#E2E8E4] pb-5">
@@ -156,6 +153,39 @@ export function ProfileView() {
               </dd>
             </div>
           </dl>
+        </section>
+      ) : null}
+
+      {/* Sign-in History Toggle Card */}
+      {session?.session && !impersonatedBy ? (
+        <section className="rounded-xl border border-[#E2E8E4] bg-white p-6 space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-4">
+            <div>
+              <h3 className="font-display text-base font-semibold text-[#0F172A]">Sign-in history</h3>
+              <p className="mt-0.5 text-xs text-[#64748B]">
+                View your recent sign-ins and manage active sessions on other devices.
+              </p>
+            </div>
+            <button
+              type="button"
+              aria-expanded={showSignInHistory}
+              onClick={() => setShowSignInHistory((prev) => !prev)}
+              className="inline-flex items-center gap-2 rounded-lg border border-[#CBD5E1] bg-white px-4 py-2 text-sm font-medium text-[#0F172A] transition-colors hover:border-[#15803D] hover:bg-[#F0FDF4] hover:text-[#14532D] whitespace-nowrap"
+            >
+              <History className="h-4 w-4 text-[#15803D]" />
+              <span>{showSignInHistory ? 'Hide sign-in history' : 'Show sign-in history'}</span>
+              {showSignInHistory ? (
+                <ChevronUp className="h-4 w-4 text-[#64748B]" />
+              ) : (
+                <ChevronDown className="h-4 w-4 text-[#64748B]" />
+              )}
+            </button>
+          </div>
+          {showSignInHistory ? (
+            <div className="border-t border-[#E2E8E4] pt-4">
+              <SessionDevices userId={user.id} hideHeading />
+            </div>
+          ) : null}
         </section>
       ) : null}
 
