@@ -48,6 +48,20 @@ interface ReportsOverview {
   };
   sales_by_category: Array<{ category: string; revenue: number }>;
   stock_by_category: Array<{ category: string; quantity_base: number; cost_value: number }>;
+  loans_report?: {
+    by_status: Array<{ status: string; count: number; total_principal: number }>;
+    loans: Array<{
+      id: string;
+      loan_number: string;
+      shareholder_name: string;
+      membership_number: string;
+      principal: number;
+      total_paid: number;
+      outstanding_balance: number;
+      status: string;
+      term_months: number;
+    }>;
+  };
 }
 
 interface DashboardAnalytics {
@@ -123,11 +137,14 @@ function formatUptime(seconds: number | null): string {
 
 export function DashboardView() {
   const session = useAppStore((s) => s.session);
+  const adminMode = useAppStore((s) => s.adminMode);
   const setActiveWorkspace = useAppStore((s) => s.setActiveWorkspace);
   const navigateToWorkspace = useAppStore((s) => s.navigateToWorkspace);
   const offlineOutbox = useAppStore((s) => s.offlineOutbox);
   const queryClient = useQueryClient();
   const isAdmin = session?.user.role === 'admin';
+  const isLoanDashboard = isAdmin && adminMode === 'loan';
+  const isPosDashboard = isAdmin && adminMode === 'pos';
 
   const [movementsPage, setMovementsPage] = useState(1);
   const [movementsPerPage, setMovementsPerPage] = useState(6);
@@ -161,6 +178,7 @@ export function DashboardView() {
 
   const movementsQuery = useQuery({
     queryKey: ['inventory-movements', 'dashboard', movementsPage, movementsPerPage],
+    enabled: !isLoanDashboard,
     placeholderData: keepPreviousData,
     queryFn: async () =>
       apiRequest<InventoryMovement[]>(
@@ -223,9 +241,8 @@ export function DashboardView() {
                 key={opt.id}
                 type="button"
                 onClick={() => setRange(opt.id)}
-                className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${
-                  range === opt.id ? 'bg-[#15803D] text-white' : 'text-[#475569] hover:text-[#0F172A]'
-                }`}
+                className={`rounded-md px-3 py-1 text-xs font-medium transition-colors ${range === opt.id ? 'bg-[#15803D] text-white' : 'text-[#475569] hover:text-[#0F172A]'
+                  }`}
               >
                 {opt.label}
               </button>
@@ -302,58 +319,170 @@ export function DashboardView() {
 
       {/* Primary KPI Strip */}
       <section aria-label="Cooperative key metrics" className="grid grid-cols-1 gap-4 sm:grid-cols-2 xl:grid-cols-4">
-        <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
-          <div className="flex items-center justify-between text-xs font-medium text-[#64748B]">
-            <span>POS & Shop Revenue</span>
-            <ShoppingCart className="h-4 w-4 text-[#15803D]" />
-          </div>
-          <div className="mt-2 font-mono text-2xl font-semibold text-[#0F172A] tabular-nums">
-            {formatPHP(kpis.total_revenue)}
-          </div>
-          <div className="mt-1 text-xs text-[#64748B] tabular-nums">
-            {kpis.sales_count} completed {kpis.sales_count === 1 ? 'transaction' : 'transactions'}
-          </div>
-        </div>
+        {isLoanDashboard ? (
+          <>
+            <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
+              <div className="flex items-center justify-between text-xs font-medium text-[#64748B]">
+                <span>Loan Portfolio Principal</span>
+                <Landmark className="h-4 w-4 text-[#15803D]" />
+              </div>
+              <div className="mt-2 font-mono text-2xl font-semibold text-[#0F172A] tabular-nums">
+                {formatPHP(kpis.loan_portfolio_principal)}
+              </div>
+              <div className="mt-1 text-xs text-[#64748B]">
+                {kpis.loan_count} {kpis.loan_count === 1 ? 'loan' : 'loans'} on ledger
+              </div>
+            </div>
 
-        <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
-          <div className="flex items-center justify-between text-xs font-medium text-[#64748B]">
-            <span>Warehouse Valuation</span>
-            <PackageCheck className="h-4 w-4 text-[#15803D]" />
-          </div>
-          <div className="mt-2 font-mono text-2xl font-semibold text-[#0F172A] tabular-nums">
-            {formatPHP(kpis.inventory_value)}
-          </div>
-          <div className="mt-1 text-xs text-[#64748B] tabular-nums">
-            {kpis.inventory_base_kg.toLocaleString()} kg base stock on hand
-          </div>
-        </div>
+            <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
+              <div className="flex items-center justify-between text-xs font-medium text-[#64748B]">
+                <span>Pending Loan Applications</span>
+                <Activity className="h-4 w-4 text-[#D97706]" />
+              </div>
+              <div className="mt-2 font-mono text-2xl font-semibold text-[#0F172A] tabular-nums">
+                {kpis.pending_loan_apps}
+              </div>
+              <div className="mt-1 text-xs text-[#64748B]">
+                Awaiting credit underwriting review
+              </div>
+            </div>
 
-        <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
-          <div className="flex items-center justify-between text-xs font-medium text-[#64748B]">
-            <span>Verified Share Capital</span>
-            <Users className="h-4 w-4 text-[#15803D]" />
-          </div>
-          <div className="mt-2 font-mono text-2xl font-semibold text-[#0F172A] tabular-nums">
-            {formatPHP(kpis.verified_share_capital)}
-          </div>
-          <div className="mt-1 text-xs text-[#64748B]">
-            {kpis.pending_docs} document reviews pending
-          </div>
-        </div>
+            <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
+              <div className="flex items-center justify-between text-xs font-medium text-[#64748B]">
+                <span>Verified Share Capital</span>
+                <Users className="h-4 w-4 text-[#15803D]" />
+              </div>
+              <div className="mt-2 font-mono text-2xl font-semibold text-[#0F172A] tabular-nums">
+                {formatPHP(kpis.verified_share_capital)}
+              </div>
+              <div className="mt-1 text-xs text-[#64748B]">
+                {kpis.pending_docs} document reviews pending
+              </div>
+            </div>
 
-        <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
-          <div className="flex items-center justify-between text-xs font-medium text-[#64748B]">
-            <span>Loan Portfolio Principal</span>
-            <Landmark className="h-4 w-4 text-[#15803D]" />
-          </div>
-          <div className="mt-2 font-mono text-2xl font-semibold text-[#0F172A] tabular-nums">
-            {formatPHP(kpis.loan_portfolio_principal)}
-          </div>
-          <div className="mt-1 text-xs text-[#64748B]">
-            {kpis.loan_count} {kpis.loan_count === 1 ? 'loan' : 'loans'} · {kpis.pending_loan_apps}{' '}
-            {kpis.pending_loan_apps === 1 ? 'application' : 'applications'} awaiting review
-          </div>
-        </div>
+            <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
+              <div className="flex items-center justify-between text-xs font-medium text-[#64748B]">
+                <span>Active Cooperative Accounts</span>
+                <Users className="h-4 w-4 text-[#15803D]" />
+              </div>
+              <div className="mt-2 font-mono text-2xl font-semibold text-[#0F172A] tabular-nums">
+                {analytics?.user_stats.total_users ?? '—'}
+              </div>
+              <div className="mt-1 text-xs text-[#64748B]">
+                {analytics?.user_stats.active_now ?? 0} active now · +{analytics?.user_stats.new_registrations ?? 0} new ({range})
+              </div>
+            </div>
+          </>
+        ) : isPosDashboard ? (
+          <>
+            <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
+              <div className="flex items-center justify-between text-xs font-medium text-[#64748B]">
+                <span>POS &amp; Shop Revenue</span>
+                <ShoppingCart className="h-4 w-4 text-[#15803D]" />
+              </div>
+              <div className="mt-2 font-mono text-2xl font-semibold text-[#0F172A] tabular-nums">
+                {formatPHP(kpis.total_revenue)}
+              </div>
+              <div className="mt-1 text-xs text-[#64748B] tabular-nums">
+                {kpis.sales_count} completed {kpis.sales_count === 1 ? 'transaction' : 'transactions'}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
+              <div className="flex items-center justify-between text-xs font-medium text-[#64748B]">
+                <span>Warehouse Valuation</span>
+                <PackageCheck className="h-4 w-4 text-[#15803D]" />
+              </div>
+              <div className="mt-2 font-mono text-2xl font-semibold text-[#0F172A] tabular-nums">
+                {formatPHP(kpis.inventory_value)}
+              </div>
+              <div className="mt-1 text-xs text-[#64748B] tabular-nums">
+                {kpis.inventory_base_kg.toLocaleString()} kg base stock on hand
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
+              <div className="flex items-center justify-between text-xs font-medium text-[#64748B]">
+                <span>Stocked Product Categories</span>
+                <PackageCheck className="h-4 w-4 text-[#15803D]" />
+              </div>
+              <div className="mt-2 font-mono text-2xl font-semibold text-[#0F172A] tabular-nums">
+                {data.stock_by_category.length}
+              </div>
+              <div className="mt-1 text-xs text-[#64748B]">
+                Active supply lines in warehouse
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
+              <div className="flex items-center justify-between text-xs font-medium text-[#64748B]">
+                <span>POS Outbox &amp; Sync</span>
+                <Activity className="h-4 w-4 text-[#15803D]" />
+              </div>
+              <div className="mt-2 font-mono text-2xl font-semibold text-[#0F172A] tabular-nums">
+                {offlineOutbox.length}
+              </div>
+              <div className="mt-1 text-xs text-[#64748B]">
+                Local queued · {kpis.open_sync_conflicts} sync {kpis.open_sync_conflicts === 1 ? 'conflict' : 'conflicts'}
+              </div>
+            </div>
+          </>
+        ) : (
+          <>
+            <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
+              <div className="flex items-center justify-between text-xs font-medium text-[#64748B]">
+                <span>POS &amp; Shop Revenue</span>
+                <ShoppingCart className="h-4 w-4 text-[#15803D]" />
+              </div>
+              <div className="mt-2 font-mono text-2xl font-semibold text-[#0F172A] tabular-nums">
+                {formatPHP(kpis.total_revenue)}
+              </div>
+              <div className="mt-1 text-xs text-[#64748B] tabular-nums">
+                {kpis.sales_count} completed {kpis.sales_count === 1 ? 'transaction' : 'transactions'}
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
+              <div className="flex items-center justify-between text-xs font-medium text-[#64748B]">
+                <span>Warehouse Valuation</span>
+                <PackageCheck className="h-4 w-4 text-[#15803D]" />
+              </div>
+              <div className="mt-2 font-mono text-2xl font-semibold text-[#0F172A] tabular-nums">
+                {formatPHP(kpis.inventory_value)}
+              </div>
+              <div className="mt-1 text-xs text-[#64748B] tabular-nums">
+                {kpis.inventory_base_kg.toLocaleString()} kg base stock on hand
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
+              <div className="flex items-center justify-between text-xs font-medium text-[#64748B]">
+                <span>Verified Share Capital</span>
+                <Users className="h-4 w-4 text-[#15803D]" />
+              </div>
+              <div className="mt-2 font-mono text-2xl font-semibold text-[#0F172A] tabular-nums">
+                {formatPHP(kpis.verified_share_capital)}
+              </div>
+              <div className="mt-1 text-xs text-[#64748B]">
+                {kpis.pending_docs} document reviews pending
+              </div>
+            </div>
+
+            <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
+              <div className="flex items-center justify-between text-xs font-medium text-[#64748B]">
+                <span>Loan Portfolio Principal</span>
+                <Landmark className="h-4 w-4 text-[#15803D]" />
+              </div>
+              <div className="mt-2 font-mono text-2xl font-semibold text-[#0F172A] tabular-nums">
+                {formatPHP(kpis.loan_portfolio_principal)}
+              </div>
+              <div className="mt-1 text-xs text-[#64748B]">
+                {kpis.loan_count} {kpis.loan_count === 1 ? 'loan' : 'loans'} · {kpis.pending_loan_apps}{' '}
+                {kpis.pending_loan_apps === 1 ? 'application' : 'applications'} awaiting review
+              </div>
+            </div>
+          </>
+        )}
       </section>
 
       {/* User Statistics + Transaction Overview Time-Series */}
@@ -417,10 +546,18 @@ export function DashboardView() {
             <div className="mb-4 flex items-center justify-between">
               <div>
                 <h2 className="font-display text-base font-semibold text-[#0F172A]">
-                  Transaction Overview ({range.toUpperCase()})
+                  {isLoanDashboard
+                    ? `Cooperative Loan Volume (${range.toUpperCase()})`
+                    : isPosDashboard
+                    ? `POS Sales Revenue Trend (${range.toUpperCase()})`
+                    : `Transaction Overview (${range.toUpperCase()})`}
                 </h2>
                 <p className="text-xs text-[#64748B]">
-                  Daily POS revenue and cooperative loan volume across the selected date window
+                  {isLoanDashboard
+                    ? 'Daily cooperative loan origination volume across the selected date window'
+                    : isPosDashboard
+                    ? 'Daily POS & online shop revenue across the selected date window'
+                    : 'Daily POS revenue and cooperative loan volume across the selected date window'}
                 </p>
               </div>
               <Activity className="h-4 w-4 text-[#15803D]" />
@@ -440,22 +577,26 @@ export function DashboardView() {
                       formatter={(value) => formatPHP(Number(value || 0))}
                       contentStyle={{ borderRadius: 8, borderColor: '#E2E8E4', fontSize: 12 }}
                     />
-                    <Area
-                      type="monotone"
-                      dataKey="revenue"
-                      name="Sales Revenue"
-                      stroke="#15803D"
-                      fill="#DCFCE7"
-                      strokeWidth={2}
-                    />
-                    <Area
-                      type="monotone"
-                      dataKey="loan_volume"
-                      name="Loan Volume"
-                      stroke="#0F766E"
-                      fill="#CCFBF1"
-                      strokeWidth={2}
-                    />
+                    {!isLoanDashboard ? (
+                      <Area
+                        type="monotone"
+                        dataKey="revenue"
+                        name="Sales Revenue"
+                        stroke="#15803D"
+                        fill="#DCFCE7"
+                        strokeWidth={2}
+                      />
+                    ) : null}
+                    {!isPosDashboard ? (
+                      <Area
+                        type="monotone"
+                        dataKey="loan_volume"
+                        name="Loan Volume"
+                        stroke="#0F766E"
+                        fill="#CCFBF1"
+                        strokeWidth={2}
+                      />
+                    ) : null}
                   </AreaChart>
                 </ResponsiveContainer>
               )}
@@ -511,13 +652,12 @@ export function DashboardView() {
               </div>
               <div className="h-2.5 w-full overflow-hidden rounded-full bg-[#E2E8E4]">
                 <div
-                  className={`h-full rounded-full transition-all ${
-                    analytics.system_health.storage_used_percent >= 85
-                      ? 'bg-[#DC2626]'
-                      : analytics.system_health.storage_used_percent >= 70
-                        ? 'bg-[#D97706]'
-                        : 'bg-[#15803D]'
-                  }`}
+                  className={`h-full rounded-full transition-all ${analytics.system_health.storage_used_percent >= 85
+                    ? 'bg-[#DC2626]'
+                    : analytics.system_health.storage_used_percent >= 70
+                      ? 'bg-[#D97706]'
+                      : 'bg-[#15803D]'
+                    }`}
                   style={{ width: `${Math.min(100, analytics.system_health.storage_used_percent)}%` }}
                 />
               </div>
@@ -570,101 +710,235 @@ export function DashboardView() {
 
       {/* Quick Actions */}
       <section className="grid grid-cols-1 gap-4 md:grid-cols-3">
-        <button
-          type="button"
-          onClick={() => setActiveWorkspace('shareholders')}
-          className="flex items-center justify-between rounded-xl border border-[#E2E8E4] bg-white p-4 text-left transition-colors hover:border-[#15803D]"
-        >
-          <div>
-            <div className="text-xs font-medium text-[#64748B]">Membership Verification</div>
-            <div className="mt-1 font-display text-base font-semibold text-[#0F172A]">
-              {kpis.pending_docs} Pending Document Review{kpis.pending_docs === 1 ? '' : 's'}
-            </div>
-          </div>
-          <ArrowUpRight className="h-4 w-4 text-[#15803D]" />
-        </button>
+        {isLoanDashboard ? (
+          <>
+            <button
+              type="button"
+              onClick={() => setActiveWorkspace('shareholders')}
+              className="flex items-center justify-between rounded-xl border border-[#E2E8E4] bg-white p-4 text-left transition-colors hover:border-[#15803D]"
+            >
+              <div>
+                <div className="text-xs font-medium text-[#64748B]">Membership Verification</div>
+                <div className="mt-1 font-display text-base font-semibold text-[#0F172A]">
+                  {kpis.pending_docs} Pending Document Review{kpis.pending_docs === 1 ? '' : 's'}
+                </div>
+              </div>
+              <ArrowUpRight className="h-4 w-4 text-[#15803D]" />
+            </button>
 
-        <button
-          type="button"
-          onClick={() => setActiveWorkspace('loans')}
-          className="flex items-center justify-between rounded-xl border border-[#E2E8E4] bg-white p-4 text-left transition-colors hover:border-[#15803D]"
-        >
-          <div>
-            <div className="text-xs font-medium text-[#64748B]">Credit Underwriting</div>
-            <div className="mt-1 font-display text-base font-semibold text-[#0F172A]">
-              {kpis.pending_loan_apps} Loan Application{kpis.pending_loan_apps === 1 ? '' : 's'}
-            </div>
-          </div>
-          <ArrowUpRight className="h-4 w-4 text-[#15803D]" />
-        </button>
+            <button
+              type="button"
+              onClick={() => setActiveWorkspace('loans')}
+              className="flex items-center justify-between rounded-xl border border-[#E2E8E4] bg-white p-4 text-left transition-colors hover:border-[#15803D]"
+            >
+              <div>
+                <div className="text-xs font-medium text-[#64748B]">Credit Underwriting</div>
+                <div className="mt-1 font-display text-base font-semibold text-[#0F172A]">
+                  {kpis.pending_loan_apps} Loan Application{kpis.pending_loan_apps === 1 ? '' : 's'}
+                </div>
+              </div>
+              <ArrowUpRight className="h-4 w-4 text-[#15803D]" />
+            </button>
 
-        <button
-          type="button"
-          onClick={() => setActiveWorkspace('pos')}
-          className="flex items-center justify-between rounded-xl border border-[#E2E8E4] bg-white p-4 text-left transition-colors hover:border-[#15803D]"
-        >
-          <div>
-            <div className="text-xs font-medium text-[#64748B]">POS & Sync Outbox</div>
-            <div className="mt-1 font-display text-base font-semibold text-[#0F172A]">
-              {offlineOutbox.length} Local Outbox · {kpis.open_sync_conflicts} Conflicts
-            </div>
-          </div>
-          <ArrowUpRight className="h-4 w-4 text-[#15803D]" />
-        </button>
+            <button
+              type="button"
+              onClick={() => setActiveWorkspace('reports')}
+              className="flex items-center justify-between rounded-xl border border-[#E2E8E4] bg-white p-4 text-left transition-colors hover:border-[#15803D]"
+            >
+              <div>
+                <div className="text-xs font-medium text-[#64748B]">Cooperative Credit</div>
+                <div className="mt-1 font-display text-base font-semibold text-[#0F172A]">
+                  Open Loan Reports
+                </div>
+              </div>
+              <ArrowUpRight className="h-4 w-4 text-[#15803D]" />
+            </button>
+          </>
+        ) : isPosDashboard ? (
+          <>
+            <button
+              type="button"
+              onClick={() => setActiveWorkspace('pos')}
+              className="flex items-center justify-between rounded-xl border border-[#E2E8E4] bg-white p-4 text-left transition-colors hover:border-[#15803D]"
+            >
+              <div>
+                <div className="text-xs font-medium text-[#64748B]">POS &amp; Sync Outbox</div>
+                <div className="mt-1 font-display text-base font-semibold text-[#0F172A]">
+                  {offlineOutbox.length} Local Outbox · {kpis.open_sync_conflicts} Conflicts
+                </div>
+              </div>
+              <ArrowUpRight className="h-4 w-4 text-[#15803D]" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => navigateToWorkspace('inventory', 'balances')}
+              className="flex items-center justify-between rounded-xl border border-[#E2E8E4] bg-white p-4 text-left transition-colors hover:border-[#15803D]"
+            >
+              <div>
+                <div className="text-xs font-medium text-[#64748B]">Warehouse Inventory</div>
+                <div className="mt-1 font-display text-base font-semibold text-[#0F172A]">
+                  {kpis.inventory_base_kg.toLocaleString()} kg Stock Balances
+                </div>
+              </div>
+              <ArrowUpRight className="h-4 w-4 text-[#15803D]" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveWorkspace('orders')}
+              className="flex items-center justify-between rounded-xl border border-[#E2E8E4] bg-white p-4 text-left transition-colors hover:border-[#15803D]"
+            >
+              <div>
+                <div className="text-xs font-medium text-[#64748B]">Online Shop Fulfillment</div>
+                <div className="mt-1 font-display text-base font-semibold text-[#0F172A]">
+                  View Customer Pre-Orders
+                </div>
+              </div>
+              <ArrowUpRight className="h-4 w-4 text-[#15803D]" />
+            </button>
+          </>
+        ) : (
+          <>
+            <button
+              type="button"
+              onClick={() => setActiveWorkspace('shareholders')}
+              className="flex items-center justify-between rounded-xl border border-[#E2E8E4] bg-white p-4 text-left transition-colors hover:border-[#15803D]"
+            >
+              <div>
+                <div className="text-xs font-medium text-[#64748B]">Membership Verification</div>
+                <div className="mt-1 font-display text-base font-semibold text-[#0F172A]">
+                  {kpis.pending_docs} Pending Document Review{kpis.pending_docs === 1 ? '' : 's'}
+                </div>
+              </div>
+              <ArrowUpRight className="h-4 w-4 text-[#15803D]" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveWorkspace('loans')}
+              className="flex items-center justify-between rounded-xl border border-[#E2E8E4] bg-white p-4 text-left transition-colors hover:border-[#15803D]"
+            >
+              <div>
+                <div className="text-xs font-medium text-[#64748B]">Credit Underwriting</div>
+                <div className="mt-1 font-display text-base font-semibold text-[#0F172A]">
+                  {kpis.pending_loan_apps} Loan Application{kpis.pending_loan_apps === 1 ? '' : 's'}
+                </div>
+              </div>
+              <ArrowUpRight className="h-4 w-4 text-[#15803D]" />
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setActiveWorkspace('pos')}
+              className="flex items-center justify-between rounded-xl border border-[#E2E8E4] bg-white p-4 text-left transition-colors hover:border-[#15803D]"
+            >
+              <div>
+                <div className="text-xs font-medium text-[#64748B]">POS &amp; Sync Outbox</div>
+                <div className="mt-1 font-display text-base font-semibold text-[#0F172A]">
+                  {offlineOutbox.length} Local Outbox · {kpis.open_sync_conflicts} Conflicts
+                </div>
+              </div>
+              <ArrowUpRight className="h-4 w-4 text-[#15803D]" />
+            </button>
+          </>
+        )}
       </section>
 
-      {/* Category Charts */}
-      <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
-        <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
-          <div className="mb-4">
-            <h2 className="font-display text-base font-semibold text-[#0F172A]">
-              Stock Value by Category (PHP)
-            </h2>
-            <p className="text-xs text-[#64748B]">
-              Warehouse cost valuation calculated from base-unit kilogram balances
-            </p>
+      {/* Domain Charts: Loan Status Breakdown vs POS/Inventory Category Charts */}
+      {isLoanDashboard ? (
+        <section className="rounded-xl border border-[#E2E8E4] bg-white p-5">
+          <div className="mb-4 flex items-center justify-between">
+            <div>
+              <h2 className="font-display text-base font-semibold text-[#0F172A]">
+                Loan Portfolio Breakdown by Status (PHP)
+              </h2>
+              <p className="text-xs text-[#64748B]">
+                Total cooperative loan principal grouped by underwriting and repayment status
+              </p>
+            </div>
+            <Landmark className="h-4 w-4 text-[#15803D]" />
           </div>
           <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={data.stock_by_category} margin={{ top: 8, right: 12, left: 0, bottom: 8 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8E4" />
-                <XAxis dataKey="category" tick={{ fontSize: 11, fill: '#475569' }} />
-                <YAxis tick={{ fontSize: 11, fill: '#475569' }} />
-                <Tooltip
-                  formatter={(value) => formatPHP(Number(value || 0))}
-                  contentStyle={{ borderRadius: 8, borderColor: '#E2E8E4', fontSize: 12 }}
-                />
-                <Bar dataKey="cost_value" name="Stock Cost Value" fill="#15803D" radius={[6, 6, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
+            {(data.loans_report?.by_status || []).length === 0 ? (
+              <div className="grid h-full place-items-center text-xs text-[#64748B]">
+                No loan records available for this window.
+              </div>
+            ) : (
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart
+                  data={(data.loans_report?.by_status || []).map((row) => ({
+                    ...row,
+                    label: row.status.replace('_', ' '),
+                  }))}
+                  margin={{ top: 8, right: 12, left: 0, bottom: 8 }}
+                >
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8E4" />
+                  <XAxis dataKey="label" tick={{ fontSize: 11, fill: '#475569' }} />
+                  <YAxis tick={{ fontSize: 11, fill: '#475569' }} />
+                  <Tooltip
+                    formatter={(value) => formatPHP(Number(value || 0))}
+                    contentStyle={{ borderRadius: 8, borderColor: '#E2E8E4', fontSize: 12 }}
+                  />
+                  <Bar dataKey="total_principal" name="Total Principal" fill="#0F766E" radius={[6, 6, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            )}
           </div>
-        </div>
+        </section>
+      ) : (
+        <section className="grid grid-cols-1 gap-6 lg:grid-cols-2">
+          <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
+            <div className="mb-4">
+              <h2 className="font-display text-base font-semibold text-[#0F172A]">
+                Stock Value by Category (PHP)
+              </h2>
+              <p className="text-xs text-[#64748B]">
+                Warehouse cost valuation calculated from base-unit kilogram balances
+              </p>
+            </div>
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={data.stock_by_category} margin={{ top: 8, right: 12, left: 0, bottom: 8 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8E4" />
+                  <XAxis dataKey="category" tick={{ fontSize: 11, fill: '#475569' }} />
+                  <YAxis tick={{ fontSize: 11, fill: '#475569' }} />
+                  <Tooltip
+                    formatter={(value) => formatPHP(Number(value || 0))}
+                    contentStyle={{ borderRadius: 8, borderColor: '#E2E8E4', fontSize: 12 }}
+                  />
+                  <Bar dataKey="cost_value" name="Stock Cost Value" fill="#15803D" radius={[6, 6, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
+          </div>
 
-        <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
-          <div className="mb-4">
-            <h2 className="font-display text-base font-semibold text-[#0F172A]">
-              Sales Revenue by Category (PHP)
-            </h2>
-            <p className="text-xs text-[#64748B]">
-              Aggregated from POS sales, fulfilled pre-orders, and offline sync batches
-            </p>
+          <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
+            <div className="mb-4">
+              <h2 className="font-display text-base font-semibold text-[#0F172A]">
+                Sales Revenue by Category (PHP)
+              </h2>
+              <p className="text-xs text-[#64748B]">
+                Aggregated from POS sales, fulfilled pre-orders, and offline sync batches
+              </p>
+            </div>
+            <div className="h-64 w-full">
+              <ResponsiveContainer width="100%" height="100%">
+                <BarChart data={data.sales_by_category} margin={{ top: 8, right: 12, left: 0, bottom: 8 }}>
+                  <CartesianGrid strokeDasharray="3 3" stroke="#E2E8E4" />
+                  <XAxis dataKey="category" tick={{ fontSize: 11, fill: '#475569' }} />
+                  <YAxis tick={{ fontSize: 11, fill: '#475569' }} />
+                  <Tooltip
+                    formatter={(value) => formatPHP(Number(value || 0))}
+                    contentStyle={{ borderRadius: 8, borderColor: '#E2E8E4', fontSize: 12 }}
+                  />
+                  <Bar dataKey="revenue" name="Revenue" fill="#166534" radius={[6, 6, 0, 0]} />
+                </BarChart>
+              </ResponsiveContainer>
+            </div>
           </div>
-          <div className="h-64 w-full">
-            <ResponsiveContainer width="100%" height="100%">
-              <BarChart data={data.sales_by_category} margin={{ top: 8, right: 12, left: 0, bottom: 8 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8E4" />
-                <XAxis dataKey="category" tick={{ fontSize: 11, fill: '#475569' }} />
-                <YAxis tick={{ fontSize: 11, fill: '#475569' }} />
-                <Tooltip
-                  formatter={(value) => formatPHP(Number(value || 0))}
-                  contentStyle={{ borderRadius: 8, borderColor: '#E2E8E4', fontSize: 12 }}
-                />
-                <Bar dataKey="revenue" name="Revenue" fill="#166534" radius={[6, 6, 0, 0]} />
-              </BarChart>
-            </ResponsiveContainer>
-          </div>
-        </div>
-      </section>
+        </section>
+      )}
 
       {/* Recent Activities Feed + Recent Inventory Movements */}
       <section className="grid grid-cols-1 gap-6 xl:grid-cols-12">
@@ -699,9 +973,8 @@ export function DashboardView() {
                       <div className="min-w-0">
                         <div className="flex items-center gap-1.5">
                           <span
-                            className={`inline-block h-2 w-2 rounded-full ${
-                              suspicious ? 'bg-[#DC2626]' : 'bg-[#15803D]'
-                            }`}
+                            className={`inline-block h-2 w-2 rounded-full ${suspicious ? 'bg-[#DC2626]' : 'bg-[#15803D]'
+                              }`}
                           />
                           <span className="font-mono font-medium text-[#0F172A] truncate">{item.action}</span>
                         </div>
@@ -720,6 +993,75 @@ export function DashboardView() {
           </div>
         ) : null}
 
+        {isLoanDashboard ? (
+          <div className={`overflow-hidden rounded-xl border border-[#E2E8E4] bg-white ${analytics ? 'xl:col-span-7' : 'xl:col-span-12'}`}>
+            <div className="flex items-center justify-between border-b border-[#E2E8E4] px-5 py-4">
+              <div>
+                <h2 className="font-display text-base font-semibold text-[#0F172A]">
+                  Recent Cooperative Loans
+                </h2>
+                <p className="text-xs text-[#64748B]">
+                  Latest member loan applications, active disbursements, and repayment balances
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setActiveWorkspace('loans')}
+                className="rounded-lg border border-[#E2E8E4] px-3 py-1.5 text-xs font-medium text-[#334155] hover:bg-[#F7F9F8] whitespace-nowrap"
+              >
+                Open Loans
+              </button>
+            </div>
+            {(data.loans_report?.loans || []).length === 0 ? (
+              <div className="p-5 text-xs text-[#64748B]">No cooperative loans recorded yet.</div>
+            ) : (
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="border-b border-[#E2E8E4] bg-[#F7F9F8] text-xs font-medium text-[#475569]">
+                    <tr>
+                      <th className="px-5 py-3">Loan #</th>
+                      <th className="px-5 py-3">Shareholder</th>
+                      <th className="px-5 py-3">Status</th>
+                      <th className="px-5 py-3 text-right">Principal</th>
+                      <th className="px-5 py-3 text-right">Balance</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E2E8E4]">
+                    {(data.loans_report?.loans || []).slice(0, 8).map((loan) => (
+                      <tr key={loan.id} className="hover:bg-[#F7F9F8]/60">
+                        <td className="px-5 py-3 font-mono text-xs font-semibold text-[#0F172A]">
+                          {loan.loan_number}
+                        </td>
+                        <td className="px-5 py-3 text-xs text-[#0F172A]">
+                          <div className="font-medium">{loan.shareholder_name}</div>
+                          <div className="font-mono text-[11px] text-[#64748B]">{loan.membership_number}</div>
+                        </td>
+                        <td className="px-5 py-3">
+                          <StatusLabel
+                            tone={
+                              loan.status === 'active' || loan.status === 'completed'
+                                ? 'green'
+                                : loan.status === 'overdue' || loan.status === 'rejected'
+                                ? 'red'
+                                : 'amber'
+                            }
+                            label={loan.status.replace('_', ' ')}
+                          />
+                        </td>
+                        <td className="px-5 py-3 text-right font-mono text-xs font-medium text-[#0F172A] tabular-nums">
+                          {formatPHP(loan.principal)}
+                        </td>
+                        <td className="px-5 py-3 text-right font-mono text-xs font-semibold text-[#15803D] tabular-nums">
+                          {formatPHP(loan.outstanding_balance)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            )}
+          </div>
+        ) : (
         <div className={`overflow-hidden rounded-xl border border-[#E2E8E4] bg-white ${analytics ? 'xl:col-span-7' : 'xl:col-span-12'}`}>
           <div className="flex items-center justify-between border-b border-[#E2E8E4] px-5 py-4">
             <div>
@@ -806,6 +1148,7 @@ export function DashboardView() {
             </>
           )}
         </div>
+        )}
       </section>
     </div>
   );

@@ -119,6 +119,8 @@ export function AppShell({ children, activeWorkspace, loanAccess }: { children: 
   const {
     session,
     subTabs,
+    adminMode,
+    setAdminMode,
     setActiveWorkspace,
     navigateToWorkspace,
     offlineMode,
@@ -132,12 +134,10 @@ export function AppShell({ children, activeWorkspace, loanAccess }: { children: 
   const [miniMenuId, setMiniMenuId] = useState<WorkspaceId | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<Partial<Record<WorkspaceId, boolean>>>({});
   const [sidebarMode, setSidebarMode] = useState<'shop' | 'loan'>('shop');
-  const [adminMode, setAdminMode] = useState<'pos' | 'loan'>('pos');
   const sidebarContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setSidebarMode('shop');
-    setAdminMode('pos');
   }, [session?.user.id]);
 
   useEffect(() => {
@@ -182,9 +182,12 @@ export function AppShell({ children, activeWorkspace, loanAccess }: { children: 
       ? 'shop'
       : sidebarMode;
   const effectiveAdminMode: 'pos' | 'loan' =
-    activeWorkspace === 'loans' || activeWorkspace === 'shareholders'
+    activeWorkspace === 'loans'
       ? 'loan'
-      : activeWorkspace === 'pos' || activeWorkspace === 'shop' || activeWorkspace === 'orders' || activeWorkspace === 'inventory'
+      : activeWorkspace === 'pos' ||
+        activeWorkspace === 'shop' ||
+        activeWorkspace === 'orders' ||
+        activeWorkspace === 'inventory'
       ? 'pos'
       : adminMode;
   const allowedItems =
@@ -197,8 +200,12 @@ export function AppShell({ children, activeWorkspace, loanAccess }: { children: 
       : user.role === 'admin' && !loanPortal
       ? baseAllowedItems.filter((item) =>
           effectiveAdminMode === 'pos'
-            ? item.id !== 'profile' && item.id !== 'loans' && item.id !== 'shareholders'
-            : item.id === 'dashboard' || item.id === 'shareholders' || item.id === 'loans' || item.id === 'reports' || item.id === 'settings'
+            ? item.id !== 'profile' && item.id !== 'loans'
+            : item.id === 'dashboard' ||
+              item.id === 'shareholders' ||
+              item.id === 'loans' ||
+              item.id === 'reports' ||
+              item.id === 'settings'
         )
       : loanPortal
       ? baseAllowedItems.filter((item) => item.id === 'loans' || item.id === 'shareholders')
@@ -243,12 +250,14 @@ export function AppShell({ children, activeWorkspace, loanAccess }: { children: 
     setAdminMode(nextMode);
     setMiniMenuId(null);
     setMobileOpen(false);
-    if (nextMode === 'loan') {
-      if (activeWorkspace !== 'loans' && activeWorkspace !== 'shareholders' && activeWorkspace !== 'dashboard' && activeWorkspace !== 'reports' && activeWorkspace !== 'settings') {
-        setActiveWorkspace('loans');
-      }
-    } else if (activeWorkspace === 'loans' || activeWorkspace === 'shareholders') {
-      setActiveWorkspace('pos');
+    const sharedWorkspaces: WorkspaceId[] = ['dashboard', 'reports', 'shareholders', 'settings', 'profile'];
+    if (sharedWorkspaces.includes(activeWorkspace)) {
+      return;
+    }
+    if (nextMode === 'loan' && activeWorkspace !== 'loans') {
+      setActiveWorkspace('dashboard');
+    } else if (nextMode === 'pos' && activeWorkspace === 'loans') {
+      setActiveWorkspace('dashboard');
     }
   }
 
@@ -889,7 +898,15 @@ export function AppShell({ children, activeWorkspace, loanAccess }: { children: 
               <span className="hidden text-[#64748B] sm:inline whitespace-nowrap">Argivit Store</span>
               <span className="hidden text-[#CBD5E1] sm:inline">/</span>
               <h1 className="truncate font-display text-base font-semibold text-[#0F172A]">
-                {t(activeItem?.label ?? 'Workspace')}
+                {user.role === 'admin' && !loanPortal && activeWorkspace === 'dashboard'
+                  ? effectiveAdminMode === 'loan'
+                    ? 'Loan Dashboard'
+                    : 'POS Dashboard'
+                  : user.role === 'admin' && !loanPortal && activeWorkspace === 'reports'
+                  ? effectiveAdminMode === 'loan'
+                    ? 'Loan Reports'
+                    : 'POS Reports'
+                  : t(activeItem?.label ?? 'Workspace')}
               </h1>
             </div>
           </div>

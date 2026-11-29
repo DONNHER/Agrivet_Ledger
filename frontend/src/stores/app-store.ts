@@ -87,15 +87,19 @@ const DEFAULT_SUB_TABS: WorkspaceSubTabs = {
   settings: 'users',
 };
 
+export type AdminPortalMode = 'pos' | 'loan';
+
 interface AppState {
   session: AuthSession | null;
   activeWorkspace: WorkspaceId;
+  adminMode: AdminPortalMode;
   subTabs: WorkspaceSubTabs;
   offlineMode: boolean;
   terminalId: string;
   offlineOutbox: OfflineSyncEventPayload[];
   setSession: (session: AuthSession | null) => void;
   setActiveWorkspace: (workspace: WorkspaceId) => void;
+  setAdminMode: (mode: AdminPortalMode) => void;
   setWorkspaceSubTab: <K extends keyof WorkspaceSubTabs>(
     workspace: K,
     subTab: WorkspaceSubTabs[K]
@@ -108,9 +112,26 @@ interface AppState {
   logout: () => void;
 }
 
+function resolveAdminModeForWorkspace(
+  current: AdminPortalMode,
+  workspace: WorkspaceId
+): AdminPortalMode {
+  if (workspace === 'loans') return 'loan';
+  if (
+    workspace === 'pos' ||
+    workspace === 'shop' ||
+    workspace === 'orders' ||
+    workspace === 'inventory'
+  ) {
+    return 'pos';
+  }
+  return current;
+}
+
 export const useAppStore = create<AppState>((set) => ({
   session: null,
   activeWorkspace: 'dashboard',
+  adminMode: 'pos',
   subTabs: { ...DEFAULT_SUB_TABS },
   offlineMode: typeof navigator !== 'undefined' && !navigator.onLine,
   terminalId: 'TERMINAL-001',
@@ -121,7 +142,12 @@ export const useAppStore = create<AppState>((set) => ({
     saveOfflineCashier(session);
     set((state) => {
       if (!session) {
-        return { session: null, activeWorkspace: 'dashboard', subTabs: { ...DEFAULT_SUB_TABS } };
+        return {
+          session: null,
+          activeWorkspace: 'dashboard',
+          adminMode: 'pos',
+          subTabs: { ...DEFAULT_SUB_TABS },
+        };
       }
       const isSameUser = state.session?.user.id === session.user.id;
       const nextWorkspace =
@@ -135,17 +161,24 @@ export const useAppStore = create<AppState>((set) => ({
       return {
         session,
         activeWorkspace: nextWorkspace,
-        ...(isSameUser ? {} : { subTabs: defaultSubTabs }),
+        ...(isSameUser ? {} : { adminMode: 'pos', subTabs: defaultSubTabs }),
       };
     });
   },
+
+  setAdminMode: (adminMode) => set({ adminMode }),
 
   setActiveWorkspace: (activeWorkspace) =>
     set((state) => {
       if (state.session && !canAccessWorkspace(state.session.user.role, activeWorkspace)) {
         return { activeWorkspace: getDefaultWorkspaceForRole(state.session.user.role) };
       }
-      return { activeWorkspace };
+      return {
+        activeWorkspace,
+        ...(state.session?.user.role === 'admin'
+          ? { adminMode: resolveAdminModeForWorkspace(state.adminMode, activeWorkspace) }
+          : {}),
+      };
     }),
   setWorkspaceSubTab: (workspace, subTab) =>
     set((state) => ({
@@ -159,6 +192,10 @@ export const useAppStore = create<AppState>((set) => ({
       if (state.session && !canAccessWorkspace(state.session.user.role, workspace)) {
         return { activeWorkspace: getDefaultWorkspaceForRole(state.session.user.role) };
       }
+      const nextAdminMode =
+        state.session?.user.role === 'admin'
+          ? { adminMode: resolveAdminModeForWorkspace(state.adminMode, workspace) }
+          : {};
       if (
         subTab &&
         (workspace === 'pos' ||
@@ -170,13 +207,14 @@ export const useAppStore = create<AppState>((set) => ({
       ) {
         return {
           activeWorkspace: workspace,
+          ...nextAdminMode,
           subTabs: {
             ...state.subTabs,
             [workspace]: subTab,
           },
         };
       }
-      return { activeWorkspace: workspace };
+      return { activeWorkspace: workspace, ...nextAdminMode };
     }),
   setOfflineMode: (offlineMode) => set({ offlineMode }),
   setTerminalId: (terminalId) => set({ terminalId }),

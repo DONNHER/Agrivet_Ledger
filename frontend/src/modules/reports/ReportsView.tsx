@@ -1,4 +1,4 @@
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
 import { FileSpreadsheet, FileText, Printer, Star, X } from 'lucide-react';
 import {
@@ -117,16 +117,34 @@ function ChartSegments({ label, values, selected, onSelect }: {
 
 export function ReportsView() {
   const session = useAppStore((state) => state.session);
+  const adminMode = useAppStore((state) => state.adminMode);
   const userId = session?.user.id;
   const isAdmin = session?.user.role === 'admin';
 
-  return userId ? <ReportWorkspace key={userId} userId={userId} isAdmin={isAdmin} /> : null;
+  return userId ? (
+    <ReportWorkspace
+      key={userId}
+      userId={userId}
+      isAdmin={isAdmin}
+      adminMode={isAdmin ? adminMode : null}
+    />
+  ) : null;
 }
 
-function ReportWorkspace({ userId, isAdmin }: { userId: string; isAdmin: boolean }) {
+function ReportWorkspace({
+  userId,
+  isAdmin,
+  adminMode,
+}: {
+  userId: string;
+  isAdmin: boolean;
+  adminMode: 'pos' | 'loan' | null;
+}) {
   const queryClient = useQueryClient();
-  const [reportTab, setReportTab] = useState<ReportTabView>('overview');
-  const [extendedTab, setExtendedTab] = useState<ExtendedReportTab>('overview');
+  const defaultDomainTab: ReportTabView =
+    adminMode === 'loan' ? 'loans' : adminMode === 'pos' ? 'pos' : 'overview';
+  const [reportTab, setReportTab] = useState<ReportTabView>(defaultDomainTab);
+  const [extendedTab, setExtendedTab] = useState<ExtendedReportTab>(defaultDomainTab);
   const [period, setPeriod] = useState<ReportPeriod>('monthly');
   const [exportMessage, setExportMessage] = useState<string | null>(null);
   const [segment, setSegment] = useState('');
@@ -134,6 +152,29 @@ function ReportWorkspace({ userId, isAdmin }: { userId: string; isAdmin: boolean
   const [searchColumn, setSearchColumn] = useState('');
   const [favorites, setFavorites] = useState(() => readReportFavorites(userId));
   const printableContent = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (!adminMode) return;
+    if (adminMode === 'loan') {
+      setReportTab('loans');
+      setExtendedTab((prev) =>
+        prev === 'overview' || prev === 'pos' || prev === 'bir_accounting' ? 'loans' : prev
+      );
+      setSegment('');
+    } else {
+      setReportTab('pos');
+      setExtendedTab((prev) => (prev === 'overview' || prev === 'loans' ? 'pos' : prev));
+      setSegment('');
+    }
+  }, [adminMode]);
+
+  const visibleReportTabs =
+    adminMode === 'pos'
+      ? REPORT_TABS.filter((t) => t.id === 'pos')
+      : adminMode === 'loan'
+      ? REPORT_TABS.filter((t) => t.id === 'loans')
+      : REPORT_TABS;
+  const showBirTab = adminMode !== 'loan';
 
   const reportQuery = useQuery({
     queryKey: ['reports-overview', period],
@@ -253,11 +294,19 @@ function ReportWorkspace({ userId, isAdmin }: { userId: string; isAdmin: boolean
       <div className="flex flex-wrap items-start justify-between gap-4">
         <div>
           <h2 className="font-display text-lg font-semibold text-[#0F172A]">
-            Cooperative Financial & Inventory Reports
+            {adminMode === 'loan'
+              ? 'Cooperative Loan & Capital Reports'
+              : adminMode === 'pos'
+              ? 'POS & Inventory Reports'
+              : 'Cooperative Financial & Inventory Reports'}
           </h2>
           <p className="text-xs text-[#64748B]">
-            Real-time aggregation across POS sales, warehouse base units, share capital, and loans ·{' '}
-            <span className="font-medium text-[#334155]">{data.period_label}</span>
+            {adminMode === 'loan'
+              ? 'Real-time aggregation across cooperative share capital, loan underwriting, disbursements, and repayments'
+              : adminMode === 'pos'
+              ? 'Real-time aggregation across POS sales, returns, online pre-orders, and warehouse base units'
+              : 'Real-time aggregation across POS sales, warehouse base units, share capital, and loans'}{' '}
+            · <span className="font-medium text-[#334155]">{data.period_label}</span>
           </p>
         </div>
 
@@ -315,7 +364,7 @@ function ReportWorkspace({ userId, isAdmin }: { userId: string; isAdmin: boolean
           aria-label="Report sections"
           className="flex flex-wrap items-center gap-1 rounded-lg border border-[#E2E8E4] bg-white p-1"
         >
-          {REPORT_TABS.map((t) => (
+          {visibleReportTabs.map((t) => (
             <button
               key={t.id}
               type="button"
@@ -331,19 +380,21 @@ function ReportWorkspace({ userId, isAdmin }: { userId: string; isAdmin: boolean
               {t.label}
             </button>
           ))}
-          <button
-            type="button"
-            role="tab"
-            aria-selected={extendedTab === 'bir_accounting'}
-            onClick={() => setExtendedTab('bir_accounting')}
-            className={`rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
-              extendedTab === 'bir_accounting'
-                ? 'bg-[#15803D] text-white'
-                : 'text-[#475569] hover:text-[#0F172A]'
-            }`}
-          >
-            BIR Accounting
-          </button>
+          {showBirTab ? (
+            <button
+              type="button"
+              role="tab"
+              aria-selected={extendedTab === 'bir_accounting'}
+              onClick={() => setExtendedTab('bir_accounting')}
+              className={`rounded-md px-3.5 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                extendedTab === 'bir_accounting'
+                  ? 'bg-[#15803D] text-white'
+                  : 'text-[#475569] hover:text-[#0F172A]'
+              }`}
+            >
+              BIR Accounting
+            </button>
+          ) : null}
           <button
             type="button"
             role="tab"
