@@ -23,7 +23,31 @@ final class Sales
 
     public static function withItems(array $sale): array
     {
-        $sale['items'] = Sql::all('SELECT * FROM sale_items WHERE sale_id = ? ORDER BY '.Sql::rowSequence(), [$sale['id']]);
+        $items = Sql::all(<<<'SQL'
+            SELECT si.*,
+                   COALESCE(p.base_unit, 'kg') AS base_unit,
+                   COALESCE((SELECT SUM(ri.quantity) FROM return_items ri WHERE ri.sale_item_id = si.id), 0) AS returned_quantity
+            FROM sale_items si
+            LEFT JOIN products p ON p.id = si.product_id
+            WHERE si.sale_id = ?
+            ORDER BY si.id ASC
+            SQL, [$sale['id']]);
+
+        foreach ($items as &$item) {
+            $qty = (float) $item['quantity'];
+            $returned = round((float) ($item['returned_quantity'] ?? 0), 4);
+            $item['returned_quantity'] = $returned;
+            $item['remaining_quantity'] = round(max(0.0, $qty - $returned), 4);
+        }
+
+        $returnAgg = Sql::one(
+            'SELECT COUNT(*) AS cnt, COALESCE(SUM(total), 0) AS refunded_total FROM returns WHERE sale_id = ?',
+            [$sale['id']]
+        ) ?? ['cnt' => 0, 'refunded_total' => 0];
+
+        $sale['items'] = $items;
+        $sale['returns_count'] = (int) $returnAgg['cnt'];
+        $sale['refunded_total'] = round((float) $returnAgg['refunded_total'], 2);
 
         return $sale;
     }

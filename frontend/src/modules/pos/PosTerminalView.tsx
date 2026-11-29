@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CheckCircle2,
   Minus,
@@ -43,7 +43,7 @@ import {
   ThermalReceipt80mmSheet,
   ThermalReceiptModal,
 } from '../../components/pos/ThermalReceipt80mm';
-import { PaginationBar, type PaginationMeta } from '../../components/ui/PaginationBar';
+import { PosSalesReturnsLedger } from './PosSalesReturnsLedger';
 import { ConfirmDialog, type ConfirmDetailRow } from '../../components/ui/ConfirmDialog';
 import { EmptyState, ErrorState, LoadingSkeleton, StatusLabel } from '../../components/ui/StateViews';
 
@@ -113,8 +113,6 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
   const [barcodeInput, setBarcodeInput] = useState('');
   const [tokenInput, setTokenInput] = useState('');
   const [feedback, setFeedback] = useState<{ tone: 'green' | 'amber' | 'red'; text: string } | null>(null);
-  const [returnReason, setReturnReason] = useState('Damaged packaging on delivery');
-  const [returningSale, setReturningSale] = useState<Sale | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingPosConfirm | null>(null);
 
   // Wired 1D Barcode Scanner & 80mm Thermal Printer states
@@ -178,17 +176,6 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
       );
       return res.data;
     },
-  });
-
-  const [salesPage, setSalesPage] = useState(1);
-  const [salesPerPage, setSalesPerPage] = useState(10);
-
-  const salesQuery = useQuery({
-    queryKey: ['pos-sales', salesPage, salesPerPage],
-    enabled: !offlineMode && tab === 'sales',
-    placeholderData: keepPreviousData,
-    queryFn: async () =>
-      apiRequest<Sale[]>(`/pos/sales?page=${salesPage}&per_page=${salesPerPage}`),
   });
 
   const updateHardwareSettings = useCallback((patch: Partial<PosHardwareSettings>) => {
@@ -330,38 +317,6 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
     },
   });
 
-  const returnMutation = useMutation({
-    mutationFn: async (sale: Sale) => {
-      const res = await apiRequest<{ id: string; refund_total: number }>('/pos/returns', {
-        method: 'POST',
-        body: JSON.stringify({
-          sale_id: sale.id,
-          reason: returnReason,
-          items: sale.items.map((i) => ({ sale_item_id: i.id, quantity: i.quantity })),
-        }),
-      });
-      return res.data;
-    },
-    onSuccess: (res) => {
-      setPendingConfirm(null);
-      setReturningSale(null);
-      setFeedback({
-        tone: 'green',
-        text: t('Return processed ({total} refunded and stock restored).', { total: formatPHP(res.refund_total) }),
-      });
-      queryClient.invalidateQueries({ queryKey: ['pos-sales'] });
-      queryClient.invalidateQueries({ queryKey: ['pos-product-search'] });
-      queryClient.invalidateQueries({ queryKey: ['pos-catalog-cache'] });
-    },
-    onError: (err) => {
-      setPendingConfirm(null);
-      setFeedback({
-        tone: 'red',
-        text: err instanceof ApiError ? err.message : t('Return failed.'),
-      });
-    },
-  });
-
   function handleCheckout() {
     if (cart.length === 0 || !session || checkoutMutation.isPending) return;
     const items = cart.map((line) => ({
@@ -405,14 +360,6 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
           break;
         }
         fulfillMutation.mutate(pendingConfirm.order.id);
-        break;
-      case 'return':
-        if (offlineMode) {
-          setPendingConfirm(null);
-          setFeedback({ tone: 'amber', text: t('Reconnect to process returns.') });
-          break;
-        }
-        returnMutation.mutate(pendingConfirm.sale);
         break;
     }
   }
@@ -1214,147 +1161,10 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
         </div>
       ) : (
         /* Sales & Returns History Tab */
-        <div className="rounded-xl border border-[#E2E8E4] bg-white">
-          <div className="border-b border-[#E2E8E4] px-5 py-4">
-            <h2 className="font-display text-base font-semibold text-[#0F172A]">
-              {t('POS Sales & Returns Ledger')}
-            </h2>
-            <p className="text-xs text-[#64748B]">
-              {t('Process returns to refund customers and restore base-unit inventory balances')}
-            </p>
-          </div>
-
-          {salesQuery.isLoading ? (
-            <div className="p-5">
-              <LoadingSkeleton rows={4} />
-            </div>
-          ) : salesQuery.isError ? (
-            <div className="p-5">
-              <ErrorState
-                message={(salesQuery.error as Error).message}
-                onRetry={() => salesQuery.refetch()}
-              />
-            </div>
-          ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-[#E2E8E4] bg-[#F7F9F8] text-xs font-medium text-[#475569]">
-                  <tr>
-                    <th className="px-5 py-3">{t('Sale #')}</th>
-                    <th className="px-5 py-3">{t('Source')}</th>
-                    <th className="px-5 py-3">{t('Items')}</th>
-                    <th className="px-5 py-3">{t('Status')}</th>
-                    <th className="px-5 py-3 text-right">{t('Total')}</th>
-                    <th className="px-5 py-3 text-right">{t('Date')}</th>
-                    <th className="px-5 py-3 text-right">{t('Action')}</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#E2E8E4]">
-                  {(salesQuery.data?.data || []).map((sale) => (
-                    <tr key={sale.id} className="hover:bg-[#F7F9F8]/60">
-                      <td className="px-5 py-3 font-mono text-xs font-semibold text-[#0F172A]">
-                        {sale.sale_number}
-                      </td>
-                      <td className="px-5 py-3 text-xs text-[#475569] capitalize">
-                        {sale.source.replace('_', ' ')}
-                      </td>
-                      <td className="px-5 py-3 text-xs text-[#475569]">
-                        {sale.items
-                          .map((i) => `${i.quantity}× ${i.unit_name} ${i.product_name}`)
-                          .join(', ')}
-                      </td>
-                      <td className="px-5 py-3">
-                        <StatusLabel
-                          tone={sale.status === 'completed' ? 'green' : 'amber'}
-                          label={t(sale.status)}
-                        />
-                      </td>
-                      <td className="px-5 py-3 text-right font-mono text-xs font-semibold tabular-nums">
-                        {formatPHP(sale.total)}
-                      </td>
-                      <td className="px-5 py-3 text-right font-mono text-xs text-[#64748B] tabular-nums">
-                        {formatDateTime(sale.created_at)}
-                      </td>
-                      <td className="px-5 py-3 text-right">
-                        <div className="inline-flex items-center gap-1.5">
-                          <button
-                            type="button"
-                            onClick={() => setPreviewReceiptSale(sale)}
-                            className="inline-flex items-center gap-1 rounded border border-[#CBD5E1] bg-white px-2.5 py-1 text-xs font-medium text-[#334155] hover:border-[#15803D] hover:text-[#15803D]"
-                          >
-                            <Receipt className="h-3 w-3" />
-                            {t('80mm Receipt')}
-                          </button>
-                          {sale.status === 'completed' ? (
-                            <button
-                              type="button"
-                              onClick={() => setReturningSale(sale)}
-                              className="inline-flex items-center gap-1 rounded border border-[#CBD5E1] px-2.5 py-1 text-xs font-medium text-[#334155] hover:bg-[#F7F9F8]"
-                            >
-                              <RotateCcw className="h-3 w-3" />
-                              {t('Return')}
-                            </button>
-                          ) : (
-                            <span className="text-xs text-[#94A3B8]">{t('Returned')}</span>
-                          )}
-                        </div>
-                      </td>
-                    </tr>
-                  ))}
-                </tbody>
-              </table>
-              <PaginationBar
-                page={salesPage}
-                perPage={salesPerPage}
-                total={((salesQuery.data?.meta as PaginationMeta | undefined)?.total) ?? (salesQuery.data?.data?.length || 0)}
-                totalPages={((salesQuery.data?.meta as PaginationMeta | undefined)?.total_pages) ?? 1}
-                itemCount={salesQuery.data?.data?.length || 0}
-                isFetching={salesQuery.isFetching}
-                onPageChange={setSalesPage}
-                onPerPageChange={(next) => {
-                  setSalesPerPage(next);
-                  setSalesPage(1);
-                }}
-              />
-            </div>
-          )}
-
-          {returningSale ? (
-            <div className="border-t border-[#E2E8E4] bg-[#F7F9F8] p-5 space-y-3">
-              <div className="flex items-center justify-between">
-                <h3 className="font-display text-sm font-semibold text-[#0F172A]">
-                  {t('Confirm Return for {sale} ({total})', { sale: returningSale.sale_number, total: formatPHP(returningSale.total) })}
-                </h3>
-                <button
-                  type="button"
-                  onClick={() => setReturningSale(null)}
-                  className="text-xs text-[#64748B] hover:text-[#0F172A]"
-                >
-                  {t('Cancel')}
-                </button>
-              </div>
-              <div className="flex flex-col gap-3 sm:flex-row">
-                <input
-                  type="text"
-                  value={returnReason}
-                  onChange={(e) => setReturnReason(e.target.value)}
-                  placeholder={t('Reason for return')}
-                  className="flex-1 rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-sm"
-                />
-                <button
-                  type="button"
-                  disabled={returnMutation.isPending}
-                  onClick={() =>
-                    setPendingConfirm({ kind: 'return', sale: returningSale, reason: returnReason })
-                  }
-                  className="rounded-lg bg-[#DC2626] px-4 py-2 text-xs font-medium text-white hover:bg-red-700 whitespace-nowrap"
-                >
-                  {returnMutation.isPending ? t('Processing...') : t('Confirm Refund & Restore Stock')}
-                </button>
-              </div>
-            </div>
-          ) : null}
-        </div>
+        <PosSalesReturnsLedger
+          offlineMode={offlineMode}
+          onPreviewReceipt={setPreviewReceiptSale}
+        />
       )}
 
       <ConfirmDialog
@@ -1365,11 +1175,7 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
         confirmLabel={posConfirmConfig?.confirmLabel}
         cancelLabel={t('Cancel')}
         tone={posConfirmConfig?.tone}
-        isPending={
-          checkoutMutation.isPending ||
-          fulfillMutation.isPending ||
-          returnMutation.isPending
-        }
+        isPending={checkoutMutation.isPending || fulfillMutation.isPending}
         onConfirm={handleConfirmAction}
         onCancel={() => setPendingConfirm(null)}
       />

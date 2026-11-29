@@ -209,6 +209,9 @@ export interface SaleItem {
   quantity_base: number;
   unit_price: number;
   line_total: number;
+  base_unit?: string;
+  returned_quantity?: number;
+  remaining_quantity?: number;
 }
 
 export interface Sale {
@@ -225,6 +228,37 @@ export interface Sale {
   source: 'online_pos' | 'offline_sync' | 'preorder_fulfillment';
   created_at: string;
   items: SaleItem[];
+  returns_count?: number;
+  refunded_total?: number;
+}
+
+export interface PosReturnItemRecord {
+  id: string;
+  sale_item_id: string;
+  product_id: string;
+  product_name: string;
+  sku: string;
+  unit_name: string;
+  base_unit: string;
+  conversion_factor: number;
+  quantity: number;
+  quantity_base: number;
+  refund_amount: number;
+}
+
+export interface PosReturnRecord {
+  id: string;
+  sale_id: string;
+  sale_number: string;
+  payment_method: 'cash' | 'gcash' | 'bank_transfer';
+  sale_status: 'completed' | 'partially_returned' | 'returned';
+  processed_by: string;
+  processed_by_name: string;
+  reason: string;
+  total: number;
+  total_base_restored: number;
+  created_at: string;
+  items: PosReturnItemRecord[];
 }
 
 export type LoanApplicationStatus = 'submitted' | 'under_review' | 'approved' | 'rejected';

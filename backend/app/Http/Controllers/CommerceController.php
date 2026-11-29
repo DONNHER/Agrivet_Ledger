@@ -362,23 +362,108 @@ final class CommerceController
 
     public function sales(Request $request): JsonResponse
     {
+        $clauses = [];
+        $bindings = [];
+        $status = trim((string) $request->query('status', ''));
+        if (in_array($status, ['completed', 'partially_returned', 'returned'], true)) {
+            $clauses[] = 's.status = ?';
+            $bindings[] = $status;
+        }
+        $paymentMethod = trim((string) $request->query('payment_method', ''));
+        if (in_array($paymentMethod, ['cash', 'gcash', 'bank_transfer'], true)) {
+            $clauses[] = 's.payment_method = ?';
+            $bindings[] = $paymentMethod;
+        }
+        $q = trim((string) $request->query('q', ''));
+        if ($q !== '') {
+            $like = '%'.mb_strtolower($q).'%';
+            $clauses[] = '(lower(s.sale_number) LIKE ? OR lower(u.name) LIKE ? OR EXISTS (SELECT 1 FROM sale_items si WHERE si.sale_id = s.id AND (lower(si.product_name) LIKE ? OR lower(si.sku) LIKE ?)))';
+            array_push($bindings, $like, $like, $like, $like);
+        }
+        $where = $clauses === [] ? '' : ' WHERE '.implode(' AND ', $clauses);
+
         $hasPagination = $request->query->has('page') || $request->query->has('per_page');
-        $base = 'SELECT s.*, u.name AS cashier_name FROM sales s JOIN users u ON u.id = s.cashier_id ORDER BY s.created_at DESC, s.id DESC';
+        $base = "SELECT s.*, u.name AS cashier_name FROM sales s JOIN users u ON u.id = s.cashier_id{$where} ORDER BY s.created_at DESC, s.id DESC";
         if (!$hasPagination) {
-            $sales = Sql::all($base.' LIMIT 40');
+            $sales = Sql::all($base.' LIMIT 40', $bindings);
 
             return Api::ok('Sales retrieved.', array_map([Sales::class, 'withItems'], $sales));
         }
 
-        $total = (int) (Sql::one('SELECT COUNT(*) AS count FROM sales')['count'] ?? 0);
+        $total = (int) (Sql::one("SELECT COUNT(*) AS count FROM sales s JOIN users u ON u.id = s.cashier_id{$where}", $bindings)['count'] ?? 0);
         $perPage = min(100, max(1, (int) $request->query('per_page', 10) ?: 10));
         $page = max(1, (int) $request->query('page', 1));
         $offset = ($page - 1) * $perPage;
-        $sales = Sql::all($base.' LIMIT ? OFFSET ?', [$perPage, $offset]);
+        $sales = Sql::all($base.' LIMIT ? OFFSET ?', [...$bindings, $perPage, $offset]);
 
         return Api::ok('Sales retrieved.', array_map([Sales::class, 'withItems'], $sales), [
-            'page' => $page, 'per_page' => $perPage, 'total' => $total,
-            'total_pages' => max(1, (int) ceil($total / $perPage)), 'has_more' => $offset + count($sales) < $total,
+            'page' => $page,
+            'per_page' => $perPage,
+            'total' => $total,
+            'total_pages' => max(1, (int) ceil($total / $perPage)),
+            'has_more' => $offset + count($sales) < $total,
+            'summary' => $this->salesLedgerSummary(),
+        ]);
+    }
+
+    public function returns(Request $request): JsonResponse
+    {
+        $clauses = [];
+        $bindings = [];
+        $q = trim((string) $request->query('q', ''));
+        if ($q !== '') {
+            $like = '%'.mb_strtolower($q).'%';
+            $clauses[] = '(lower(r.id) LIKE ? OR lower(s.sale_number) LIKE ? OR lower(r.reason) LIKE ? OR lower(u.name) LIKE ?)';
+            array_push($bindings, $like, $like, $like, $like);
+        }
+        $where = $clauses === [] ? '' : ' WHERE '.implode(' AND ', $clauses);
+        $base = <<<SQL
+            SELECT r.*, s.sale_number, s.payment_method, s.status AS sale_status, u.name AS processed_by_name
+            FROM returns r
+            JOIN sales s ON s.id = r.sale_id
+            JOIN users u ON u.id = r.processed_by
+            {$where}
+            ORDER BY r.created_at DESC, r.id DESC
+            SQL;
+
+        $total = (int) (Sql::one("SELECT COUNT(*) AS count FROM returns r JOIN sales s ON s.id = r.sale_id JOIN users u ON u.id = r.processed_by{$where}", $bindings)['count'] ?? 0);
+        $perPage = min(100, max(1, (int) $request->query('per_page', 10) ?: 10));
+        $page = max(1, (int) $request->query('page', 1));
+        $offset = ($page - 1) * $perPage;
+        $rows = Sql::all($base.' LIMIT ? OFFSET ?', [...$bindings, $perPage, $offset]);
+
+        foreach ($rows as &$ret) {
+            $items = Sql::all(<<<'SQL'
+                SELECT ri.id, ri.sale_item_id, ri.quantity, ri.refund_amount,
+                       si.product_id, si.product_name, si.sku, si.unit_name, si.conversion_factor,
+                       COALESCE(p.base_unit, 'kg') AS base_unit
+                FROM return_items ri
+                JOIN sale_items si ON si.id = ri.sale_item_id
+                LEFT JOIN products p ON p.id = si.product_id
+                WHERE ri.return_id = ?
+                ORDER BY ri.id ASC
+                SQL, [$ret['id']]);
+            $baseRestored = 0.0;
+            foreach ($items as &$item) {
+                $qtyBase = round((float) $item['quantity'] * (float) $item['conversion_factor'], 4);
+                $item['quantity'] = (float) $item['quantity'];
+                $item['refund_amount'] = round((float) $item['refund_amount'], 2);
+                $item['conversion_factor'] = (float) $item['conversion_factor'];
+                $item['quantity_base'] = $qtyBase;
+                $baseRestored = round($baseRestored + $qtyBase, 4);
+            }
+            $ret['total'] = round((float) $ret['total'], 2);
+            $ret['total_base_restored'] = $baseRestored;
+            $ret['items'] = $items;
+        }
+
+        return Api::ok('POS returns ledger retrieved.', $rows, [
+            'page' => $page,
+            'per_page' => $perPage,
+            'total' => $total,
+            'total_pages' => max(1, (int) ceil($total / $perPage)),
+            'has_more' => $offset + count($rows) < $total,
+            'summary' => $this->salesLedgerSummary(),
         ]);
     }
 
@@ -386,7 +471,7 @@ final class CommerceController
     {
         $validator = Validator::make($request->all(), [
             'sale_id' => 'required|string',
-            'reason' => 'required|string|min:3',
+            'reason' => 'required|string|min:3|max:500',
             'items' => 'required|array|list|min:1',
             'items.*.sale_item_id' => 'required|string',
             'items.*.quantity' => 'required|numeric|gt:0',
@@ -403,39 +488,54 @@ final class CommerceController
                 return Api::fail('Original sale not found.', 404);
             }
             if ($sale['status'] === 'returned') {
-                return Api::fail('This sale has already been fully returned.');
+                return Api::fail('This sale has already been fully returned.', 409);
             }
 
             $lines = [];
             $requested = [];
             foreach ($data['items'] as $line) {
-                $item = Sql::one('SELECT * FROM sale_items WHERE id = ? AND sale_id = ?', [$line['sale_item_id'], $sale['id']]);
+                $item = Sql::one(<<<'SQL'
+                    SELECT si.*, COALESCE(p.base_unit, 'kg') AS base_unit
+                    FROM sale_items si
+                    LEFT JOIN products p ON p.id = si.product_id
+                    WHERE si.id = ? AND si.sale_id = ?
+                    SQL, [$line['sale_item_id'], $sale['id']]);
                 if ($item === null) {
                     return Api::fail('Sale item not found.', 404);
                 }
-                $quantity = (float) $line['quantity'];
-                $requested[$item['id']] = ($requested[$item['id']] ?? 0) + $quantity;
+                $quantity = round((float) $line['quantity'], 4);
+                $requested[$item['id']] = round(($requested[$item['id']] ?? 0) + $quantity, 4);
                 $previous = Sql::one('SELECT COALESCE(SUM(quantity), 0) AS quantity FROM return_items WHERE sale_item_id = ?', [$item['id']]);
-                if ($requested[$item['id']] + $previous['quantity'] > $item['quantity'] + 0.0001) {
-                    return Api::fail('Return quantity exceeds original sold quantity.', 422);
+                $prevQty = (float) ($previous['quantity'] ?? 0);
+                if ($requested[$item['id']] + $prevQty > (float) $item['quantity'] + 0.0001) {
+                    $remaining = round(max(0.0, (float) $item['quantity'] - $prevQty), 4);
+
+                    return Api::fail("Return quantity exceeds remaining returnable quantity ({$remaining} {$item['unit_name']}) for {$item['product_name']}.", 422);
                 }
                 $lines[] = [
                     'sale_item_id' => $item['id'],
                     'product_id' => $item['product_id'],
+                    'product_name' => $item['product_name'],
+                    'sku' => $item['sku'],
+                    'unit_name' => $item['unit_name'],
+                    'base_unit' => $item['base_unit'],
                     'quantity' => $quantity,
-                    'quantity_base' => round($quantity * $item['conversion_factor'], 4),
-                    'refund_amount' => round($quantity * $item['unit_price'], 2),
+                    'quantity_base' => round($quantity * (float) $item['conversion_factor'], 4),
+                    'refund_amount' => round($quantity * (float) $item['unit_price'], 2),
                 ];
             }
 
             $total = round(array_sum(array_column($lines, 'refund_amount')), 2);
+            $totalBaseRestored = round(array_sum(array_column($lines, 'quantity_base')), 4);
             $returnId = Api::id('ret');
             $now = Api::now();
+            $reason = trim($data['reason']);
+
             DB::table('returns')->insert([
                 'id' => $returnId,
                 'sale_id' => $sale['id'],
                 'processed_by' => $actor['id'],
-                'reason' => trim($data['reason']),
+                'reason' => $reason,
                 'total' => $total,
                 'created_at' => $now,
             ]);
@@ -448,19 +548,70 @@ final class CommerceController
                     'refund_amount' => $line['refund_amount'],
                 ]);
                 Sales::moveStock(
-                    $line['product_id'], $line['quantity_base'], 'return', 'return', $returnId,
-                    $actor['id'], "Return from {$sale['sale_number']}: {$data['reason']}", $now,
+                    $line['product_id'],
+                    $line['quantity_base'],
+                    'return',
+                    'return',
+                    $returnId,
+                    $actor['id'],
+                    "Return {$returnId} from {$sale['sale_number']} ({$line['quantity']} × {$line['unit_name']}): {$reason}",
+                    $now,
                 );
             }
-            Sql::run("UPDATE sales SET status = 'returned' WHERE id = ?", [$sale['id']]);
+
+            // Determine whether the entire sale is now returned or only partially returned.
+            $remainingRow = Sql::one(<<<'SQL'
+                SELECT COUNT(*) AS unreturned_lines
+                FROM sale_items si
+                WHERE si.sale_id = ?
+                  AND si.quantity > COALESCE((SELECT SUM(ri.quantity) FROM return_items ri WHERE ri.sale_item_id = si.id), 0) + 0.0001
+                SQL, [$sale['id']]);
+            $nextStatus = ((int) ($remainingRow['unreturned_lines'] ?? 0)) === 0 ? 'returned' : 'partially_returned';
+            Sql::run('UPDATE sales SET status = ? WHERE id = ?', [$nextStatus, $sale['id']]);
+
             Api::audit($actor, 'pos.return_processed', 'return', $returnId, [
+                'sale_id' => $sale['id'],
                 'sale_number' => $sale['sale_number'],
+                'sale_status' => $nextStatus,
                 'refund_total' => $total,
+                'total_base_restored' => $totalBaseRestored,
+                'reason' => $reason,
             ]);
             $formatted = number_format($total, 2, '.', '');
 
-            return Api::ok("Return processed. Refunded PHP {$formatted}.", ['id' => $returnId, 'refund_total' => $total], null, 201);
+            return Api::ok("Return processed. Refunded PHP {$formatted} and restored {$totalBaseRestored} base units.", [
+                'id' => $returnId,
+                'sale_id' => $sale['id'],
+                'sale_number' => $sale['sale_number'],
+                'sale_status' => $nextStatus,
+                'refund_total' => $total,
+                'total_base_restored' => $totalBaseRestored,
+                'restored_items' => $lines,
+            ], null, 201);
         }, 3);
+    }
+
+    private function salesLedgerSummary(): array
+    {
+        $salesAgg = Sql::one('SELECT COUNT(*) AS cnt, COALESCE(SUM(total), 0) AS gross FROM sales') ?? ['cnt' => 0, 'gross' => 0];
+        $returnsAgg = Sql::one('SELECT COUNT(*) AS cnt, COALESCE(SUM(total), 0) AS refunded FROM returns') ?? ['cnt' => 0, 'refunded' => 0];
+        $restoredAgg = Sql::one(<<<'SQL'
+            SELECT COALESCE(SUM(ri.quantity * si.conversion_factor), 0) AS base_restored
+            FROM return_items ri
+            JOIN sale_items si ON si.id = ri.sale_item_id
+            SQL) ?? ['base_restored' => 0];
+
+        $gross = round((float) $salesAgg['gross'], 2);
+        $refunded = round((float) $returnsAgg['refunded'], 2);
+
+        return [
+            'sales_count' => (int) $salesAgg['cnt'],
+            'gross_sales' => $gross,
+            'returns_count' => (int) $returnsAgg['cnt'],
+            'total_refunded' => $refunded,
+            'net_sales' => round(max(0.0, $gross - $refunded), 2),
+            'base_units_restored' => round((float) $restoredAgg['base_restored'], 4),
+        ];
     }
 
     private function resolveCart(array $cart, bool $onlineOrder): array

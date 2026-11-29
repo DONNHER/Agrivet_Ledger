@@ -20,6 +20,7 @@ Route::middleware('argivit.auth')->group(function (): void {
         Route::post('/pos/orders/{id}/fulfill', [CommerceController::class, 'fulfillOrder']);
         Route::post('/pos/checkout', [CommerceController::class, 'checkout']);
         Route::get('/pos/sales', [CommerceController::class, 'sales']);
+        Route::get('/pos/returns', [CommerceController::class, 'returns']);
         Route::post('/pos/returns', [CommerceController::class, 'returnSale']);
 
         Route::post('/sync/batches', [SyncController::class, 'createBatch']);
