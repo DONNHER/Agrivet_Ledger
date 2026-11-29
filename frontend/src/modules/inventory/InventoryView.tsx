@@ -35,6 +35,7 @@ export function InventoryView() {
   const canViewBalances = role === 'admin' || role === 'cashier';
   const canViewMovements = role === 'admin' || role === 'manager';
   const canEdit = role === 'admin' || role === 'manager';
+  const canCreateProduct = role === 'admin' || role === 'manager' || role === 'cashier';
   const defaultTab: 'balances' | 'movements' = canViewBalances ? 'balances' : 'movements';
 
   const rawTab = useAppStore((s) => s.subTabs.inventory);
@@ -407,6 +408,15 @@ export function InventoryView() {
         Import / Export
       </button>
     </>
+  ) : canCreateProduct ? (
+    <button
+      type="button"
+      onClick={() => setActiveModal('create')}
+      className="inline-flex items-center gap-1.5 rounded-lg bg-[#15803D] px-3 py-1.5 text-xs font-medium text-white transition-colors hover:bg-[#166534] whitespace-nowrap"
+    >
+      <PackagePlus className="h-3.5 w-3.5" />
+      New Product
+    </button>
   ) : null;
 
   return (
@@ -823,7 +833,7 @@ export function InventoryView() {
       ) : null}
 
       {/* New Product Popup Dialog */}
-      {activeModal === 'create' && canEdit ? (
+      {activeModal === 'create' && canCreateProduct ? (
         <div
           role="dialog"
           aria-modal="true"

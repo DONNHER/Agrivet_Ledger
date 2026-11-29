@@ -815,7 +815,7 @@ paths:
       tags:
         - "Products & Inventory"
       summary: "Create a new dual-unit warehouse product"
-      description: "Required role: **Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
+      description: "Required role: **Admin, Manager, Cashier**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
       security:
         - bearerAuth: []
       requestBody:

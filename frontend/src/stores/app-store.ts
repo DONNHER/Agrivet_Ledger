@@ -33,7 +33,7 @@ export function canAccessWorkspace(role: UserRole, workspace: WorkspaceId): bool
   const matrix: Record<UserRole, WorkspaceId[]> = {
     admin: ['dashboard', 'pos', 'shop', 'orders', 'inventory', 'shareholders', 'loans', 'reports', 'settings', 'profile'],
     manager: ['loans', 'profile'],
-    cashier: ['pos', 'profile'],
+    cashier: ['pos', 'inventory', 'profile'],
     shareholder: ['shop', 'orders', 'shareholders', 'loans', 'profile'],
   };
   return matrix[role].includes(workspace);

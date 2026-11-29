@@ -13,9 +13,9 @@ Route::middleware('argivit.auth')->group(function (): void {
     Route::get('/inventory/meta', [InventoryController::class, 'metadata']);
     Route::get('/inventory/balances', [InventoryController::class, 'balances'])->middleware('argivit.role:admin,cashier');
     Route::get('/inventory/movements', [InventoryController::class, 'movements'])->middleware('argivit.role:admin,manager');
+    Route::post('/products', [InventoryController::class, 'create'])->middleware('argivit.role:admin,manager,cashier');
 
     Route::middleware('argivit.role:admin,manager')->group(function (): void {
-        Route::post('/products', [InventoryController::class, 'create']);
         Route::patch('/products/{id}', [InventoryController::class, 'update']);
         Route::get('/products/{id}/history', [InventoryController::class, 'history']);
         Route::get('/products/{id}/cascade', [InventoryController::class, 'cascadeInfo']);
