@@ -404,9 +404,64 @@ final class AdditionalSuppliesSeeder extends Seeder
                 $inserted++;
             }
 
+            // Initialize opening stock ONLY for active products currently at 0 balance
+            // so all catalog supplies are available in Online Shop and fed 1-by-1 to AI.
+            $zeroStock = Sql::all(<<<'SQL'
+                SELECT p.id, p.sku, p.base_unit,
+                       COALESCE((
+                           SELECT MAX(u.conversion_factor)
+                           FROM product_units u
+                           WHERE u.product_id = p.id
+                       ), 1) AS max_factor
+                FROM products p
+                LEFT JOIN inventory_balances ib ON ib.product_id = p.id
+                WHERE p.deleted_at IS NULL
+                  AND p.status = 'active'
+                  AND COALESCE(ib.quantity_base, 0) <= 0
+                ORDER BY p.sku ASC
+                SQL);
+
+            $restocked = 0;
+            foreach ($zeroStock as $idx => $row) {
+                $factor = max(1.0, (float) $row['max_factor']);
+                // Keep a realistic handful (every 16th item) at low stock for priority restock alerts
+                if ($idx % 16 === 0) {
+                    $qty = $factor > 1 ? $factor * 2.0 : 8.0;
+                } else {
+                    $qty = $factor > 1 ? $factor * 8.0 : 35.0;
+                }
+
+                $updated = Sql::run(
+                    'UPDATE inventory_balances SET quantity_base = ? WHERE product_id = ?',
+                    [$qty, $row['id']]
+                );
+                if ($updated === 0) {
+                    Sql::run(
+                        'INSERT INTO inventory_balances (id, product_id, location_name, quantity_base) VALUES (?, ?, ?, ?)',
+                        ['bal-'.$row['id'], $row['id'], self::WAREHOUSE, $qty]
+                    );
+                }
+
+                if ($actorId !== null) {
+                    Sql::run(<<<'SQL'
+                        INSERT INTO inventory_movements (id, product_id, movement_type, quantity_base, reference_type, reference_id, created_by, notes, created_at)
+                        VALUES (?, ?, 'receipt', ?, 'product_init', ?, ?, 'Initialized cooperative opening stock balance', ?)
+                        SQL, [
+                        Api::id('mov'),
+                        $row['id'],
+                        $qty,
+                        $row['id'],
+                        $actorId,
+                        $now,
+                    ]);
+                }
+
+                $restocked++;
+            }
+
             if ($this->command !== null) {
                 $total = (int) (Sql::one("SELECT COUNT(*) AS cnt FROM products WHERE deleted_at IS NULL")['cnt'] ?? 0);
-                $this->command->info("AdditionalSuppliesSeeder complete: inserted {$inserted} new supplies (total active catalog SKUs: {$total}).");
+                $this->command->info("AdditionalSuppliesSeeder complete: inserted {$inserted} new supplies, initialized opening stock for {$restocked} zero-stock SKUs (total active catalog SKUs: {$total}).");
             }
         });
     }

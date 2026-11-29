@@ -136,28 +136,32 @@ final class ShopAssistanceController
     {
         $http = Http::connectTimeout(5)->acceptJson();
         if ($geminiKey !== '') {
-            $model = rawurlencode((string) config('shop-assistance.gemini_model', 'gemini-2.5-flash'));
-            $url = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent";
-            $response = $http->timeout(25)->withoutRedirecting()
-                ->retry(2, 300, static fn (\Exception $error) => $error instanceof ConnectionException
-                    || ($error instanceof RequestException && in_array($error->response->status(), [502, 503, 504], true)), throw: false)
-                ->withHeaders(['x-goog-api-key' => $geminiKey])
-                ->post($url, [
-                    'systemInstruction' => ['parts' => [['text' => $systemPrompt]]],
-                    'contents' => [['role' => 'user', 'parts' => [['text' => $prompt]]]],
-                    'generationConfig' => [
-                        'responseMimeType' => 'application/json',
-                        'responseJsonSchema' => self::ANSWER_SCHEMA,
-                        'maxOutputTokens' => 1024,
-                    ],
-                ]);
-            if (!$response->successful() || $response->json('candidates.0.finishReason') !== 'STOP') {
-                return null;
+            $configured = trim((string) config('shop-assistance.gemini_model', 'gemini-3.5-flash-lite'));
+            $models = array_values(array_unique(array_filter([$configured, 'gemini-3.5-flash-lite', 'gemini-3.8-flash'])));
+            foreach ($models as $candidateModel) {
+                $model = rawurlencode($candidateModel);
+                $url = "https://generativelanguage.googleapis.com/v1beta/models/{$model}:generateContent";
+                $response = $http->timeout(25)->withoutRedirecting()
+                    ->retry(1, 300, static fn (\Exception $error) => $error instanceof ConnectionException
+                        || ($error instanceof RequestException && in_array($error->response->status(), [502, 504], true)), throw: false)
+                    ->withHeaders(['x-goog-api-key' => $geminiKey])
+                    ->post($url, [
+                        'systemInstruction' => ['parts' => [['text' => $systemPrompt]]],
+                        'contents' => [['role' => 'user', 'parts' => [['text' => $prompt]]]],
+                        'generationConfig' => [
+                            'responseMimeType' => 'application/json',
+                            'responseJsonSchema' => self::ANSWER_SCHEMA,
+                            'maxOutputTokens' => 1024,
+                        ],
+                    ]);
+                if ($response->successful() && $response->json('candidates.0.finishReason') === 'STOP') {
+                    return collect($response->json('candidates.0.content.parts', []))
+                        ->reject(static fn (array $part) => $part['thought'] ?? false)
+                        ->pluck('text')->implode('');
+                }
             }
 
-            return collect($response->json('candidates.0.content.parts', []))
-                ->reject(static fn (array $part) => $part['thought'] ?? false)
-                ->pluck('text')->implode('');
+            return null;
         }
 
         $response = $http->timeout(75)->post($ollamaUrl.'/api/chat', [
