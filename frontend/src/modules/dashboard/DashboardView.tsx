@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Activity,
   AlertTriangle,
@@ -27,8 +27,6 @@ import { apiRequest } from '../../lib/api';
 import { formatDateTime, formatPHP } from '../../lib/productAssets';
 import { useAppStore } from '../../stores/app-store';
 import { toast } from '../../stores/toast-store';
-import type { InventoryMovement } from '../../types/domain';
-import { PaginationBar, type PaginationMeta } from '../../components/ui/PaginationBar';
 import { ErrorState, LoadingSkeleton, StatusLabel } from '../../components/ui/StateViews';
 
 type RangeKey = 'today' | 'week' | 'month' | 'custom';
@@ -146,8 +144,6 @@ export function DashboardView() {
   const isLoanDashboard = isAdmin && adminMode === 'loan';
   const isPosDashboard = isAdmin && adminMode === 'pos';
 
-  const [movementsPage, setMovementsPage] = useState(1);
-  const [movementsPerPage, setMovementsPerPage] = useState(6);
   const [range, setRange] = useState<RangeKey>('month');
   const [customStart, setCustomStart] = useState(() => {
     const d = new Date();
@@ -176,21 +172,10 @@ export function DashboardView() {
     refetchInterval: 30_000,
   });
 
-  const movementsQuery = useQuery({
-    queryKey: ['inventory-movements', 'dashboard', movementsPage, movementsPerPage],
-    enabled: !isLoanDashboard,
-    placeholderData: keepPreviousData,
-    queryFn: async () =>
-      apiRequest<InventoryMovement[]>(
-        `/inventory/movements?page=${movementsPage}&per_page=${movementsPerPage}`
-      ),
-  });
-
   async function handleRefreshAll() {
     await Promise.all([
       queryClient.invalidateQueries({ queryKey: ['reports-overview'] }),
       queryClient.invalidateQueries({ queryKey: ['dashboard-analytics'] }),
-      queryClient.invalidateQueries({ queryKey: ['inventory-movements'] }),
     ]);
     toast.success('Dashboard metrics refreshed.');
   }
@@ -940,216 +925,75 @@ export function DashboardView() {
         </section>
       )}
 
-      {/* Recent Activities Feed + Recent Inventory Movements */}
-      <section className="grid grid-cols-1 gap-6 xl:grid-cols-12">
-        {analytics ? (
-          <div className="rounded-xl border border-[#E2E8E4] bg-white xl:col-span-5">
-            <div className="flex items-center justify-between border-b border-[#E2E8E4] px-5 py-4">
-              <div>
-                <h2 className="font-display text-base font-semibold text-[#0F172A]">Recent Activities</h2>
-                <p className="text-xs text-[#64748B]">Live system actions feed (auto-refreshes every 30s)</p>
-              </div>
-              {isAdmin ? (
-                <button
-                  type="button"
-                  onClick={() => setActiveWorkspace('settings')}
-                  className="rounded-lg border border-[#E2E8E4] px-2.5 py-1 text-xs font-medium text-[#334155] hover:bg-[#F7F9F8]"
-                >
-                  Full Audit
-                </button>
-              ) : null}
-            </div>
-            <div className="divide-y divide-[#E2E8E4] max-h-80 overflow-y-auto">
-              {analytics.recent_activities.length === 0 ? (
-                <div className="p-5 text-xs text-[#64748B]">No recent activity recorded yet.</div>
-              ) : (
-                analytics.recent_activities.map((item) => {
-                  const suspicious =
-                    item.action.includes('suspicious') ||
-                    item.action.includes('failed') ||
-                    item.action.includes('deleted');
-                  return (
-                    <div key={item.id} className="flex items-start justify-between gap-3 px-5 py-3 text-xs">
-                      <div className="min-w-0">
-                        <div className="flex items-center gap-1.5">
-                          <span
-                            className={`inline-block h-2 w-2 rounded-full ${suspicious ? 'bg-[#DC2626]' : 'bg-[#15803D]'
-                              }`}
-                          />
-                          <span className="font-mono font-medium text-[#0F172A] truncate">{item.action}</span>
-                        </div>
-                        <div className="mt-0.5 text-[#64748B]">
-                          {item.actor_name} · {item.entity_type} ({item.entity_id})
-                        </div>
-                      </div>
-                      <span className="shrink-0 font-mono text-[11px] text-[#64748B]">
-                        {formatDateTime(item.created_at)}
-                      </span>
-                    </div>
-                  );
-                })
-              )}
-            </div>
-          </div>
-        ) : null}
-
-        {isLoanDashboard ? (
-          <div className={`overflow-hidden rounded-xl border border-[#E2E8E4] bg-white ${analytics ? 'xl:col-span-7' : 'xl:col-span-12'}`}>
-            <div className="flex items-center justify-between border-b border-[#E2E8E4] px-5 py-4">
-              <div>
-                <h2 className="font-display text-base font-semibold text-[#0F172A]">
-                  Recent Cooperative Loans
-                </h2>
-                <p className="text-xs text-[#64748B]">
-                  Latest member loan applications, active disbursements, and repayment balances
-                </p>
-              </div>
-              <button
-                type="button"
-                onClick={() => setActiveWorkspace('loans')}
-                className="rounded-lg border border-[#E2E8E4] px-3 py-1.5 text-xs font-medium text-[#334155] hover:bg-[#F7F9F8] whitespace-nowrap"
-              >
-                Open Loans
-              </button>
-            </div>
-            {(data.loans_report?.loans || []).length === 0 ? (
-              <div className="p-5 text-xs text-[#64748B]">No cooperative loans recorded yet.</div>
-            ) : (
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="border-b border-[#E2E8E4] bg-[#F7F9F8] text-xs font-medium text-[#475569]">
-                    <tr>
-                      <th className="px-5 py-3">Loan #</th>
-                      <th className="px-5 py-3">Shareholder</th>
-                      <th className="px-5 py-3">Status</th>
-                      <th className="px-5 py-3 text-right">Principal</th>
-                      <th className="px-5 py-3 text-right">Balance</th>
-                    </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#E2E8E4]">
-                    {(data.loans_report?.loans || []).slice(0, 8).map((loan) => (
-                      <tr key={loan.id} className="hover:bg-[#F7F9F8]/60">
-                        <td className="px-5 py-3 font-mono text-xs font-semibold text-[#0F172A]">
-                          {loan.loan_number}
-                        </td>
-                        <td className="px-5 py-3 text-xs text-[#0F172A]">
-                          <div className="font-medium">{loan.shareholder_name}</div>
-                          <div className="font-mono text-[11px] text-[#64748B]">{loan.membership_number}</div>
-                        </td>
-                        <td className="px-5 py-3">
-                          <StatusLabel
-                            tone={
-                              loan.status === 'active' || loan.status === 'completed'
-                                ? 'green'
-                                : loan.status === 'overdue' || loan.status === 'rejected'
-                                ? 'red'
-                                : 'amber'
-                            }
-                            label={loan.status.replace('_', ' ')}
-                          />
-                        </td>
-                        <td className="px-5 py-3 text-right font-mono text-xs font-medium text-[#0F172A] tabular-nums">
-                          {formatPHP(loan.principal)}
-                        </td>
-                        <td className="px-5 py-3 text-right font-mono text-xs font-semibold text-[#15803D] tabular-nums">
-                          {formatPHP(loan.outstanding_balance)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-            )}
-          </div>
-        ) : (
-        <div className={`overflow-hidden rounded-xl border border-[#E2E8E4] bg-white ${analytics ? 'xl:col-span-7' : 'xl:col-span-12'}`}>
+      {isLoanDashboard ? (
+        <section className="overflow-hidden rounded-xl border border-[#E2E8E4] bg-white">
           <div className="flex items-center justify-between border-b border-[#E2E8E4] px-5 py-4">
             <div>
               <h2 className="font-display text-base font-semibold text-[#0F172A]">
-                Recent Inventory Ledger Movements
+                Recent Cooperative Loans
               </h2>
               <p className="text-xs text-[#64748B]">
-                Immutable base-unit stock movements across sales, receipts, returns, and adjustments
+                Latest member loan applications, active disbursements, and repayment balances
               </p>
             </div>
             <button
               type="button"
-              onClick={() => navigateToWorkspace('inventory', 'movements')}
+              onClick={() => setActiveWorkspace('loans')}
               className="rounded-lg border border-[#E2E8E4] px-3 py-1.5 text-xs font-medium text-[#334155] hover:bg-[#F7F9F8] whitespace-nowrap"
             >
-              Open Ledger
+              Open Loans
             </button>
           </div>
-
-          {movementsQuery.isLoading ? (
-            <div className="p-5">
-              <LoadingSkeleton rows={4} />
-            </div>
+          {(data.loans_report?.loans || []).length === 0 ? (
+            <div className="p-5 text-xs text-[#64748B]">No cooperative loans recorded yet.</div>
           ) : (
-            <>
-              <div className="overflow-x-auto">
-                <table className="w-full text-left text-sm">
-                  <thead className="border-b border-[#E2E8E4] bg-[#F7F9F8] text-xs font-medium text-[#475569]">
-                    <tr>
-                      <th className="px-5 py-3">Product</th>
-                      <th className="px-5 py-3">Type</th>
-                      <th className="px-5 py-3 text-right">Base Qty</th>
-                      <th className="px-5 py-3">Notes</th>
-                      <th className="px-5 py-3 text-right">Timestamp</th>
+            <div className="overflow-x-auto">
+              <table className="w-full text-left text-sm">
+                <thead className="border-b border-[#E2E8E4] bg-[#F7F9F8] text-xs font-medium text-[#475569]">
+                  <tr>
+                    <th className="px-5 py-3">Loan #</th>
+                    <th className="px-5 py-3">Shareholder</th>
+                    <th className="px-5 py-3">Status</th>
+                    <th className="px-5 py-3 text-right">Principal</th>
+                    <th className="px-5 py-3 text-right">Balance</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E2E8E4]">
+                  {(data.loans_report?.loans || []).slice(0, 8).map((loan) => (
+                    <tr key={loan.id} className="hover:bg-[#F7F9F8]/60">
+                      <td className="px-5 py-3 font-mono text-xs font-semibold text-[#0F172A]">
+                        {loan.loan_number}
+                      </td>
+                      <td className="px-5 py-3 text-xs text-[#0F172A]">
+                        <div className="font-medium">{loan.shareholder_name}</div>
+                        <div className="font-mono text-[11px] text-[#64748B]">{loan.membership_number}</div>
+                      </td>
+                      <td className="px-5 py-3">
+                        <StatusLabel
+                          tone={
+                            loan.status === 'active' || loan.status === 'completed'
+                              ? 'green'
+                              : loan.status === 'overdue' || loan.status === 'rejected'
+                              ? 'red'
+                              : 'amber'
+                          }
+                          label={loan.status.replace('_', ' ')}
+                        />
+                      </td>
+                      <td className="px-5 py-3 text-right font-mono text-xs font-medium text-[#0F172A] tabular-nums">
+                        {formatPHP(loan.principal)}
+                      </td>
+                      <td className="px-5 py-3 text-right font-mono text-xs font-semibold text-[#15803D] tabular-nums">
+                        {formatPHP(loan.outstanding_balance)}
+                      </td>
                     </tr>
-                  </thead>
-                  <tbody className="divide-y divide-[#E2E8E4]">
-                    {(movementsQuery.data?.data || []).map((mov) => (
-                      <tr key={mov.id} className="hover:bg-[#F7F9F8]/60">
-                        <td className="px-5 py-3 font-medium text-[#0F172A]">
-                          {mov.product_name}
-                          <span className="ml-2 font-mono text-xs text-[#64748B]">{mov.product_sku}</span>
-                        </td>
-                        <td className="px-5 py-3 text-xs text-[#475569] capitalize">
-                          {mov.movement_type.replace('_', ' ')}
-                        </td>
-                        <td
-                          className={`px-5 py-3 text-right font-mono text-xs font-medium tabular-nums ${
-                            mov.quantity_base >= 0 ? 'text-[#15803D]' : 'text-[#B45309]'
-                          }`}
-                        >
-                          {mov.quantity_base >= 0 ? `+${mov.quantity_base}` : mov.quantity_base}{' '}
-                          {mov.base_unit || 'kg'}
-                        </td>
-                        <td className="px-5 py-3 text-xs text-[#475569]">{mov.notes || '—'}</td>
-                        <td className="px-5 py-3 text-right font-mono text-xs text-[#64748B] tabular-nums">
-                          {formatDateTime(mov.created_at)}
-                        </td>
-                      </tr>
-                    ))}
-                  </tbody>
-                </table>
-              </div>
-              <PaginationBar
-                compact
-                page={movementsPage}
-                perPage={movementsPerPage}
-                pageSizes={[6, 10, 25]}
-                total={
-                  ((movementsQuery.data?.meta as PaginationMeta | undefined)?.total) ??
-                  (movementsQuery.data?.data?.length || 0)
-                }
-                totalPages={
-                  ((movementsQuery.data?.meta as PaginationMeta | undefined)?.total_pages) ?? 1
-                }
-                itemCount={movementsQuery.data?.data?.length || 0}
-                isFetching={movementsQuery.isFetching}
-                onPageChange={setMovementsPage}
-                onPerPageChange={(next) => {
-                  setMovementsPerPage(next);
-                  setMovementsPage(1);
-                }}
-              />
-            </>
+                  ))}
+                </tbody>
+              </table>
+            </div>
           )}
-        </div>
-        )}
-      </section>
+        </section>
+      ) : null}
     </div>
   );
 }
