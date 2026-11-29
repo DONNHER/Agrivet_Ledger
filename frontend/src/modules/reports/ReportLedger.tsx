@@ -43,6 +43,7 @@ interface ReportLedgerProps<T extends { id: string }> {
   rows: T[];
   columns: LedgerColumn<T>[];
   scopeNote?: string;
+  headerAction?: ReactNode;
   options: LedgerOptions;
   searchColumn: string;
   onSearchColumn: (column: string) => void;
@@ -50,7 +51,7 @@ interface ReportLedgerProps<T extends { id: string }> {
 }
 
 export function ReportLedger<T extends { id: string }>({
-  id, title, rows, columns, scopeNote, options, searchColumn, onSearchColumn, onOptions,
+  id, title, rows, columns, scopeNote, headerAction, options, searchColumn, onSearchColumn, onOptions,
 }: ReportLedgerProps<T>) {
   const [page, setPage] = useState(1);
   const [pageSize, setPageSize] = useState(10);
@@ -71,6 +72,7 @@ export function ReportLedger<T extends { id: string }>({
           {scopeNote && <p className="mt-1 text-xs text-slate-600">{scopeNote}</p>}
         </div>
         <div data-report-control className="flex flex-wrap items-center gap-2">
+          {headerAction}
           <select
             aria-label={`Search ${title} column`}
             value={searchColumn}

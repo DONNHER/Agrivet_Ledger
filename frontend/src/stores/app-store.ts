@@ -89,11 +89,20 @@ const DEFAULT_SUB_TABS: WorkspaceSubTabs = {
 
 export type AdminPortalMode = 'pos' | 'loan';
 
+export interface WorkspaceFocus {
+  workspace: WorkspaceId;
+  query?: string;
+  status?: string;
+  loanNumber?: string;
+  memberQuery?: string;
+}
+
 interface AppState {
   session: AuthSession | null;
   activeWorkspace: WorkspaceId;
   adminMode: AdminPortalMode;
   subTabs: WorkspaceSubTabs;
+  workspaceFocus: WorkspaceFocus | null;
   offlineMode: boolean;
   terminalId: string;
   offlineOutbox: OfflineSyncEventPayload[];
@@ -104,7 +113,12 @@ interface AppState {
     workspace: K,
     subTab: WorkspaceSubTabs[K]
   ) => void;
-  navigateToWorkspace: (workspace: WorkspaceId, subTab?: string) => void;
+  navigateToWorkspace: (
+    workspace: WorkspaceId,
+    subTab?: string,
+    focus?: Omit<WorkspaceFocus, 'workspace'>
+  ) => void;
+  clearWorkspaceFocus: () => void;
   setOfflineMode: (offline: boolean) => void;
   setTerminalId: (terminalId: string) => void;
   enqueueOfflineEvent: (evt: OfflineSyncEventPayload) => Promise<void>;
@@ -133,6 +147,7 @@ export const useAppStore = create<AppState>((set) => ({
   activeWorkspace: 'dashboard',
   adminMode: 'pos',
   subTabs: { ...DEFAULT_SUB_TABS },
+  workspaceFocus: null,
   offlineMode: typeof navigator !== 'undefined' && !navigator.onLine,
   terminalId: 'TERMINAL-001',
   offlineOutbox: getDesktopPosBridge() ? [] : loadOutbox(),
@@ -187,7 +202,7 @@ export const useAppStore = create<AppState>((set) => ({
         [workspace]: subTab,
       },
     })),
-  navigateToWorkspace: (workspace, subTab) =>
+  navigateToWorkspace: (workspace, subTab, focus) =>
     set((state) => {
       if (state.session && !canAccessWorkspace(state.session.user.role, workspace)) {
         return { activeWorkspace: getDefaultWorkspaceForRole(state.session.user.role) };
@@ -196,6 +211,7 @@ export const useAppStore = create<AppState>((set) => ({
         state.session?.user.role === 'admin'
           ? { adminMode: resolveAdminModeForWorkspace(state.adminMode, workspace) }
           : {};
+      const nextFocus: WorkspaceFocus | null = focus ? { workspace, ...focus } : null;
       if (
         subTab &&
         (workspace === 'pos' ||
@@ -207,6 +223,7 @@ export const useAppStore = create<AppState>((set) => ({
       ) {
         return {
           activeWorkspace: workspace,
+          workspaceFocus: nextFocus,
           ...nextAdminMode,
           subTabs: {
             ...state.subTabs,
@@ -214,8 +231,9 @@ export const useAppStore = create<AppState>((set) => ({
           },
         };
       }
-      return { activeWorkspace: workspace, ...nextAdminMode };
+      return { activeWorkspace: workspace, workspaceFocus: nextFocus, ...nextAdminMode };
     }),
+  clearWorkspaceFocus: () => set({ workspaceFocus: null }),
   setOfflineMode: (offlineMode) => set({ offlineMode }),
   setTerminalId: (terminalId) => set({ terminalId }),
 

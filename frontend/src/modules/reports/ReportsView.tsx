@@ -1,6 +1,6 @@
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuery, useQueryClient } from '@tanstack/react-query';
-import { FileSpreadsheet, FileText, Printer, Star, X } from 'lucide-react';
+import { ArrowUpRight, FileSpreadsheet, FileText, Printer, Star, X } from 'lucide-react';
 import {
   Bar,
   BarChart,
@@ -20,7 +20,7 @@ import {
 } from '../../lib/reportExport';
 import type { ReportPeriod } from '../../lib/reportPeriods';
 import { EmptyState, ErrorState, LoadingSkeleton } from '../../components/ui/StateViews';
-import { useAppStore } from '../../stores/app-store';
+import { canAccessWorkspace, useAppStore } from '../../stores/app-store';
 import { toast } from '../../stores/toast-store';
 import { DEFAULT_LEDGER_OPTIONS, filterLedger, ReportLedger, type LedgerColumn } from './ReportLedger';
 import { printReport } from './printReport';
@@ -142,6 +142,10 @@ function ReportWorkspace({
   adminMode: 'pos' | 'loan' | null;
 }) {
   const queryClient = useQueryClient();
+  const role = useAppStore((state) => state.session?.user.role);
+  const navigateToWorkspace = useAppStore((state) => state.navigateToWorkspace);
+  const canOpen = (workspace: 'pos' | 'orders' | 'inventory' | 'loans' | 'shareholders') =>
+    Boolean(role && canAccessWorkspace(role, workspace));
   const defaultDomainTab: ReportTabView =
     adminMode === 'loan' ? 'loans' : adminMode === 'pos' ? 'pos' : 'overview';
   const [reportTab, setReportTab] = useState<ReportTabView>(defaultDomainTab);
@@ -155,6 +159,96 @@ function ReportWorkspace({
   const [searchColumn, setSearchColumn] = useState('');
   const [favorites, setFavorites] = useState(() => readReportFavorites(userId));
   const printableContent = useRef<HTMLDivElement>(null);
+
+  const linkedSaleColumns = useMemo<LedgerColumn<SaleRow>[]>(() => {
+    const canPos = Boolean(role && canAccessWorkspace(role, 'pos'));
+    const canOrders = Boolean(role && canAccessWorkspace(role, 'orders'));
+    return saleColumns.map((col) => {
+      if (col.key === 'sale' && canPos) {
+        return {
+          ...col,
+          render: (sale) => (
+            <button
+              type="button"
+              onClick={() => navigateToWorkspace('pos', 'sales', { query: sale.sale_number })}
+              title={`Open ${sale.sale_number} in POS Sales & Returns`}
+              className="inline-flex items-center gap-1 font-mono font-semibold text-[#15803D] hover:underline"
+            >
+              <span>{sale.sale_number}</span>
+              <ArrowUpRight className="h-3 w-3 shrink-0" aria-hidden="true" />
+            </button>
+          ),
+        };
+      }
+      if (col.key === 'channel' && canOrders) {
+        return {
+          ...col,
+          render: (sale) =>
+            sale.source === 'preorder_fulfillment' ? (
+              <button
+                type="button"
+                onClick={() => navigateToWorkspace('orders', 'fulfilled')}
+                title="Open fulfilled online pre-orders"
+                className="inline-flex items-center gap-1 font-medium text-[#15803D] hover:underline"
+              >
+                <span>{describeSegment(sale.source)}</span>
+                <ArrowUpRight className="h-3 w-3 shrink-0" aria-hidden="true" />
+              </button>
+            ) : (
+              describeSegment(sale.source)
+            ),
+        };
+      }
+      return col;
+    });
+  }, [role, navigateToWorkspace]);
+
+  const linkedLoanColumns = useMemo<LedgerColumn<LoanRow>[]>(() => {
+    const canLoans = Boolean(role && canAccessWorkspace(role, 'loans'));
+    const canShareholders = Boolean(role && canAccessWorkspace(role, 'shareholders'));
+    return loanColumns.map((col) => {
+      if (col.key === 'loan' && canLoans) {
+        return {
+          ...col,
+          render: (loan) => (
+            <button
+              type="button"
+              onClick={() => navigateToWorkspace('loans', undefined, { loanNumber: loan.loan_number })}
+              title={`Open ${loan.loan_number} in Loans`}
+              className="inline-flex items-center gap-1 font-mono font-semibold text-[#15803D] hover:underline"
+            >
+              <span>{loan.loan_number}</span>
+              <ArrowUpRight className="h-3 w-3 shrink-0" aria-hidden="true" />
+            </button>
+          ),
+        };
+      }
+      if (col.key === 'member' && canShareholders) {
+        return {
+          ...col,
+          render: (loan) => (
+            <button
+              type="button"
+              onClick={() =>
+                navigateToWorkspace('shareholders', undefined, {
+                  memberQuery: loan.membership_number || loan.shareholder_name,
+                })
+              }
+              title={`View ${loan.shareholder_name} in Shareholders`}
+              className="inline-flex items-center gap-1 text-left font-medium text-[#0F172A] hover:text-[#15803D] hover:underline"
+            >
+              <span>
+                {loan.shareholder_name}{' '}
+                <span className="font-mono text-[11px] text-[#64748B]">{loan.membership_number}</span>
+              </span>
+              <ArrowUpRight className="h-3 w-3 shrink-0 text-[#15803D]" aria-hidden="true" />
+            </button>
+          ),
+        };
+      }
+      return col;
+    });
+  }, [role, navigateToWorkspace]);
 
   useEffect(() => {
     if (!adminMode) return;
@@ -508,7 +602,18 @@ function ReportWorkspace({
               <div className="mt-1 text-[11px] text-[#64748B] tabular-nums">
                 {data.kpis.sales_count} completed sale(s) in period
               </div>
-              <button data-report-control type="button" onClick={() => switchTab('pos')} className="mt-2 text-xs font-semibold text-emerald-800 underline">View sales report</button>
+              <div data-report-control className="mt-2 flex flex-wrap items-center gap-3">
+                <button type="button" onClick={() => switchTab('pos')} className="text-xs font-semibold text-emerald-800 underline">View sales report</button>
+                {canOpen('pos') ? (
+                  <button
+                    type="button"
+                    onClick={() => navigateToWorkspace('pos', 'sales')}
+                    className="inline-flex items-center gap-0.5 text-xs font-semibold text-[#15803D] hover:underline"
+                  >
+                    Open POS Sales <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                ) : null}
+              </div>
             </div>
             <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
               <div className="text-xs text-[#64748B]">Warehouse Cost Value</div>
@@ -518,6 +623,16 @@ function ReportWorkspace({
               <div className="mt-1 text-[11px] text-[#64748B] tabular-nums">
                 {data.kpis.inventory_base_kg.toLocaleString()} base kg on hand
               </div>
+              {canOpen('inventory') ? (
+                <button
+                  data-report-control
+                  type="button"
+                  onClick={() => navigateToWorkspace('inventory', 'balances')}
+                  className="mt-2 inline-flex items-center gap-0.5 text-xs font-semibold text-[#15803D] hover:underline"
+                >
+                  Open Inventory <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                </button>
+              ) : null}
             </div>
             <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
               <div className="text-xs text-[#64748B]">Verified Share Capital Pool</div>
@@ -527,6 +642,16 @@ function ReportWorkspace({
               <div className="mt-1 text-[11px] text-[#64748B]">
                 Member cooperative equity reserve
               </div>
+              {canOpen('shareholders') ? (
+                <button
+                  data-report-control
+                  type="button"
+                  onClick={() => navigateToWorkspace('shareholders')}
+                  className="mt-2 inline-flex items-center gap-0.5 text-xs font-semibold text-[#15803D] hover:underline"
+                >
+                  Open Shareholders <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                </button>
+              ) : null}
             </div>
             <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
               <div className="text-xs text-[#64748B]">Cumulative Loan Principal</div>
@@ -536,15 +661,38 @@ function ReportWorkspace({
               <div className="mt-1 text-[11px] text-[#64748B] tabular-nums">
                 {data.kpis.loan_count} loan account(s) in period
               </div>
-              <button data-report-control type="button" onClick={() => switchTab('loans')} className="mt-2 text-xs font-semibold text-emerald-800 underline">View loan report</button>
+              <div data-report-control className="mt-2 flex flex-wrap items-center gap-3">
+                <button type="button" onClick={() => switchTab('loans')} className="text-xs font-semibold text-emerald-800 underline">View loan report</button>
+                {canOpen('loans') ? (
+                  <button
+                    type="button"
+                    onClick={() => navigateToWorkspace('loans')}
+                    className="inline-flex items-center gap-0.5 text-xs font-semibold text-[#15803D] hover:underline"
+                  >
+                    Open Loans <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                  </button>
+                ) : null}
+              </div>
             </div>
           </div>
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
-              <h3 className="mb-4 font-display text-sm font-semibold text-[#0F172A]">
-                Base Stock Quantity by Category (kg)
-              </h3>
+              <div className="mb-4 flex items-center justify-between gap-2">
+                <h3 className="font-display text-sm font-semibold text-[#0F172A]">
+                  Base Stock Quantity by Category (kg)
+                </h3>
+                {canOpen('inventory') ? (
+                  <button
+                    data-report-control
+                    type="button"
+                    onClick={() => navigateToWorkspace('inventory', 'balances')}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#15803D] hover:underline"
+                  >
+                    Stock Balances <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                ) : null}
+              </div>
               <div className="h-64 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={data.stock_by_category}>
@@ -559,9 +707,21 @@ function ReportWorkspace({
             </div>
 
             <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
-              <h3 className="mb-4 font-display text-sm font-semibold text-[#0F172A]">
-                Revenue Distribution by Category (PHP)
-              </h3>
+              <div className="mb-4 flex items-center justify-between gap-2">
+                <h3 className="font-display text-sm font-semibold text-[#0F172A]">
+                  Revenue Distribution by Category (PHP)
+                </h3>
+                {canOpen('pos') ? (
+                  <button
+                    data-report-control
+                    type="button"
+                    onClick={() => navigateToWorkspace('pos', 'sales')}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#15803D] hover:underline"
+                  >
+                    Sales &amp; Returns <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                ) : null}
+              </div>
               <div className="h-64 w-full">
                 <ResponsiveContainer width="100%" height="100%">
                   <BarChart data={data.sales_by_category}>
@@ -590,32 +750,84 @@ function ReportWorkspace({
               <div className="mt-1.5 font-mono text-xl font-bold text-[#15803D] tabular-nums">
                 {formatPHP(data.pos_report.total_revenue)}
               </div>
+              {canOpen('pos') ? (
+                <button
+                  data-report-control
+                  type="button"
+                  onClick={() => navigateToWorkspace('pos', 'register')}
+                  className="mt-2 inline-flex items-center gap-0.5 text-xs font-semibold text-[#15803D] hover:underline"
+                >
+                  Open POS Terminal <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                </button>
+              ) : null}
             </div>
             <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
               <div className="text-xs text-[#64748B]">Completed Transactions</div>
               <div className="mt-1.5 font-mono text-xl font-bold text-[#0F172A] tabular-nums">
                 {data.pos_report.sales_count}
               </div>
+              {canOpen('pos') ? (
+                <button
+                  data-report-control
+                  type="button"
+                  onClick={() => navigateToWorkspace('pos', 'sales')}
+                  className="mt-2 inline-flex items-center gap-0.5 text-xs font-semibold text-[#15803D] hover:underline"
+                >
+                  Open Sales &amp; Returns <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                </button>
+              ) : null}
             </div>
             <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
               <div className="text-xs text-[#64748B]">Average Ticket Size</div>
               <div className="mt-1.5 font-mono text-xl font-bold text-[#0F172A] tabular-nums">
                 {formatPHP(data.pos_report.average_ticket)}
               </div>
+              {canOpen('pos') ? (
+                <button
+                  data-report-control
+                  type="button"
+                  onClick={() => navigateToWorkspace('pos', 'sales')}
+                  className="mt-2 inline-flex items-center gap-0.5 text-xs font-semibold text-[#15803D] hover:underline"
+                >
+                  Inspect Sales <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                </button>
+              ) : null}
             </div>
             <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
               <div className="text-xs text-[#64748B]">Pre-Order Pickups Fulfilled</div>
               <div className="mt-1.5 font-mono text-xl font-bold text-[#0F172A] tabular-nums">
                 {data.pos_report.preorder_fulfillments}
               </div>
+              {canOpen('orders') ? (
+                <button
+                  data-report-control
+                  type="button"
+                  onClick={() => navigateToWorkspace('orders', 'fulfilled')}
+                  className="mt-2 inline-flex items-center gap-0.5 text-xs font-semibold text-[#15803D] hover:underline"
+                >
+                  Open Fulfilled Orders <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                </button>
+              ) : null}
             </div>
           </div>
 
           <div className="grid grid-cols-1 gap-6 lg:grid-cols-2">
             <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
-              <h3 className="mb-4 font-display text-sm font-semibold text-[#0F172A]">
-                POS Revenue by Payment Method (PHP)
-              </h3>
+              <div className="mb-4 flex items-center justify-between gap-2">
+                <h3 className="font-display text-sm font-semibold text-[#0F172A]">
+                  POS Revenue by Payment Method (PHP)
+                </h3>
+                {canOpen('pos') ? (
+                  <button
+                    data-report-control
+                    type="button"
+                    onClick={() => navigateToWorkspace('pos', 'sales')}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#15803D] hover:underline"
+                  >
+                    Sales &amp; Returns <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                ) : null}
+              </div>
               <ChartSegments label="Drill down by payment method" values={data.pos_report.by_payment_method.map((item) => item.payment_method)} selected={segment} onSelect={setSegment} />
               {data.pos_report.by_payment_method.length === 0 ? (
                 <EmptyState
@@ -642,10 +854,20 @@ function ReportWorkspace({
             </div>
 
             <div className="overflow-hidden rounded-xl border border-[#E2E8E4] bg-white">
-              <div className="border-b border-[#E2E8E4] px-5 py-3.5">
+              <div className="flex items-center justify-between gap-2 border-b border-[#E2E8E4] px-5 py-3.5">
                 <h3 className="font-display text-sm font-semibold text-[#0F172A]">
                   Top Selling Products ({period})
                 </h3>
+                {canOpen('inventory') ? (
+                  <button
+                    data-report-control
+                    type="button"
+                    onClick={() => navigateToWorkspace('inventory', 'balances')}
+                    className="inline-flex items-center gap-1 text-xs font-semibold text-[#15803D] hover:underline"
+                  >
+                    Open Inventory <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                  </button>
+                ) : null}
               </div>
               {data.pos_report.top_products.length === 0 ? (
                 <div className="p-5">
@@ -666,10 +888,27 @@ function ReportWorkspace({
                     </thead>
                     <tbody className="divide-y divide-[#E2E8E4]">
                       {data.pos_report.top_products.map((item) => (
-                        <tr key={item.sku}>
+                        <tr key={item.sku} className="hover:bg-[#F7F9F8]/70">
                           <td className="px-4 py-2.5">
-                            <div className="font-medium text-[#0F172A]">{item.product_name}</div>
-                            <div className="font-mono text-[11px] text-[#64748B]">{item.sku}</div>
+                            {canOpen('inventory') ? (
+                              <button
+                                type="button"
+                                onClick={() => navigateToWorkspace('inventory', 'balances', { query: item.sku })}
+                                title={`Open ${item.sku} in Products & Inventory`}
+                                className="group text-left"
+                              >
+                                <div className="inline-flex items-center gap-1 font-medium text-[#0F172A] group-hover:text-[#15803D] group-hover:underline">
+                                  <span>{item.product_name}</span>
+                                  <ArrowUpRight className="h-3 w-3 shrink-0 text-[#15803D]" aria-hidden="true" />
+                                </div>
+                                <div className="font-mono text-[11px] text-[#64748B]">{item.sku}</div>
+                              </button>
+                            ) : (
+                              <>
+                                <div className="font-medium text-[#0F172A]">{item.product_name}</div>
+                                <div className="font-mono text-[11px] text-[#64748B]">{item.sku}</div>
+                              </>
+                            )}
                           </td>
                           <td className="px-4 py-2.5 text-right font-mono tabular-nums">
                             {item.quantity_base.toLocaleString()} kg
@@ -691,8 +930,19 @@ function ReportWorkspace({
             id="sales-ledger"
             title="POS Sales Ledger"
             rows={saleRows}
-            columns={saleColumns}
+            columns={linkedSaleColumns}
             scopeNote={data.pos_report.sales_count > data.pos_report.recent_sales.length ? `Showing matches from the ${data.pos_report.recent_sales.length} most recent sales in this period.` : undefined}
+            headerAction={
+              canOpen('pos') ? (
+                <button
+                  type="button"
+                  onClick={() => navigateToWorkspace('pos', 'sales')}
+                  className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-[#15803D] hover:bg-emerald-100 whitespace-nowrap"
+                >
+                  Open Sales &amp; Returns <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              ) : undefined
+            }
             options={ledger}
             searchColumn={searchColumn}
             onSearchColumn={setSearchColumn}
@@ -713,12 +963,32 @@ function ReportWorkspace({
               <div className="mt-1 text-[11px] text-[#64748B] tabular-nums">
                 {data.loans_report.total_loans} account(s)
               </div>
+              {canOpen('loans') ? (
+                <button
+                  data-report-control
+                  type="button"
+                  onClick={() => navigateToWorkspace('loans')}
+                  className="mt-2 inline-flex items-center gap-0.5 text-xs font-semibold text-[#15803D] hover:underline"
+                >
+                  Open Loans <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                </button>
+              ) : null}
             </div>
             <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
               <div className="text-xs text-[#64748B]">Total Flat Interest</div>
               <div className="mt-1.5 font-mono text-xl font-bold text-[#0F172A] tabular-nums">
                 {formatPHP(data.loans_report.total_interest)}
               </div>
+              {canOpen('loans') ? (
+                <button
+                  data-report-control
+                  type="button"
+                  onClick={() => navigateToWorkspace('loans')}
+                  className="mt-2 inline-flex items-center gap-0.5 text-xs font-semibold text-[#15803D] hover:underline"
+                >
+                  View Schedules <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                </button>
+              ) : null}
             </div>
             <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
               <div className="text-xs text-[#64748B]">Repayments Collected</div>
@@ -728,6 +998,16 @@ function ReportWorkspace({
               <div className="mt-1 text-[11px] text-[#64748B] tabular-nums">
                 {data.loans_report.fully_paid_loans} fully paid
               </div>
+              {canOpen('loans') ? (
+                <button
+                  data-report-control
+                  type="button"
+                  onClick={() => navigateToWorkspace('loans', undefined, { status: 'fully_paid' })}
+                  className="mt-2 inline-flex items-center gap-0.5 text-xs font-semibold text-[#15803D] hover:underline"
+                >
+                  View Paid Loans <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                </button>
+              ) : null}
             </div>
             <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
               <div className="text-xs text-[#64748B]">Outstanding Balance</div>
@@ -737,13 +1017,40 @@ function ReportWorkspace({
               <div className="mt-1 text-[11px] text-[#64748B] tabular-nums">
                 {data.loans_report.active_loans} active · {data.loans_report.overdue_loans} overdue
               </div>
+              {canOpen('loans') ? (
+                <button
+                  data-report-control
+                  type="button"
+                  onClick={() =>
+                    navigateToWorkspace('loans', undefined, {
+                      status: data.loans_report.overdue_loans > 0 ? 'overdue' : 'active',
+                    })
+                  }
+                  className="mt-2 inline-flex items-center gap-0.5 text-xs font-semibold text-[#15803D] hover:underline"
+                >
+                  {data.loans_report.overdue_loans > 0 ? 'View Overdue Loans' : 'View Active Loans'}{' '}
+                  <ArrowUpRight className="h-3 w-3" aria-hidden="true" />
+                </button>
+              ) : null}
             </div>
           </div>
 
           <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
-            <h3 className="mb-4 font-display text-sm font-semibold text-[#0F172A]">
-              Loan Principal by Status (PHP)
-            </h3>
+            <div className="mb-4 flex items-center justify-between gap-2">
+              <h3 className="font-display text-sm font-semibold text-[#0F172A]">
+                Loan Principal by Status (PHP)
+              </h3>
+              {canOpen('loans') ? (
+                <button
+                  data-report-control
+                  type="button"
+                  onClick={() => navigateToWorkspace('loans', undefined, segment ? { status: segment } : undefined)}
+                  className="inline-flex items-center gap-1 text-xs font-semibold text-[#15803D] hover:underline"
+                >
+                  Open Loans Portfolio <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              ) : null}
+            </div>
             <ChartSegments label="Drill down by loan status" values={data.loans_report.by_status.map((item) => item.status)} selected={segment} onSelect={setSegment} />
             {data.loans_report.by_status.length === 0 ? (
               <EmptyState
@@ -774,7 +1081,18 @@ function ReportWorkspace({
             id="loans-ledger"
             title="Cooperative Loan Portfolio Ledger"
             rows={loanRows}
-            columns={loanColumns}
+            columns={linkedLoanColumns}
+            headerAction={
+              canOpen('loans') ? (
+                <button
+                  type="button"
+                  onClick={() => navigateToWorkspace('loans', undefined, segment ? { status: segment } : undefined)}
+                  className="inline-flex items-center gap-1 rounded-md border border-emerald-200 bg-emerald-50 px-2.5 py-1.5 text-xs font-semibold text-[#15803D] hover:bg-emerald-100 whitespace-nowrap"
+                >
+                  Open Loans Portfolio <ArrowUpRight className="h-3.5 w-3.5" aria-hidden="true" />
+                </button>
+              ) : undefined
+            }
             options={ledger}
             searchColumn={searchColumn}
             onSearchColumn={setSearchColumn}

@@ -1,6 +1,6 @@
 import { useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
-import { BookOpen, Download, FileSpreadsheet, Landmark, ReceiptText, Scale } from 'lucide-react';
+import { ArrowUpRight, BookOpen, Download, FileSpreadsheet, Landmark, ReceiptText, Scale } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
 import {
   exportBirExcelWorkbook,
@@ -9,6 +9,7 @@ import {
   type BirAccountingData,
 } from '../../lib/birExport';
 import { formatPHP } from '../../lib/productAssets';
+import { canAccessWorkspace, useAppStore } from '../../stores/app-store';
 import { toast } from '../../stores/toast-store';
 import { AdvancedDataTable, type TableColumn } from '../../components/ui/AdvancedDataTable';
 import { ErrorState, LoadingSkeleton, StatusLabel } from '../../components/ui/StateViews';
@@ -16,6 +17,10 @@ import { ErrorState, LoadingSkeleton, StatusLabel } from '../../components/ui/St
 type BirBookTab = 'z_sales' | 'inventory_purchases' | 'cash_books' | 'loans_ledger' | 'statements';
 
 export function BirAccountingReportPanel() {
+  const role = useAppStore((s) => s.session?.user.role);
+  const navigateToWorkspace = useAppStore((s) => s.navigateToWorkspace);
+  const canOpen = (workspace: 'pos' | 'inventory' | 'loans' | 'shareholders') =>
+    Boolean(role && canAccessWorkspace(role, workspace));
   const today = new Date().toISOString().slice(0, 10);
   const yearStart = `${today.slice(0, 4)}-01-01`;
   const [start, setStart] = useState(yearStart);
@@ -56,7 +61,25 @@ export function BirAccountingReportPanel() {
 
   const salesColumns: TableColumn<BirAccountingData['sales_journal'][number]>[] = [
     { key: 'date', label: 'Date', render: (r) => <span className="font-mono">{r.date}</span> },
-    { key: 'invoice_number', label: 'Sales Invoice #', render: (r) => <span className="font-mono font-semibold text-[#0F172A]">{r.invoice_number}</span> },
+    {
+      key: 'invoice_number',
+      label: 'Sales Invoice #',
+      exportValue: (r) => r.invoice_number,
+      render: (r) =>
+        canOpen('pos') ? (
+          <button
+            type="button"
+            onClick={() => navigateToWorkspace('pos', 'sales', { query: r.invoice_number })}
+            title={`Open ${r.invoice_number} in POS Sales & Returns`}
+            className="inline-flex items-center gap-1 font-mono font-semibold text-[#15803D] hover:underline"
+          >
+            <span>{r.invoice_number}</span>
+            <ArrowUpRight className="h-3 w-3 shrink-0" aria-hidden="true" />
+          </button>
+        ) : (
+          <span className="font-mono font-semibold text-[#0F172A]">{r.invoice_number}</span>
+        ),
+    },
     {
       key: 'customer_name',
       label: 'Customer / Member',
@@ -77,7 +100,25 @@ export function BirAccountingReportPanel() {
   ];
 
   const annexColumns: TableColumn<BirAccountingData['inventory_annex_a']['rows'][number]>[] = [
-    { key: 'sku', label: 'SKU Code', render: (r) => <span className="font-mono font-semibold">{r.sku}</span> },
+    {
+      key: 'sku',
+      label: 'SKU Code',
+      exportValue: (r) => r.sku,
+      render: (r) =>
+        canOpen('inventory') ? (
+          <button
+            type="button"
+            onClick={() => navigateToWorkspace('inventory', 'balances', { query: r.sku })}
+            title={`Open ${r.sku} in Products & Inventory`}
+            className="inline-flex items-center gap-1 font-mono font-semibold text-[#15803D] hover:underline"
+          >
+            <span>{r.sku}</span>
+            <ArrowUpRight className="h-3 w-3 shrink-0" aria-hidden="true" />
+          </button>
+        ) : (
+          <span className="font-mono font-semibold">{r.sku}</span>
+        ),
+    },
     { key: 'description', label: 'Item Description', render: (r) => <span className="font-medium text-[#0F172A]">{r.description}</span> },
     { key: 'classification', label: 'Category', render: (r) => r.classification },
     { key: 'location', label: 'Location', render: (r) => r.location },
@@ -87,9 +128,45 @@ export function BirAccountingReportPanel() {
     { key: 'total_cost', label: 'Total Valuation', align: 'right', render: (r) => <span className="font-mono font-semibold text-[#15803D]">{formatPHP(r.total_cost)}</span> },
   ];
 
+  function openCrjRow(r: BirAccountingData['cash_receipts_journal']['rows'][number]) {
+    if (r.sales_amount > 0 && canOpen('pos')) {
+      navigateToWorkspace('pos', 'sales', { query: r.reference });
+      return;
+    }
+    if ((r.loan_principal_amount > 0 || r.loan_interest_amount > 0) && canOpen('loans')) {
+      navigateToWorkspace('loans', undefined, { query: r.payor });
+      return;
+    }
+    if (r.share_capital_amount > 0 && canOpen('shareholders')) {
+      navigateToWorkspace('shareholders', undefined, { memberQuery: r.payor });
+    }
+  }
+
   const crjColumns: TableColumn<BirAccountingData['cash_receipts_journal']['rows'][number]>[] = [
     { key: 'date', label: 'Date', render: (r) => <span className="font-mono">{r.date}</span> },
-    { key: 'reference', label: 'Reference / OR #', render: (r) => <span className="font-mono">{r.reference}</span> },
+    {
+      key: 'reference',
+      label: 'Reference / OR #',
+      exportValue: (r) => r.reference,
+      render: (r) => {
+        const linkable =
+          (r.sales_amount > 0 && canOpen('pos')) ||
+          ((r.loan_principal_amount > 0 || r.loan_interest_amount > 0) && canOpen('loans')) ||
+          (r.share_capital_amount > 0 && canOpen('shareholders'));
+        return linkable ? (
+          <button
+            type="button"
+            onClick={() => openCrjRow(r)}
+            className="inline-flex items-center gap-1 font-mono font-semibold text-[#15803D] hover:underline"
+          >
+            <span>{r.reference}</span>
+            <ArrowUpRight className="h-3 w-3 shrink-0" aria-hidden="true" />
+          </button>
+        ) : (
+          <span className="font-mono">{r.reference}</span>
+        );
+      },
+    },
     { key: 'source_book', label: 'Source', render: (r) => <StatusLabel tone="green" label={r.source_book} /> },
     { key: 'payor', label: 'Payor / Member', render: (r) => r.payor },
     { key: 'sales_amount', label: 'Sales', align: 'right', render: (r) => <span className="font-mono">{formatPHP(r.sales_amount)}</span> },
@@ -101,7 +178,38 @@ export function BirAccountingReportPanel() {
 
   const cdjColumns: TableColumn<BirAccountingData['cash_disbursements_journal']['rows'][number]>[] = [
     { key: 'date', label: 'Date', render: (r) => <span className="font-mono">{r.date}</span> },
-    { key: 'reference', label: 'Reference #', render: (r) => <span className="font-mono">{r.reference}</span> },
+    {
+      key: 'reference',
+      label: 'Reference #',
+      exportValue: (r) => r.reference,
+      render: (r) => {
+        if (r.loan_principal_out > 0 && canOpen('loans')) {
+          return (
+            <button
+              type="button"
+              onClick={() => navigateToWorkspace('loans', undefined, { loanNumber: r.reference })}
+              className="inline-flex items-center gap-1 font-mono font-semibold text-[#15803D] hover:underline"
+            >
+              <span>{r.reference}</span>
+              <ArrowUpRight className="h-3 w-3 shrink-0" aria-hidden="true" />
+            </button>
+          );
+        }
+        if (r.inventory_purchase_out > 0 && canOpen('inventory')) {
+          return (
+            <button
+              type="button"
+              onClick={() => navigateToWorkspace('inventory', 'movements')}
+              className="inline-flex items-center gap-1 font-mono font-semibold text-[#15803D] hover:underline"
+            >
+              <span>{r.reference}</span>
+              <ArrowUpRight className="h-3 w-3 shrink-0" aria-hidden="true" />
+            </button>
+          );
+        }
+        return <span className="font-mono">{r.reference}</span>;
+      },
+    },
     { key: 'source_book', label: 'Disbursement Type', render: (r) => <StatusLabel tone="amber" label={r.source_book} /> },
     { key: 'payee', label: 'Payee / Member / Supplier', render: (r) => r.payee },
     { key: 'loan_principal_out', label: 'Loans Disbursed', align: 'right', render: (r) => <span className="font-mono">{formatPHP(r.loan_principal_out)}</span> },
@@ -110,8 +218,53 @@ export function BirAccountingReportPanel() {
   ];
 
   const loanColumns: TableColumn<BirAccountingData['loans_subsidiary_ledger']['rows'][number]>[] = [
-    { key: 'loan_number', label: 'Loan #', render: (r) => <span className="font-mono font-semibold">{r.loan_number}</span> },
-    { key: 'member_name', label: 'Member', render: (r) => <div><div className="font-medium">{r.member_name}</div><div className="font-mono text-[11px] text-[#64748B]">{r.membership_number}</div></div> },
+    {
+      key: 'loan_number',
+      label: 'Loan #',
+      exportValue: (r) => r.loan_number,
+      render: (r) =>
+        canOpen('loans') ? (
+          <button
+            type="button"
+            onClick={() => navigateToWorkspace('loans', undefined, { loanNumber: r.loan_number })}
+            title={`Open ${r.loan_number} in Loans`}
+            className="inline-flex items-center gap-1 font-mono font-semibold text-[#15803D] hover:underline"
+          >
+            <span>{r.loan_number}</span>
+            <ArrowUpRight className="h-3 w-3 shrink-0" aria-hidden="true" />
+          </button>
+        ) : (
+          <span className="font-mono font-semibold">{r.loan_number}</span>
+        ),
+    },
+    {
+      key: 'member_name',
+      label: 'Member',
+      exportValue: (r) => `${r.member_name} (${r.membership_number})`,
+      render: (r) =>
+        canOpen('shareholders') ? (
+          <button
+            type="button"
+            onClick={() =>
+              navigateToWorkspace('shareholders', undefined, {
+                memberQuery: r.membership_number || r.member_name,
+              })
+            }
+            className="group text-left"
+          >
+            <div className="inline-flex items-center gap-1 font-medium text-[#0F172A] group-hover:text-[#15803D] group-hover:underline">
+              <span>{r.member_name}</span>
+              <ArrowUpRight className="h-3 w-3 shrink-0 text-[#15803D]" aria-hidden="true" />
+            </div>
+            <div className="font-mono text-[11px] text-[#64748B]">{r.membership_number}</div>
+          </button>
+        ) : (
+          <div>
+            <div className="font-medium">{r.member_name}</div>
+            <div className="font-mono text-[11px] text-[#64748B]">{r.membership_number}</div>
+          </div>
+        ),
+    },
     { key: 'disbursed_date', label: 'Disbursed', render: (r) => <span className="font-mono">{r.disbursed_date}</span> },
     { key: 'principal', label: 'Principal', align: 'right', render: (r) => <span className="font-mono">{formatPHP(r.principal)}</span> },
     { key: 'interest_amount', label: 'Flat Interest', align: 'right', render: (r) => <span className="font-mono">{formatPHP(r.interest_amount)}</span> },

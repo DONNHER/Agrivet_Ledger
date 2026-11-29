@@ -4,6 +4,7 @@ import { Edit3, Eye, RotateCcw, Trash2, X } from 'lucide-react';
 import { apiRequest, ApiError } from '../../lib/api';
 import { formatDateTime, formatPHP } from '../../lib/productAssets';
 import { useUnsavedChangesWarning } from '../../lib/formUx';
+import { useAppStore } from '../../stores/app-store';
 import { toast } from '../../stores/toast-store';
 import type { AuditLog, Category, Product } from '../../types/domain';
 import { AdvancedDataTable, type TableColumn } from '../../components/ui/AdvancedDataTable';
@@ -22,6 +23,8 @@ export function InventoryCrudPanel({
   headerActions?: ReactNode;
 }) {
   const queryClient = useQueryClient();
+  const workspaceFocus = useAppStore((s) => s.workspaceFocus);
+  const clearWorkspaceFocus = useAppStore((s) => s.clearWorkspaceFocus);
   const [includeDeleted, setIncludeDeleted] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
@@ -29,6 +32,19 @@ export function InventoryCrudPanel({
   const [debouncedSearch, setDebouncedSearch] = useState('');
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(10);
+
+  useEffect(() => {
+    if (workspaceFocus?.workspace !== 'inventory') return;
+    if (workspaceFocus.query !== undefined) {
+      setSearchInput(workspaceFocus.query);
+      setDebouncedSearch(workspaceFocus.query.trim());
+    }
+    if (workspaceFocus.status !== undefined) {
+      setStatusFilter(workspaceFocus.status);
+    }
+    setPage(1);
+    clearWorkspaceFocus();
+  }, [workspaceFocus, clearWorkspaceFocus]);
 
   useEffect(() => {
     const t = setTimeout(() => {

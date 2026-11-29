@@ -1,4 +1,4 @@
-import { useRef, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Download, FileCheck2, ShieldCheck, Upload, Wallet, X } from 'lucide-react';
 import { apiRequest, ApiError } from '../../lib/api';
@@ -50,6 +50,8 @@ export function ShareholdersView() {
   const queryClient = useQueryClient();
   const user = useAppStore((s) => s.session?.user);
   const setActiveWorkspace = useAppStore((s) => s.setActiveWorkspace);
+  const workspaceFocus = useAppStore((s) => s.workspaceFocus);
+  const clearWorkspaceFocus = useAppStore((s) => s.clearWorkspaceFocus);
   const role = user?.role;
   const isStaff = role === 'admin' || role === 'manager';
 
@@ -79,6 +81,26 @@ export function ShareholdersView() {
     queryFn: async () =>
       apiRequest<DirectoryShareholder[]>(`/shareholders?page=${dirPage}&per_page=${dirPerPage}`),
   });
+
+  useEffect(() => {
+    if (!isStaff || workspaceFocus?.workspace !== 'shareholders') return;
+    const list = directoryQuery.data?.data;
+    if (!list) return;
+    const q = (workspaceFocus.memberQuery || workspaceFocus.query || '').trim().toLowerCase();
+    if (q) {
+      const match = list.find((m) => {
+        const fullName = `${m.first_name} ${m.last_name}`.toLowerCase();
+        return (
+          m.membership_number.toLowerCase().includes(q) ||
+          fullName.includes(q) ||
+          (m.user_name || '').toLowerCase().includes(q) ||
+          (m.email || '').toLowerCase().includes(q)
+        );
+      });
+      if (match) setSelectedShId(match.id);
+    }
+    clearWorkspaceFocus();
+  }, [isStaff, workspaceFocus, directoryQuery.data, clearWorkspaceFocus]);
 
   const uploadDocMutation = useMutation({
     mutationFn: ({ documentType, file }: Extract<PendingShareholderTx, { kind: 'upload_doc' }>) =>

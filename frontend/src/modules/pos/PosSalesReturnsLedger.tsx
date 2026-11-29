@@ -90,6 +90,8 @@ export function PosSalesReturnsLedger({
 }) {
   const queryClient = useQueryClient();
   const session = useAppStore((s) => s.session);
+  const workspaceFocus = useAppStore((s) => s.workspaceFocus);
+  const clearWorkspaceFocus = useAppStore((s) => s.clearWorkspaceFocus);
   const isAdmin = session?.user.role === 'admin';
 
   const [ledgerView, setLedgerView] = useState<'sales' | 'returns'>('sales');
@@ -101,6 +103,20 @@ export function PosSalesReturnsLedger({
   const [paymentFilter, setPaymentFilter] = useState('');
   const [salesPage, setSalesPage] = useState(1);
   const [salesPerPage, setSalesPerPage] = useState(10);
+
+  useEffect(() => {
+    if (workspaceFocus?.workspace !== 'pos') return;
+    setLedgerView('sales');
+    if (workspaceFocus.query !== undefined) {
+      setSalesSearchInput(workspaceFocus.query);
+      setSalesSearch(workspaceFocus.query.trim());
+    }
+    if (workspaceFocus.status !== undefined) {
+      setStatusFilter(workspaceFocus.status);
+    }
+    setSalesPage(1);
+    clearWorkspaceFocus();
+  }, [workspaceFocus, clearWorkspaceFocus]);
 
   // Returns ledger filters & pagination
   const [returnsSearchInput, setReturnsSearchInput] = useState('');
