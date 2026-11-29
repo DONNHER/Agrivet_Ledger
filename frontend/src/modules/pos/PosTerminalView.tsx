@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   Minus,
   Plus,
-  QrCode,
   Receipt,
   RefreshCw,
   ScanBarcode,
@@ -84,20 +83,18 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
 
   const {
     cart,
-    paymentMethod: selectedPaymentMethod,
     scannedOrder,
     lastReceipt,
     addToCart,
     updateQty,
     removeLine,
     clearCart,
-    setPaymentMethod,
     setScannedOrder,
     setLastReceipt,
     getTotal,
   } = usePosStore();
 
-  const paymentMethod = offlineMode ? 'cash' : selectedPaymentMethod;
+  const paymentMethod = 'cash' as const;
   const cashierName = session?.user.name ?? 'POS Cashier';
   const selectedTab = useAppStore((s) => s.subTabs.pos);
   const tab = offlineMode ? 'register' : selectedTab;
@@ -106,6 +103,7 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
   const [productPage, setProductPage] = useState(1);
   const [barcodeInput, setBarcodeInput] = useState('');
   const [tokenInput, setTokenInput] = useState('');
+  const [highlightedInput, setHighlightedInput] = useState<'barcode' | 'token' | null>(null);
   const [feedback, setFeedback] = useState<{ tone: 'green' | 'amber' | 'red'; text: string } | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingPosConfirm | null>(null);
 
@@ -119,11 +117,27 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
   const checkoutAttempt = useRef<{ cart: typeof cart; id: string } | null>(null);
 
   const barcodeInputRef = useRef<HTMLInputElement | null>(null);
+  const tokenInputRef = useRef<HTMLInputElement | null>(null);
+  const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const hidBufferRef = useRef<{ chars: string; times: number[]; lastAt: number }>({
     chars: '',
     times: [],
     lastAt: 0,
   });
+
+  const flashInputHighlight = useCallback((field: 'barcode' | 'token') => {
+    setHighlightedInput(field);
+    if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    highlightTimerRef.current = setTimeout(() => {
+      setHighlightedInput((current) => (current === field ? null : current));
+    }, 2000);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
+    };
+  }, []);
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -413,7 +427,7 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
                 : t('Complete this sale, record payment, and deduct stock from central warehouse balances.'),
               details: [
                 { label: t('Line Items'), value: t('{count} line(s)', { count: cart.length }) },
-                { label: t('Payment Method'), value: t(paymentMethod === 'bank_transfer' ? 'bank transfer' : paymentMethod).toUpperCase() },
+                { label: t('Payment Method'), value: t('cash').toUpperCase() },
                 { label: t('Total Due'), value: formatPHP(getTotal()) },
               ],
               confirmLabel: offlineMode ? t('Save Offline Sale') : t('Complete Sale'),
@@ -427,7 +441,7 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
               details: [
                 { label: t('Order Number'), value: pendingConfirm.order.order_number },
                 { label: t('Token'), value: pendingConfirm.order.token_code },
-                { label: t('Payment Method'), value: t(paymentMethod === 'bank_transfer' ? 'bank transfer' : paymentMethod).toUpperCase() },
+                { label: t('Payment Method'), value: t('cash').toUpperCase() },
                 { label: t('Total'), value: formatPHP(pendingConfirm.order.total) },
               ],
               confirmLabel: t('Fulfill & Deduct Stock'),
@@ -592,9 +606,11 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
         tone: 'amber',
         text: t('Scan a barcode, enter a SKU/barcode, or enter a pickup token (ARG-ORD-...) first.'),
       });
+      flashInputHighlight('barcode');
       barcodeInputRef.current?.focus();
       return;
     }
+    setHighlightedInput(null);
     const code = barcodeInput;
     setBarcodeInput('');
     void processScannedBarcode(code);
@@ -607,8 +623,17 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
       setFeedback({ tone: 'amber', text: t('Reconnect to look up pre-orders.') });
       return;
     }
-    if (!tokenInput.trim()) return;
-    scanMutation.mutate(tokenInput);
+    if (!tokenInput.trim()) {
+      setFeedback({
+        tone: 'amber',
+        text: t('Scan a 1D pre-order barcode or enter a pickup token (e.g. ARG-ORD-8821) first.'),
+      });
+      flashInputHighlight('token');
+      tokenInputRef.current?.focus();
+      return;
+    }
+    setHighlightedInput(null);
+    scanMutation.mutate(tokenInput.trim());
   }
 
   async function handleConnectUsbPrinter() {
@@ -804,9 +829,16 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
                     type="text"
                     aria-label={t('Wired 1D barcode scanner input')}
                     value={barcodeInput}
-                    onChange={(e) => setBarcodeInput(e.target.value)}
+                    onChange={(e) => {
+                      setBarcodeInput(e.target.value);
+                      if (highlightedInput === 'barcode') setHighlightedInput(null);
+                    }}
                     placeholder={t('Focus here or pull wired 1D scanner trigger (480001001001)...')}
-                    className="w-full rounded-lg border border-[#CBD5E1] bg-white py-1.5 pl-9 pr-3 font-mono text-sm focus:border-[#15803D] focus:outline-none focus:ring-2 focus:ring-[#15803D]/20"
+                    className={`w-full rounded-lg border py-1.5 pl-9 pr-3 font-mono text-sm transition-colors focus:outline-none focus:ring-2 ${
+                      highlightedInput === 'barcode'
+                        ? 'border-amber-500 bg-amber-50/50 ring-2 ring-amber-400/50 focus:border-amber-500 focus:ring-amber-400/50'
+                        : 'border-[#CBD5E1] bg-white focus:border-[#15803D] focus:ring-[#15803D]/20'
+                    }`}
                   />
                 </div>
                 <button
@@ -949,14 +981,22 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
 
               <form onSubmit={handleScanSubmit} className="flex gap-2">
                 <div className="relative flex-1">
-                  <QrCode className="pointer-events-none absolute left-3 top-2 h-4 w-4 text-[#64748B]" />
+                  <ScanBarcode className="pointer-events-none absolute left-3 top-2 h-4 w-4 text-[#64748B]" />
                   <input
+                    ref={tokenInputRef}
                     type="text"
                     aria-label={t('Pre-order fulfillment token')}
                     value={tokenInput}
-                    onChange={(e) => setTokenInput(e.target.value)}
-                    placeholder={t('Enter token code (e.g. ARG-ORD-8821)')}
-                    className="w-full rounded-lg border border-[#CBD5E1] bg-white py-1.5 pl-9 pr-3 font-mono text-sm focus:border-[#15803D] focus:outline-none focus:ring-2 focus:ring-[#15803D]/20"
+                    onChange={(e) => {
+                      setTokenInput(e.target.value);
+                      if (highlightedInput === 'token') setHighlightedInput(null);
+                    }}
+                    placeholder={t('Scan 1D barcode or enter token code (e.g. ARG-ORD-8821)')}
+                    className={`w-full rounded-lg border py-1.5 pl-9 pr-3 font-mono text-sm transition-colors focus:outline-none focus:ring-2 ${
+                      highlightedInput === 'token'
+                        ? 'border-amber-500 bg-amber-50/50 ring-2 ring-amber-400/50 focus:border-amber-500 focus:ring-amber-400/50'
+                        : 'border-[#CBD5E1] bg-white focus:border-[#15803D] focus:ring-[#15803D]/20'
+                    }`}
                   />
                 </div>
                 <button
@@ -1123,29 +1163,6 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
 
               {/* Pinned Cart Checkout Footer */}
               <div className="shrink-0 border-t border-[#E2E8E4] bg-white px-4 py-3 space-y-3">
-                <div>
-                  <span className="mb-1.5 block text-xs font-medium text-[#475569]">
-                    {t('Payment Method')}
-                  </span>
-                  <div className="grid grid-cols-3 gap-1.5">
-                    {(['cash', 'gcash', 'bank_transfer'] as const).map((method) => (
-                      <button
-                        key={method}
-                        type="button"
-                        onClick={() => setPaymentMethod(method)}
-                        disabled={offlineMode && method !== 'cash'}
-                        className={`rounded-lg border px-1.5 py-1.5 text-xs font-medium capitalize transition-colors whitespace-nowrap disabled:opacity-40 ${
-                          paymentMethod === method
-                            ? 'border-[#15803D] bg-[#F0FDF4] text-[#15803D]'
-                            : 'border-[#E2E8E4] bg-white text-[#475569] hover:bg-[#F7F9F8]'
-                        }`}
-                      >
-                        {t(method === 'bank_transfer' ? 'bank transfer' : method)}
-                      </button>
-                    ))}
-                  </div>
-                </div>
-
                 <div className="flex items-baseline justify-between">
                   <span className="text-sm font-medium text-[#475569]">{t('Total Due')}</span>
                   <span className="font-mono text-2xl font-bold text-[#0F172A] tabular-nums">

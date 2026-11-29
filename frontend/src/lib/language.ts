@@ -100,6 +100,8 @@ const FILIPINO = {
   'Scan or enter a shareholder pickup token (e.g. ARG-ORD-8821) to convert an online pre-order into a POS sale': 'I-scan o ilagay ang pickup code ng miyembro (hal. ARG-ORD-8821) para maitala ang paunang order bilang benta.',
   'Pre-order fulfillment token': 'Code ng paunang order',
   'Enter token code (e.g. ARG-ORD-8821)': 'Ilagay ang code (hal. ARG-ORD-8821)',
+  'Scan 1D barcode or enter token code (e.g. ARG-ORD-8821)': 'I-scan ang 1D barcode o ilagay ang code (hal. ARG-ORD-8821)',
+  'Scan a 1D pre-order barcode or enter a pickup token (e.g. ARG-ORD-8821) first.': 'Mag-scan ng 1D barcode ng paunang order o maglagay muna ng pickup code (hal. ARG-ORD-8821).',
   'Checking...': 'Sinusuri...',
   'Retrieve Order': 'Hanapin ang Order',
   Clear: 'Alisin',
