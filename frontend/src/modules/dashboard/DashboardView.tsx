@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   Activity,
   AlertTriangle,
@@ -28,6 +28,7 @@ import { formatDateTime, formatPHP } from '../../lib/productAssets';
 import { useAppStore } from '../../stores/app-store';
 import { toast } from '../../stores/toast-store';
 import type { InventoryMovement } from '../../types/domain';
+import { PaginationBar, type PaginationMeta } from '../../components/ui/PaginationBar';
 import { ErrorState, LoadingSkeleton, StatusLabel } from '../../components/ui/StateViews';
 
 type RangeKey = 'today' | 'week' | 'month' | 'custom';
@@ -123,10 +124,13 @@ function formatUptime(seconds: number | null): string {
 export function DashboardView() {
   const session = useAppStore((s) => s.session);
   const setActiveWorkspace = useAppStore((s) => s.setActiveWorkspace);
+  const navigateToWorkspace = useAppStore((s) => s.navigateToWorkspace);
   const offlineOutbox = useAppStore((s) => s.offlineOutbox);
   const queryClient = useQueryClient();
   const isAdmin = session?.user.role === 'admin';
 
+  const [movementsPage, setMovementsPage] = useState(1);
+  const [movementsPerPage, setMovementsPerPage] = useState(6);
   const [range, setRange] = useState<RangeKey>('month');
   const [customStart, setCustomStart] = useState(() => {
     const d = new Date();
@@ -156,8 +160,12 @@ export function DashboardView() {
   });
 
   const movementsQuery = useQuery({
-    queryKey: ['inventory-movements'],
-    queryFn: async () => (await apiRequest<InventoryMovement[]>('/inventory/movements')).data,
+    queryKey: ['inventory-movements', 'dashboard', movementsPage, movementsPerPage],
+    placeholderData: keepPreviousData,
+    queryFn: async () =>
+      apiRequest<InventoryMovement[]>(
+        `/inventory/movements?page=${movementsPage}&per_page=${movementsPerPage}`
+      ),
   });
 
   async function handleRefreshAll() {
@@ -712,7 +720,7 @@ export function DashboardView() {
           </div>
         ) : null}
 
-        <div className={`rounded-xl border border-[#E2E8E4] bg-white ${analytics ? 'xl:col-span-7' : 'xl:col-span-12'}`}>
+        <div className={`overflow-hidden rounded-xl border border-[#E2E8E4] bg-white ${analytics ? 'xl:col-span-7' : 'xl:col-span-12'}`}>
           <div className="flex items-center justify-between border-b border-[#E2E8E4] px-5 py-4">
             <div>
               <h2 className="font-display text-base font-semibold text-[#0F172A]">
@@ -724,57 +732,79 @@ export function DashboardView() {
             </div>
             <button
               type="button"
-              onClick={() => setActiveWorkspace('inventory')}
+              onClick={() => navigateToWorkspace('inventory', 'movements')}
               className="rounded-lg border border-[#E2E8E4] px-3 py-1.5 text-xs font-medium text-[#334155] hover:bg-[#F7F9F8] whitespace-nowrap"
             >
               Open Ledger
             </button>
           </div>
 
-          <div className="overflow-x-auto">
-            {movementsQuery.isLoading ? (
-              <div className="p-5">
-                <LoadingSkeleton rows={4} />
-              </div>
-            ) : (
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-[#E2E8E4] bg-[#F7F9F8] text-xs font-medium text-[#475569]">
-                  <tr>
-                    <th className="px-5 py-3">Product</th>
-                    <th className="px-5 py-3">Type</th>
-                    <th className="px-5 py-3 text-right">Base Qty</th>
-                    <th className="px-5 py-3">Notes</th>
-                    <th className="px-5 py-3 text-right">Timestamp</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#E2E8E4]">
-                  {(movementsQuery.data || []).slice(0, 6).map((mov) => (
-                    <tr key={mov.id} className="hover:bg-[#F7F9F8]/60">
-                      <td className="px-5 py-3 font-medium text-[#0F172A]">
-                        {mov.product_name}
-                        <span className="ml-2 font-mono text-xs text-[#64748B]">{mov.product_sku}</span>
-                      </td>
-                      <td className="px-5 py-3 text-xs text-[#475569] capitalize">
-                        {mov.movement_type.replace('_', ' ')}
-                      </td>
-                      <td
-                        className={`px-5 py-3 text-right font-mono text-xs font-medium tabular-nums ${
-                          mov.quantity_base >= 0 ? 'text-[#15803D]' : 'text-[#B45309]'
-                        }`}
-                      >
-                        {mov.quantity_base >= 0 ? `+${mov.quantity_base}` : mov.quantity_base}{' '}
-                        {mov.base_unit || 'kg'}
-                      </td>
-                      <td className="px-5 py-3 text-xs text-[#475569]">{mov.notes || '—'}</td>
-                      <td className="px-5 py-3 text-right font-mono text-xs text-[#64748B] tabular-nums">
-                        {formatDateTime(mov.created_at)}
-                      </td>
+          {movementsQuery.isLoading ? (
+            <div className="p-5">
+              <LoadingSkeleton rows={4} />
+            </div>
+          ) : (
+            <>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="border-b border-[#E2E8E4] bg-[#F7F9F8] text-xs font-medium text-[#475569]">
+                    <tr>
+                      <th className="px-5 py-3">Product</th>
+                      <th className="px-5 py-3">Type</th>
+                      <th className="px-5 py-3 text-right">Base Qty</th>
+                      <th className="px-5 py-3">Notes</th>
+                      <th className="px-5 py-3 text-right">Timestamp</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
-            )}
-          </div>
+                  </thead>
+                  <tbody className="divide-y divide-[#E2E8E4]">
+                    {(movementsQuery.data?.data || []).map((mov) => (
+                      <tr key={mov.id} className="hover:bg-[#F7F9F8]/60">
+                        <td className="px-5 py-3 font-medium text-[#0F172A]">
+                          {mov.product_name}
+                          <span className="ml-2 font-mono text-xs text-[#64748B]">{mov.product_sku}</span>
+                        </td>
+                        <td className="px-5 py-3 text-xs text-[#475569] capitalize">
+                          {mov.movement_type.replace('_', ' ')}
+                        </td>
+                        <td
+                          className={`px-5 py-3 text-right font-mono text-xs font-medium tabular-nums ${
+                            mov.quantity_base >= 0 ? 'text-[#15803D]' : 'text-[#B45309]'
+                          }`}
+                        >
+                          {mov.quantity_base >= 0 ? `+${mov.quantity_base}` : mov.quantity_base}{' '}
+                          {mov.base_unit || 'kg'}
+                        </td>
+                        <td className="px-5 py-3 text-xs text-[#475569]">{mov.notes || '—'}</td>
+                        <td className="px-5 py-3 text-right font-mono text-xs text-[#64748B] tabular-nums">
+                          {formatDateTime(mov.created_at)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+              <PaginationBar
+                compact
+                page={movementsPage}
+                perPage={movementsPerPage}
+                pageSizes={[6, 10, 25]}
+                total={
+                  ((movementsQuery.data?.meta as PaginationMeta | undefined)?.total) ??
+                  (movementsQuery.data?.data?.length || 0)
+                }
+                totalPages={
+                  ((movementsQuery.data?.meta as PaginationMeta | undefined)?.total_pages) ?? 1
+                }
+                itemCount={movementsQuery.data?.data?.length || 0}
+                isFetching={movementsQuery.isFetching}
+                onPageChange={setMovementsPage}
+                onPerPageChange={(next) => {
+                  setMovementsPerPage(next);
+                  setMovementsPage(1);
+                }}
+              />
+            </>
+          )}
         </div>
       </section>
     </div>

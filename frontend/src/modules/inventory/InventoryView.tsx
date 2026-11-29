@@ -472,42 +472,44 @@ export function InventoryView() {
               <LoadingSkeleton rows={5} />
             </div>
           ) : (
-            <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm">
-                <thead className="border-b border-[#E2E8E4] bg-[#F7F9F8] text-xs font-medium text-[#475569]">
-                  <tr>
-                    <th className="px-5 py-3">Product</th>
-                    <th className="px-5 py-3">Movement</th>
-                    <th className="px-5 py-3 text-right">Quantity</th>
-                    <th className="px-5 py-3">Actor</th>
-                    <th className="px-5 py-3">Notes</th>
-                    <th className="px-5 py-3 text-right">Timestamp</th>
-                  </tr>
-                </thead>
-                <tbody className="divide-y divide-[#E2E8E4]">
-                  {(movementsQuery.data?.data || []).map((m) => (
-                    <tr key={m.id}>
-                      <td className="px-5 py-3 font-medium text-[#0F172A]">{m.product_name}</td>
-                      <td className="px-5 py-3 text-xs capitalize text-[#475569]">
-                        {m.movement_type.replace('_', ' ')}
-                      </td>
-                      <td
-                        className={`px-5 py-3 text-right font-mono text-xs font-semibold tabular-nums ${
-                          m.quantity_base >= 0 ? 'text-[#15803D]' : 'text-[#B45309]'
-                        }`}
-                      >
-                        {m.quantity_base >= 0 ? `+${m.quantity_base}` : m.quantity_base}{' '}
-                        {m.base_unit || 'kg'}
-                      </td>
-                      <td className="px-5 py-3 text-xs text-[#475569]">{m.created_by_name}</td>
-                      <td className="px-5 py-3 text-xs text-[#64748B]">{m.notes || '—'}</td>
-                      <td className="px-5 py-3 text-right font-mono text-xs text-[#64748B] tabular-nums">
-                        {formatDateTime(m.created_at)}
-                      </td>
+            <>
+              <div className="overflow-x-auto">
+                <table className="w-full text-left text-sm">
+                  <thead className="border-b border-[#E2E8E4] bg-[#F7F9F8] text-xs font-medium text-[#475569]">
+                    <tr>
+                      <th className="px-5 py-3">Product</th>
+                      <th className="px-5 py-3">Movement</th>
+                      <th className="px-5 py-3 text-right">Quantity</th>
+                      <th className="px-5 py-3">Actor</th>
+                      <th className="px-5 py-3">Notes</th>
+                      <th className="px-5 py-3 text-right">Timestamp</th>
                     </tr>
-                  ))}
-                </tbody>
-              </table>
+                  </thead>
+                  <tbody className="divide-y divide-[#E2E8E4]">
+                    {(movementsQuery.data?.data || []).map((m) => (
+                      <tr key={m.id}>
+                        <td className="px-5 py-3 font-medium text-[#0F172A]">{m.product_name}</td>
+                        <td className="px-5 py-3 text-xs capitalize text-[#475569]">
+                          {m.movement_type.replace('_', ' ')}
+                        </td>
+                        <td
+                          className={`px-5 py-3 text-right font-mono text-xs font-semibold tabular-nums ${
+                            m.quantity_base >= 0 ? 'text-[#15803D]' : 'text-[#B45309]'
+                          }`}
+                        >
+                          {m.quantity_base >= 0 ? `+${m.quantity_base}` : m.quantity_base}{' '}
+                          {m.base_unit || 'kg'}
+                        </td>
+                        <td className="px-5 py-3 text-xs text-[#475569]">{m.created_by_name}</td>
+                        <td className="px-5 py-3 text-xs text-[#64748B]">{m.notes || '—'}</td>
+                        <td className="px-5 py-3 text-right font-mono text-xs text-[#64748B] tabular-nums">
+                          {formatDateTime(m.created_at)}
+                        </td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
               <PaginationBar
                 page={movementsPage}
                 perPage={movementsPerPage}
@@ -521,7 +523,7 @@ export function InventoryView() {
                   setMovementsPage(1);
                 }}
               />
-            </div>
+            </>
           )}
         </div>
       ) : null}
