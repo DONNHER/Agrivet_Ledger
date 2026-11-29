@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowDownToLine,
   FileSpreadsheet,
@@ -17,6 +17,7 @@ import type { Category, InventoryMovement, Product, Supplier } from '../../types
 import { ProductImportExportPanel } from '../../components/inventory/ProductImportExportPanel';
 import { Code128BarcodeSvg } from '../../components/pos/ThermalReceipt80mm';
 import { ConfirmDialog, type ConfirmDetailRow } from '../../components/ui/ConfirmDialog';
+import { PaginationBar, type PaginationMeta } from '../../components/ui/PaginationBar';
 import { ErrorState, LoadingSkeleton } from '../../components/ui/StateViews';
 import { InventoryCrudPanel } from './InventoryCrudPanel';
 
@@ -47,6 +48,8 @@ export function InventoryView() {
   const setTab = (next: 'balances' | 'movements' | 'receipt' | 'adjust' | 'create' | 'import-export') =>
     setWorkspaceSubTab('inventory', next);
   const [balancePage, setBalancePage] = useState(1);
+  const [movementsPage, setMovementsPage] = useState(1);
+  const [movementsPerPage, setMovementsPerPage] = useState(10);
   const [feedback, setFeedback] = useState<{ tone: 'green' | 'red'; text: string } | null>(null);
   const [pendingTx, setPendingTx] = useState<PendingInventoryTx | null>(null);
 
@@ -99,9 +102,13 @@ export function InventoryView() {
   });
 
   const movementsQuery = useQuery({
-    queryKey: ['inventory-movements'],
+    queryKey: ['inventory-movements', movementsPage, movementsPerPage],
     enabled: canViewMovements && tab === 'movements',
-    queryFn: async () => (await apiRequest<InventoryMovement[]>('/inventory/movements')).data,
+    placeholderData: keepPreviousData,
+    queryFn: async () =>
+      apiRequest<InventoryMovement[]>(
+        `/inventory/movements?page=${movementsPage}&per_page=${movementsPerPage}`
+      ),
   });
 
   const receiptMutation = useMutation({
@@ -495,7 +502,7 @@ export function InventoryView() {
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E2E8E4]">
-                  {(movementsQuery.data || []).map((m) => (
+                  {(movementsQuery.data?.data || []).map((m) => (
                     <tr key={m.id}>
                       <td className="px-5 py-3 font-medium text-[#0F172A]">{m.product_name}</td>
                       <td className="px-5 py-3 text-xs capitalize text-[#475569]">
@@ -518,6 +525,19 @@ export function InventoryView() {
                   ))}
                 </tbody>
               </table>
+              <PaginationBar
+                page={movementsPage}
+                perPage={movementsPerPage}
+                total={((movementsQuery.data?.meta as PaginationMeta | undefined)?.total) ?? (movementsQuery.data?.data?.length || 0)}
+                totalPages={((movementsQuery.data?.meta as PaginationMeta | undefined)?.total_pages) ?? 1}
+                itemCount={movementsQuery.data?.data?.length || 0}
+                isFetching={movementsQuery.isFetching}
+                onPageChange={setMovementsPage}
+                onPerPageChange={(next) => {
+                  setMovementsPerPage(next);
+                  setMovementsPage(1);
+                }}
+              />
             </div>
           )}
         </div>

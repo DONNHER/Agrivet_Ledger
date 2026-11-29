@@ -16,6 +16,7 @@ import type {
   LoanSettings,
 } from '../../types/domain';
 import { ConfirmDialog, type ConfirmDetailRow } from '../../components/ui/ConfirmDialog';
+import { PaginationBar } from '../../components/ui/PaginationBar';
 import { EmptyState, ErrorState, LoadingSkeleton, StatusLabel } from '../../components/ui/StateViews';
 
 interface ShareholderLoansDashboard {
@@ -49,6 +50,10 @@ export function LoansView() {
   const [applicationOpen, setApplicationOpen] = useState(false);
   const [memberSection, setMemberSection] = useState<MemberLoanSection>('accounts');
   const [paymentAmountByLoan, setPaymentAmountByLoan] = useState<Record<string, string>>({});
+  const [appsPage, setAppsPage] = useState(1);
+  const [appsPerPage, setAppsPerPage] = useState(10);
+  const [loansPage, setLoansPage] = useState(1);
+  const [loansPerPage, setLoansPerPage] = useState(5);
   const [feedback, setFeedback] = useState<{ tone: 'green' | 'amber' | 'red'; text: string } | null>(null);
   const [pendingConfirm, setPendingConfirm] = useState<PendingLoanConfirm | null>(null);
 
@@ -386,8 +391,11 @@ export function LoansView() {
                 />
               </div>
             ) : (
-              <div className="divide-y divide-[#E2E8E4]">
-                {data.applications.map((app) => (
+              <>
+                <div className="divide-y divide-[#E2E8E4]">
+                  {data.applications
+                    .slice((appsPage - 1) * appsPerPage, appsPage * appsPerPage)
+                    .map((app) => (
                   <div
                     key={app.id}
                     className="flex flex-wrap items-center justify-between gap-4 px-5 py-4"
@@ -442,12 +450,25 @@ export function LoansView() {
                   </div>
                 ))}
               </div>
+              <PaginationBar
+                page={appsPage}
+                perPage={appsPerPage}
+                total={data.applications.length}
+                totalPages={Math.max(1, Math.ceil(data.applications.length / appsPerPage))}
+                itemCount={data.applications.slice((appsPage - 1) * appsPerPage, appsPage * appsPerPage).length}
+                onPageChange={setAppsPage}
+                onPerPageChange={(next) => {
+                  setAppsPerPage(next);
+                  setAppsPage(1);
+                }}
+              />
+              </>
             )}
           </section>
 
           <section className="space-y-4">
             <h3 className="font-display text-base font-semibold text-[#0F172A]">
-              Cooperative Loan Accounts & Repayment Schedules
+              Cooperative Loan Accounts & Repayment Schedules ({data.loans.length})
             </h3>
 
             {data.loans.length === 0 ? (
@@ -456,7 +477,10 @@ export function LoansView() {
                 description="Approved applications appear here for disbursement and monthly installment tracking."
               />
             ) : (
-              data.loans.map((loan) => {
+              <>
+              {data.loans
+                .slice((loansPage - 1) * loansPerPage, loansPage * loansPerPage)
+                .map((loan) => {
                 const nextDue = loan.installments.find((i) => i.status !== 'paid');
                 const defaultPay = nextDue ? String(nextDue.amount_due - nextDue.amount_paid) : '';
                 const inputVal = paymentAmountByLoan[loan.id] ?? defaultPay;
@@ -570,7 +594,23 @@ export function LoansView() {
                     ) : null}
                   </div>
                 );
-              })
+              })}
+              <div className="overflow-hidden rounded-xl border border-[#E2E8E4]">
+                <PaginationBar
+                  page={loansPage}
+                  perPage={loansPerPage}
+                  total={data.loans.length}
+                  totalPages={Math.max(1, Math.ceil(data.loans.length / loansPerPage))}
+                  itemCount={data.loans.slice((loansPage - 1) * loansPerPage, loansPage * loansPerPage).length}
+                  pageSizes={[5, 10, 25]}
+                  onPageChange={setLoansPage}
+                  onPerPageChange={(next) => {
+                    setLoansPerPage(next);
+                    setLoansPage(1);
+                  }}
+                />
+              </div>
+              </>
             )}
           </section>
         </>

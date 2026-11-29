@@ -22,6 +22,18 @@ export interface BulkActionOption<T> {
   onExecute: (selectedRows: T[]) => void;
 }
 
+export interface ServerPaginationConfig {
+  page: number;
+  perPage: number;
+  total: number;
+  totalPages: number;
+  isFetching?: boolean;
+  search?: string;
+  onSearchChange?: (query: string) => void;
+  onPageChange: (page: number) => void;
+  onPerPageChange: (perPage: number) => void;
+}
+
 export function AdvancedDataTable<T extends { id: string }>({
   tableId,
   title,
@@ -35,6 +47,7 @@ export function AdvancedDataTable<T extends { id: string }>({
   emptyTitle = 'No records found',
   emptyDescription = 'Try adjusting your search or filters.',
   rowClassName,
+  serverPagination,
 }: {
   tableId: string;
   title: string;
@@ -48,6 +61,7 @@ export function AdvancedDataTable<T extends { id: string }>({
   emptyTitle?: string;
   emptyDescription?: string;
   rowClassName?: (row: T) => string;
+  serverPagination?: ServerPaginationConfig;
 }) {
   const storageKey = `argivit_cols_${tableId}`;
   const [visibleKeys, setVisibleKeys] = useState<string[]>(() => {
@@ -132,9 +146,17 @@ export function AdvancedDataTable<T extends { id: string }>({
     });
   }, [filteredRows, columns, sortKey, sortDir]);
 
-  const totalPages = Math.max(1, Math.ceil(sortedRows.length / perPage));
-  const safePage = Math.min(page, totalPages);
-  const pageRows = sortedRows.slice((safePage - 1) * perPage, safePage * perPage);
+  const effectivePerPage = serverPagination ? serverPagination.perPage : perPage;
+  const totalRecords = serverPagination ? serverPagination.total : sortedRows.length;
+  const totalPages = serverPagination
+    ? Math.max(1, serverPagination.totalPages)
+    : Math.max(1, Math.ceil(sortedRows.length / effectivePerPage));
+  const safePage = serverPagination
+    ? Math.max(1, Math.min(serverPagination.page, totalPages))
+    : Math.min(page, totalPages);
+  const pageRows = serverPagination
+    ? sortedRows
+    : sortedRows.slice((safePage - 1) * effectivePerPage, safePage * effectivePerPage);
 
   const selectedRows = useMemo(
     () => rows.filter((r) => selectedIds.includes(r.id)),
@@ -272,10 +294,14 @@ export function AdvancedDataTable<T extends { id: string }>({
             <input
               type="search"
               aria-label={`Search ${title}`}
-              value={globalSearch}
+              value={serverPagination?.onSearchChange ? (serverPagination.search ?? '') : globalSearch}
               onChange={(e) => {
-                setGlobalSearch(e.target.value);
-                setPage(1);
+                if (serverPagination?.onSearchChange) {
+                  serverPagination.onSearchChange(e.target.value);
+                } else {
+                  setGlobalSearch(e.target.value);
+                  setPage(1);
+                }
               }}
               placeholder="Global search across all columns..."
               className="w-full rounded-lg border border-[#CBD5E1] bg-white py-1.5 pl-8 pr-3 text-xs"
@@ -300,10 +326,15 @@ export function AdvancedDataTable<T extends { id: string }>({
             <span>Rows:</span>
             <select
               aria-label="Rows per page"
-              value={perPage}
+              value={effectivePerPage}
               onChange={(e) => {
-                setPerPage(Number(e.target.value));
-                setPage(1);
+                const next = Number(e.target.value);
+                if (serverPagination) {
+                  serverPagination.onPerPageChange(next);
+                } else {
+                  setPerPage(next);
+                  setPage(1);
+                }
               }}
               className="rounded border border-[#CBD5E1] bg-white px-2 py-1 text-xs"
             >
@@ -470,19 +501,34 @@ export function AdvancedDataTable<T extends { id: string }>({
 
       {/* Pagination Footer */}
       <div className="flex flex-wrap items-center justify-between gap-2 border-t border-[#E2E8E4] bg-[#F7F9F8] px-5 py-3 text-xs text-[#475569]">
-        <div>
-          Showing{' '}
-          <span className="font-mono font-medium text-[#0F172A]">
-            {sortedRows.length === 0 ? 0 : (safePage - 1) * perPage + 1}–
-            {Math.min(safePage * perPage, sortedRows.length)}
-          </span>{' '}
-          of <span className="font-mono font-medium text-[#0F172A]">{sortedRows.length}</span> records
+        <div className="flex items-center gap-2">
+          <span>
+            Showing{' '}
+            <span className="font-mono font-medium text-[#0F172A]">
+              {totalRecords === 0 || pageRows.length === 0 ? 0 : (safePage - 1) * effectivePerPage + 1}–
+              {totalRecords === 0 || pageRows.length === 0
+                ? 0
+                : Math.min((safePage - 1) * effectivePerPage + pageRows.length, totalRecords)}
+            </span>{' '}
+            of <span className="font-mono font-medium text-[#0F172A]">{totalRecords}</span> records
+          </span>
+          {serverPagination?.isFetching ? (
+            <span className="rounded-full bg-emerald-100 px-2 py-0.5 text-[11px] font-medium text-[#14532D]">
+              Loading page…
+            </span>
+          ) : null}
         </div>
         <div className="flex items-center gap-1.5">
           <button
             type="button"
-            disabled={safePage <= 1}
-            onClick={() => setPage((p) => Math.max(1, p - 1))}
+            disabled={safePage <= 1 || Boolean(serverPagination?.isFetching)}
+            onClick={() => {
+              if (serverPagination) {
+                serverPagination.onPageChange(Math.max(1, safePage - 1));
+              } else {
+                setPage((p) => Math.max(1, p - 1));
+              }
+            }}
             className="rounded border border-[#CBD5E1] bg-white px-2.5 py-1 text-xs font-medium disabled:opacity-40"
           >
             Previous
@@ -492,8 +538,14 @@ export function AdvancedDataTable<T extends { id: string }>({
           </span>
           <button
             type="button"
-            disabled={safePage >= totalPages}
-            onClick={() => setPage((p) => Math.min(totalPages, p + 1))}
+            disabled={safePage >= totalPages || Boolean(serverPagination?.isFetching)}
+            onClick={() => {
+              if (serverPagination) {
+                serverPagination.onPageChange(Math.min(totalPages, safePage + 1));
+              } else {
+                setPage((p) => Math.min(totalPages, p + 1));
+              }
+            }}
             className="rounded border border-[#CBD5E1] bg-white px-2.5 py-1 text-xs font-medium disabled:opacity-40"
           >
             Next

@@ -1,5 +1,5 @@
-import { useState, type FormEvent } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useState, type FormEvent } from 'react';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Edit3, Eye, RotateCcw, Trash2, X } from 'lucide-react';
 import { apiRequest, ApiError } from '../../lib/api';
 import { formatDateTime, formatPHP } from '../../lib/productAssets';
@@ -23,6 +23,18 @@ export function InventoryCrudPanel({
   const [includeDeleted, setIncludeDeleted] = useState(false);
   const [categoryFilter, setCategoryFilter] = useState('');
   const [statusFilter, setStatusFilter] = useState('');
+  const [searchInput, setSearchInput] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(10);
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedSearch(searchInput.trim());
+      setPage(1);
+    }, 220);
+    return () => clearTimeout(t);
+  }, [searchInput]);
 
   // Edit product modal state
   const [editing, setEditing] = useState<Product | null>(null);
@@ -62,9 +74,19 @@ export function InventoryCrudPanel({
   useUnsavedChangesWarning(editDirty);
 
   const productsQuery = useQuery({
-    queryKey: ['products-catalog-full', includeDeleted],
-    queryFn: async () =>
-      (await apiRequest<Product[]>(`/products${includeDeleted ? '?include_deleted=1' : ''}`)).data,
+    queryKey: ['products-catalog-full', includeDeleted, categoryFilter, statusFilter, debouncedSearch, page, perPage],
+    placeholderData: keepPreviousData,
+    queryFn: async () => {
+      const params = new URLSearchParams({
+        page: String(page),
+        per_page: String(perPage),
+      });
+      if (includeDeleted) params.set('include_deleted', '1');
+      if (categoryFilter) params.set('category_id', categoryFilter);
+      if (statusFilter) params.set('status', statusFilter);
+      if (debouncedSearch) params.set('q', debouncedSearch);
+      return apiRequest<Product[]>(`/products?${params.toString()}`);
+    },
   });
 
   const historyQuery = useQuery({
@@ -207,13 +229,11 @@ export function InventoryCrudPanel({
 
   if (productsQuery.isLoading) return <LoadingSkeleton rows={5} />;
 
-  const filtered = (productsQuery.data || []).filter((p) => {
-    if (categoryFilter && p.category_id !== categoryFilter) return false;
-    if (statusFilter === 'low' && p.stock_base >= 200) return false;
-    if (statusFilter === 'active' && p.status !== 'active') return false;
-    if (statusFilter === 'inactive' && p.status !== 'inactive') return false;
-    return true;
-  });
+  const filtered = productsQuery.data?.data || [];
+  const meta = (productsQuery.data?.meta as {
+    total?: number;
+    total_pages?: number;
+  } | undefined) || {};
 
   const columns: TableColumn<Product>[] = [
     {
@@ -359,12 +379,29 @@ export function InventoryCrudPanel({
         columns={columns}
         exportFilename="argivit-inventory-view"
         rowClassName={(p) => (p.deleted_at ? 'bg-red-50/40' : 'hover:bg-[#F7F9F8]/70')}
+        serverPagination={{
+          page,
+          perPage,
+          total: meta.total ?? filtered.length,
+          totalPages: meta.total_pages ?? 1,
+          isFetching: productsQuery.isFetching,
+          search: searchInput,
+          onSearchChange: setSearchInput,
+          onPageChange: setPage,
+          onPerPageChange: (next) => {
+            setPerPage(next);
+            setPage(1);
+          },
+        }}
         filterBar={
           <>
             <select
               aria-label="Filter by category"
               value={categoryFilter}
-              onChange={(e) => setCategoryFilter(e.target.value)}
+              onChange={(e) => {
+                setCategoryFilter(e.target.value);
+                setPage(1);
+              }}
               className="rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs"
             >
               <option value="">All Categories</option>
@@ -377,7 +414,10 @@ export function InventoryCrudPanel({
             <select
               aria-label="Filter by stock status"
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
+              onChange={(e) => {
+                setStatusFilter(e.target.value);
+                setPage(1);
+              }}
               className="rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs"
             >
               <option value="">All Statuses</option>
@@ -390,7 +430,10 @@ export function InventoryCrudPanel({
                 <input
                   type="checkbox"
                   checked={includeDeleted}
-                  onChange={(e) => setIncludeDeleted(e.target.checked)}
+                  onChange={(e) => {
+                    setIncludeDeleted(e.target.checked);
+                    setPage(1);
+                  }}
                   className="accent-[#15803D]"
                 />
                 Show Deleted (Trash)

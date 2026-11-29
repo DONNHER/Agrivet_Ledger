@@ -16,18 +16,35 @@ use Throwable;
 
 class ShareholdersController extends Controller
 {
-    public function index(): JsonResponse
+    public function index(Request $request): JsonResponse
     {
-        $profiles = Sql::all(<<<'SQL'
+        $hasPagination = $request->query->has('page') || $request->query->has('per_page');
+        $base = <<<'SQL'
             SELECT sp.*, u.email, u.name AS user_name
             FROM shareholder_profiles sp JOIN users u ON u.id = sp.user_id
-            ORDER BY sp.created_at DESC
-            SQL);
+            ORDER BY sp.created_at DESC, sp.id DESC
+            SQL;
+
+        $meta = null;
+        if ($hasPagination) {
+            $total = (int) (Sql::one('SELECT COUNT(*) AS count FROM shareholder_profiles')['count'] ?? 0);
+            $perPage = min(50, max(1, (int) $request->query('per_page', 10) ?: 10));
+            $page = max(1, (int) $request->query('page', 1));
+            $offset = ($page - 1) * $perPage;
+            $profiles = Sql::all($base.' LIMIT ? OFFSET ?', [$perPage, $offset]);
+            $meta = [
+                'page' => $page, 'per_page' => $perPage, 'total' => $total,
+                'total_pages' => max(1, (int) ceil($total / $perPage)), 'has_more' => $offset + count($profiles) < $total,
+            ];
+        } else {
+            $profiles = Sql::all($base);
+        }
+
         foreach ($profiles as &$profile) {
             $profile = [...$profile, ...$this->membershipDetails($profile['id'])];
         }
 
-        return Api::ok('Shareholders retrieved.', $profiles);
+        return Api::ok('Shareholders retrieved.', $profiles, $meta);
     }
 
     public function register(Request $request): JsonResponse

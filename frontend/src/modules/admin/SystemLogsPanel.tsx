@@ -1,8 +1,9 @@
 import { Fragment, useState } from 'react';
-import { useQuery } from '@tanstack/react-query';
+import { keepPreviousData, useQuery } from '@tanstack/react-query';
 import { Activity, AlertOctagon, ChevronDown, ChevronUp, Search } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
 import { formatDateTime } from '../../lib/productAssets';
+import { PaginationBar, type PaginationMeta } from '../../components/ui/PaginationBar';
 import { EmptyState, ErrorState, LoadingSkeleton, StatusLabel } from '../../components/ui/StateViews';
 
 interface ErrorLogRow {
@@ -40,17 +41,24 @@ export function ErrorLogsPanel() {
   const [search, setSearch] = useState('');
   const [source, setSource] = useState('');
   const [expandedId, setExpandedId] = useState<string | null>(null);
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(15);
 
   const query = useQuery({
-    queryKey: ['admin-error-logs', search, source],
+    queryKey: ['admin-error-logs', search, source, page, perPage],
+    placeholderData: keepPreviousData,
     queryFn: async () => {
-      const params = new URLSearchParams();
+      const params = new URLSearchParams({
+        page: String(page),
+        per_page: String(perPage),
+      });
       if (search.trim()) params.set('q', search.trim());
       if (source) params.set('source', source);
-      const qs = params.toString();
-      return (await apiRequest<ErrorLogRow[]>(`/admin/error-logs${qs ? `?${qs}` : ''}`)).data;
+      return apiRequest<ErrorLogRow[]>(`/admin/error-logs?${params.toString()}`);
     },
   });
+  const rows = query.data?.data || [];
+  const meta = (query.data?.meta as PaginationMeta | undefined) || {};
 
   return (
     <div className="overflow-hidden rounded-xl border border-[#E2E8E4] bg-white">
@@ -81,7 +89,10 @@ export function ErrorLogsPanel() {
           <input
             type="search"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
             placeholder="Search error message, exception, path, user..."
             className="w-full rounded-lg border border-[#CBD5E1] bg-white py-1.5 pl-8 pr-3 text-xs"
           />
@@ -89,7 +100,10 @@ export function ErrorLogsPanel() {
         <select
           aria-label="Filter by error source"
           value={source}
-          onChange={(e) => setSource(e.target.value)}
+          onChange={(e) => {
+            setSource(e.target.value);
+            setPage(1);
+          }}
           className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs"
         >
           <option value="">All Sources</option>
@@ -102,7 +116,7 @@ export function ErrorLogsPanel() {
         <div className="p-5"><LoadingSkeleton rows={4} /></div>
       ) : query.isError ? (
         <div className="p-5"><ErrorState message={(query.error as Error).message} onRetry={() => query.refetch()} /></div>
-      ) : (query.data || []).length === 0 ? (
+      ) : rows.length === 0 ? (
         <div className="p-5">
           <EmptyState title="No error logs recorded" description="System errors and stack traces will appear here when captured." />
         </div>
@@ -120,7 +134,7 @@ export function ErrorLogsPanel() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E2E8E4]">
-              {(query.data || []).map((row) => {
+              {rows.map((row) => {
                 const open = expandedId === row.id;
                 return (
                   <Fragment key={row.id}>
@@ -169,6 +183,20 @@ export function ErrorLogsPanel() {
               })}
             </tbody>
           </table>
+          <PaginationBar
+            page={page}
+            perPage={perPage}
+            total={meta.total ?? rows.length}
+            totalPages={meta.total_pages ?? 1}
+            itemCount={rows.length}
+            isFetching={query.isFetching}
+            pageSizes={[15, 25, 50]}
+            onPageChange={setPage}
+            onPerPageChange={(next) => {
+              setPerPage(next);
+              setPage(1);
+            }}
+          />
         </div>
       )}
     </div>
@@ -178,17 +206,24 @@ export function ErrorLogsPanel() {
 export function AccessLogsPanel() {
   const [search, setSearch] = useState('');
   const [moduleFilter, setModuleFilter] = useState('');
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(15);
 
   const query = useQuery({
-    queryKey: ['admin-access-logs', search, moduleFilter],
+    queryKey: ['admin-access-logs', search, moduleFilter, page, perPage],
+    placeholderData: keepPreviousData,
     queryFn: async () => {
-      const params = new URLSearchParams();
+      const params = new URLSearchParams({
+        page: String(page),
+        per_page: String(perPage),
+      });
       if (search.trim()) params.set('q', search.trim());
       if (moduleFilter) params.set('module', moduleFilter);
-      const qs = params.toString();
-      return (await apiRequest<AccessLogRow[]>(`/admin/access-logs${qs ? `?${qs}` : ''}`)).data;
+      return apiRequest<AccessLogRow[]>(`/admin/access-logs?${params.toString()}`);
     },
   });
+  const rows = query.data?.data || [];
+  const meta = (query.data?.meta as PaginationMeta | undefined) || {};
 
   return (
     <div className="overflow-hidden rounded-xl border border-[#E2E8E4] bg-white">
@@ -219,7 +254,10 @@ export function AccessLogsPanel() {
           <input
             type="search"
             value={search}
-            onChange={(e) => setSearch(e.target.value)}
+            onChange={(e) => {
+              setSearch(e.target.value);
+              setPage(1);
+            }}
             placeholder="Search user, module, feature, or path..."
             className="w-full rounded-lg border border-[#CBD5E1] bg-white py-1.5 pl-8 pr-3 text-xs"
           />
@@ -227,7 +265,10 @@ export function AccessLogsPanel() {
         <select
           aria-label="Filter by module"
           value={moduleFilter}
-          onChange={(e) => setModuleFilter(e.target.value)}
+          onChange={(e) => {
+            setModuleFilter(e.target.value);
+            setPage(1);
+          }}
           className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs"
         >
           <option value="">All Modules</option>
@@ -248,7 +289,7 @@ export function AccessLogsPanel() {
         <div className="p-5"><LoadingSkeleton rows={4} /></div>
       ) : query.isError ? (
         <div className="p-5"><ErrorState message={(query.error as Error).message} onRetry={() => query.refetch()} /></div>
-      ) : (query.data || []).length === 0 ? (
+      ) : rows.length === 0 ? (
         <div className="p-5">
           <EmptyState title="No access records yet" description="Page visits and API feature calls appear here automatically." />
         </div>
@@ -267,7 +308,7 @@ export function AccessLogsPanel() {
               </tr>
             </thead>
             <tbody className="divide-y divide-[#E2E8E4]">
-              {(query.data || []).map((row) => (
+              {rows.map((row) => (
                 <tr key={row.id} className="hover:bg-[#F7F9F8]">
                   <td className="px-4 py-2.5">
                     <div className="font-medium text-[#0F172A]">{row.user_name || 'Guest'}</div>
@@ -292,6 +333,20 @@ export function AccessLogsPanel() {
               ))}
             </tbody>
           </table>
+          <PaginationBar
+            page={page}
+            perPage={perPage}
+            total={meta.total ?? rows.length}
+            totalPages={meta.total_pages ?? 1}
+            itemCount={rows.length}
+            isFetching={query.isFetching}
+            pageSizes={[15, 25, 50]}
+            onPageChange={setPage}
+            onPerPageChange={(next) => {
+              setPerPage(next);
+              setPage(1);
+            }}
+          />
         </div>
       )}
     </div>

@@ -31,17 +31,53 @@ final class UserManagementController extends Controller
     public function index(Request $request): JsonResponse
     {
         $includeDeleted = $request->boolean('include_deleted');
-        $where = $includeDeleted ? '' : ' WHERE deleted_at IS NULL';
-        $rows = Sql::all(
-            "SELECT id, auth_user_id, name, email, phone, role, account_status, permissions_json, version, last_active_at, deleted_at, created_at, updated_at FROM users{$where} ORDER BY created_at DESC"
-        );
+        $clauses = [];
+        $bindings = [];
+        if (!$includeDeleted) {
+            $clauses[] = 'deleted_at IS NULL';
+        }
+        $role = trim((string) $request->query('role', ''));
+        if (in_array($role, ['admin', 'manager', 'cashier', 'shareholder'], true)) {
+            $clauses[] = 'role = ?';
+            $bindings[] = $role;
+        }
+        $status = trim((string) $request->query('status', ''));
+        if (in_array($status, ['active', 'disabled'], true)) {
+            $clauses[] = 'account_status = ?';
+            $bindings[] = $status;
+        }
+        $q = trim((string) $request->query('q', ''));
+        if ($q !== '') {
+            $like = '%'.mb_strtolower($q).'%';
+            $clauses[] = "(lower(name) LIKE ? OR lower(email) LIKE ? OR lower(coalesce(phone, '')) LIKE ?)";
+            array_push($bindings, $like, $like, $like);
+        }
+        $where = $clauses === [] ? '' : ' WHERE '.implode(' AND ', $clauses);
+        $hasPagination = $request->query->has('page') || $request->query->has('per_page');
+        $base = "SELECT id, auth_user_id, name, email, phone, role, account_status, permissions_json, version, last_active_at, deleted_at, created_at, updated_at FROM users{$where} ORDER BY created_at DESC, id DESC";
+
+        $meta = null;
+        if ($hasPagination) {
+            $total = (int) (Sql::one("SELECT COUNT(*) AS count FROM users{$where}", $bindings)['count'] ?? 0);
+            $perPage = min(100, max(1, (int) $request->query('per_page', 10) ?: 10));
+            $page = max(1, (int) $request->query('page', 1));
+            $offset = ($page - 1) * $perPage;
+            $rows = Sql::all($base.' LIMIT ? OFFSET ?', [...$bindings, $perPage, $offset]);
+            $meta = [
+                'page' => $page, 'per_page' => $perPage, 'total' => $total,
+                'total_pages' => max(1, (int) ceil($total / $perPage)), 'has_more' => $offset + count($rows) < $total,
+            ];
+        } else {
+            $rows = Sql::all($base, $bindings);
+        }
+
         foreach ($rows as &$row) {
             $row['permissions'] = json_decode((string) ($row['permissions_json'] ?? '[]'), true) ?: [];
             $row['version'] = (int) ($row['version'] ?? 1);
             unset($row['permissions_json']);
         }
 
-        return Api::ok('Users retrieved successfully.', $rows);
+        return Api::ok('Users retrieved successfully.', $rows, $meta);
     }
 
     public function store(Request $request): JsonResponse

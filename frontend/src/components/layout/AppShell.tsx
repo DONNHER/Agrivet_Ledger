@@ -135,10 +135,12 @@ export function AppShell({ children, activeWorkspace, loanAccess }: { children: 
   const [miniMenuId, setMiniMenuId] = useState<WorkspaceId | null>(null);
   const [expandedGroups, setExpandedGroups] = useState<Partial<Record<WorkspaceId, boolean>>>({});
   const [sidebarMode, setSidebarMode] = useState<'shop' | 'loan'>('shop');
+  const [adminMode, setAdminMode] = useState<'pos' | 'loan'>('pos');
   const sidebarContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
     setSidebarMode('shop');
+    setAdminMode('pos');
   }, [session?.user.id]);
 
   useEffect(() => {
@@ -182,12 +184,24 @@ export function AppShell({ children, activeWorkspace, loanAccess }: { children: 
       : activeWorkspace === 'shop' || activeWorkspace === 'orders'
       ? 'shop'
       : sidebarMode;
+  const effectiveAdminMode: 'pos' | 'loan' =
+    activeWorkspace === 'loans' || activeWorkspace === 'shareholders'
+      ? 'loan'
+      : activeWorkspace === 'pos' || activeWorkspace === 'shop' || activeWorkspace === 'orders' || activeWorkspace === 'inventory'
+      ? 'pos'
+      : adminMode;
   const allowedItems =
     user.role === 'shareholder'
       ? baseAllowedItems.filter((item) =>
           effectiveSidebarMode === 'shop'
             ? item.id === 'shop' || item.id === 'orders'
             : item.id === 'loans' || item.id === 'shareholders'
+        )
+      : user.role === 'admin' && !loanPortal
+      ? baseAllowedItems.filter((item) =>
+          effectiveAdminMode === 'pos'
+            ? item.id !== 'profile' && item.id !== 'loans' && item.id !== 'shareholders'
+            : item.id === 'dashboard' || item.id === 'shareholders' || item.id === 'loans' || item.id === 'reports' || item.id === 'settings'
         )
       : loanPortal
       ? baseAllowedItems.filter((item) => item.id === 'loans' || item.id === 'shareholders')
@@ -225,6 +239,19 @@ export function AppShell({ children, activeWorkspace, loanAccess }: { children: 
       setActiveWorkspace(loanAccess ? 'loans' : 'shareholders');
     } else if (nextMode === 'shop' && activeWorkspace !== 'shop' && activeWorkspace !== 'orders') {
       setActiveWorkspace('shop');
+    }
+  }
+
+  function handleAdminModeChange(nextMode: 'pos' | 'loan') {
+    setAdminMode(nextMode);
+    setMiniMenuId(null);
+    setMobileOpen(false);
+    if (nextMode === 'loan') {
+      if (activeWorkspace !== 'loans' && activeWorkspace !== 'shareholders' && activeWorkspace !== 'dashboard' && activeWorkspace !== 'reports' && activeWorkspace !== 'settings') {
+        setActiveWorkspace('loans');
+      }
+    } else if (activeWorkspace === 'loans' || activeWorkspace === 'shareholders') {
+      setActiveWorkspace('pos');
     }
   }
 
@@ -295,6 +322,43 @@ export function AppShell({ children, activeWorkspace, loanAccess }: { children: 
             </div>
           </div>
         </div>
+
+        {user.role === 'admin' && !loanPortal ? (
+          <div className="px-3 pt-1 pb-2">
+            <div
+              role="group"
+              aria-label="Switch admin workspace between POS and Loan"
+              className="grid grid-cols-2 gap-1 rounded-lg bg-black/20 p-1"
+            >
+              <button
+                type="button"
+                aria-pressed={effectiveAdminMode === 'pos'}
+                onClick={() => handleAdminModeChange('pos')}
+                className={`flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  effectiveAdminMode === 'pos'
+                    ? 'bg-white text-[#14532D]'
+                    : 'text-emerald-100/85 hover:text-white'
+                }`}
+              >
+                <ShoppingCart className="h-3.5 w-3.5 shrink-0" />
+                <span>POS</span>
+              </button>
+              <button
+                type="button"
+                aria-pressed={effectiveAdminMode === 'loan'}
+                onClick={() => handleAdminModeChange('loan')}
+                className={`flex items-center justify-center gap-1.5 rounded-md px-2 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                  effectiveAdminMode === 'loan'
+                    ? 'bg-white text-[#14532D]'
+                    : 'text-emerald-100/85 hover:text-white'
+                }`}
+              >
+                <Landmark className="h-3.5 w-3.5 shrink-0" />
+                <span>{t('Loan')}</span>
+              </button>
+            </div>
+          </div>
+        ) : null}
 
         {user.role === 'shareholder' ? (
           <div className="px-3 pt-1 pb-2">
@@ -480,6 +544,43 @@ export function AppShell({ children, activeWorkspace, loanAccess }: { children: 
       </div>
 
       <div className="flex flex-1 min-h-0 w-full flex-col items-center overflow-y-auto py-3">
+        {user.role === 'admin' && !loanPortal ? (
+          <div
+            role="group"
+            aria-label="Switch admin workspace between POS and Loan"
+            className="mb-3 flex shrink-0 flex-col gap-1 rounded-lg bg-black/20 p-1"
+          >
+            <button
+              type="button"
+              aria-label="POS mode"
+              title="POS & Store"
+              aria-pressed={effectiveAdminMode === 'pos'}
+              onClick={() => handleAdminModeChange('pos')}
+              className={`flex h-8 w-8 items-center justify-center rounded-md transition-colors ${
+                effectiveAdminMode === 'pos'
+                  ? 'bg-white text-[#14532D]'
+                  : 'text-emerald-100/85 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              <ShoppingCart className="h-4 w-4" />
+            </button>
+            <button
+              type="button"
+              aria-label={t('Loan mode')}
+              title={t('Loan')}
+              aria-pressed={effectiveAdminMode === 'loan'}
+              onClick={() => handleAdminModeChange('loan')}
+              className={`flex h-8 w-8 items-center justify-center rounded-md transition-colors ${
+                effectiveAdminMode === 'loan'
+                  ? 'bg-white text-[#14532D]'
+                  : 'text-emerald-100/85 hover:bg-white/10 hover:text-white'
+              }`}
+            >
+              <Landmark className="h-4 w-4" />
+            </button>
+          </div>
+        ) : null}
+
         {user.role === 'shareholder' ? (
           <div
             role="group"

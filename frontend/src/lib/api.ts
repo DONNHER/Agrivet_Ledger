@@ -1,4 +1,11 @@
 import type { ApiResponse } from '../types/domain';
+import {
+  clearFrontendApiCache,
+  getCachedApiResponse,
+  getInFlightApiRequest,
+  setCachedApiResponse,
+  setInFlightApiRequest,
+} from './frontendCache';
 
 export class ApiError extends Error {
   status: number;
@@ -28,6 +35,9 @@ export function getStoredToken(): string | null {
 }
 
 export function setStoredToken(token: string | null, remember = true): void {
+  if (currentToken !== token) {
+    clearFrontendApiCache();
+  }
   currentToken = token;
   try {
     sessionStorage.removeItem(TOKEN_STORAGE_KEY);
@@ -46,6 +56,16 @@ export async function apiRequest<T>(
   options: RequestInit = {}
 ): Promise<ApiResponse<T>> {
   const token = getStoredToken();
+  const method = (options.method || 'GET').toUpperCase();
+  const isGet = method === 'GET' && !options.signal;
+
+  if (isGet) {
+    const cached = getCachedApiResponse<T>(path, token);
+    if (cached) return cached;
+    const pending = getInFlightApiRequest<T>(path, token);
+    if (pending) return pending;
+  }
+
   const headers = new Headers(options.headers || {});
   if (!headers.has('Content-Type') && typeof options.body === 'string') {
     headers.set('Content-Type', 'application/json');
@@ -54,26 +74,40 @@ export async function apiRequest<T>(
     headers.set('Authorization', `Bearer ${token}`);
   }
 
-  const res = await fetch(`/api/v1${path}`, {
-    ...options,
-    headers,
-  });
+  const exec = (async (): Promise<ApiResponse<T>> => {
+    const res = await fetch(`/api/v1${path}`, {
+      ...options,
+      headers,
+    });
 
-  let body: ApiResponse<T>;
-  try {
-    body = (await res.json()) as ApiResponse<T>;
-  } catch {
-    throw new ApiError('Server returned an unreadable response.', res.status);
+    let body: ApiResponse<T>;
+    try {
+      body = (await res.json()) as ApiResponse<T>;
+    } catch {
+      throw new ApiError('Server returned an unreadable response.', res.status);
+    }
+
+    if (!res.ok || !body.success) {
+      throw new ApiError(
+        body.message || `Request failed (${res.status})`,
+        res.status,
+        body.errors,
+        body.data
+      );
+    }
+
+    if (method === 'GET') {
+      setCachedApiResponse(path, token, body);
+    } else {
+      clearFrontendApiCache();
+    }
+
+    return body;
+  })();
+
+  if (isGet) {
+    setInFlightApiRequest(path, token, exec);
   }
 
-  if (!res.ok || !body.success) {
-    throw new ApiError(
-      body.message || `Request failed (${res.status})`,
-      res.status,
-      body.errors,
-      body.data
-    );
-  }
-
-  return body;
+  return exec;
 }

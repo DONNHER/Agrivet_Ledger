@@ -1,5 +1,5 @@
 import { Fragment, useEffect, useState, type FormEvent } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   AlertTriangle,
   ChevronDown,
@@ -27,6 +27,7 @@ import type {
   SyncConflictRecord,
 } from '../../types/domain';
 import { ConfirmDialog, type ConfirmDetailRow } from '../../components/ui/ConfirmDialog';
+import { PaginationBar, type PaginationMeta } from '../../components/ui/PaginationBar';
 import { EmptyState, ErrorState, LoadingSkeleton, StatusLabel } from '../../components/ui/StateViews';
 import { EmailMfaSettings } from './EmailMfaSettings';
 import { SiteSettingsPanel } from './SiteSettingsPanel';
@@ -139,18 +140,28 @@ export function SettingsView() {
       ).data,
   });
 
+  const [auditPage, setAuditPage] = useState(1);
+  const [auditPerPage, setAuditPerPage] = useState(15);
+
   const auditQuery = useQuery({
-    queryKey: ['admin-audit-logs', auditSearch, auditActionFilter, auditScope, auditAfter, auditBefore],
+    queryKey: ['admin-audit-logs', auditSearch, auditActionFilter, auditScope, auditAfter, auditBefore, auditPage, auditPerPage],
     enabled: isAdmin && tab === 'audit',
+    placeholderData: keepPreviousData,
     queryFn: async () => {
-      const qs = new URLSearchParams({ scope: auditScope });
+      const qs = new URLSearchParams({
+        scope: auditScope,
+        page: String(auditPage),
+        per_page: String(auditPerPage),
+      });
       if (auditSearch.trim()) qs.set('q', auditSearch.trim());
       if (auditActionFilter.trim()) qs.set('action', auditActionFilter.trim());
       if (auditAfter) qs.set('after', auditAfter);
       if (auditBefore) qs.set('before', auditBefore);
-      return (await apiRequest<AuditLog[]>(`/admin/audit-logs?${qs}`)).data;
+      return apiRequest<AuditLog[]>(`/admin/audit-logs?${qs}`);
     },
   });
+  const auditRows = auditQuery.data?.data || [];
+  const auditMeta = (auditQuery.data?.meta as PaginationMeta | undefined) || {};
 
   const governanceQuery = useQuery({
     queryKey: ['admin-governance'],
@@ -223,7 +234,7 @@ export function SettingsView() {
   }
 
   async function handleExportAudit(format: 'csv' | 'pdf' | 'xlsx' | 'json') {
-    const rows = auditQuery.data || [];
+    const rows = auditRows;
     if (rows.length === 0) return;
     const filename =
       format === 'json'
@@ -570,14 +581,14 @@ export function SettingsView() {
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <button type="button" onClick={() => void handleExportAudit('xlsx')} disabled={!auditQuery.data?.length}
+                  <button type="button" onClick={() => void handleExportAudit('xlsx')} disabled={auditRows.length === 0}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-medium text-[#0F172A] hover:border-[#15803D] disabled:opacity-50">
                     <FileSpreadsheet className="h-3.5 w-3.5 text-[#15803D]" aria-hidden="true" /> Export Excel
                   </button>
                   <button
                     type="button"
                     onClick={() => void handleExportAudit('csv')}
-                    disabled={!auditQuery.data || auditQuery.data.length === 0}
+                    disabled={auditRows.length === 0}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-medium text-[#0F172A] hover:border-[#15803D] disabled:opacity-50"
                   >
                     <FileSpreadsheet className="h-3.5 w-3.5 text-[#15803D]" />
@@ -586,7 +597,7 @@ export function SettingsView() {
                   <button
                     type="button"
                     onClick={() => void handleExportAudit('json')}
-                    disabled={!auditQuery.data || auditQuery.data.length === 0}
+                    disabled={auditRows.length === 0}
                     className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-medium text-[#0F172A] hover:border-[#15803D] disabled:opacity-50"
                   >
                     Export JSON
@@ -594,7 +605,7 @@ export function SettingsView() {
                   <button
                     type="button"
                     onClick={() => void handleExportAudit('pdf')}
-                    disabled={!auditQuery.data || auditQuery.data.length === 0}
+                    disabled={auditRows.length === 0}
                     className="inline-flex items-center gap-1.5 rounded-lg bg-[#15803D] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#166534] disabled:opacity-50"
                   >
                     <Download className="h-3.5 w-3.5" />
@@ -610,7 +621,10 @@ export function SettingsView() {
                     type="search"
                     aria-label="Search audit logs"
                     value={auditSearch}
-                    onChange={(e) => setAuditSearch(e.target.value)}
+                    onChange={(e) => {
+                      setAuditSearch(e.target.value);
+                      setAuditPage(1);
+                    }}
                     placeholder="Search actor, action, entity type, or ID..."
                     className="w-full rounded-lg border border-[#CBD5E1] bg-white py-1.5 pl-8 pr-3 text-xs"
                   />
@@ -619,7 +633,10 @@ export function SettingsView() {
                   <select
                     aria-label="Filter by audit event prefix"
                     value={auditActionFilter}
-                    onChange={(e) => setAuditActionFilter(e.target.value)}
+                    onChange={(e) => {
+                      setAuditActionFilter(e.target.value);
+                      setAuditPage(1);
+                    }}
                     className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs text-[#0F172A]"
                   >
                     <option value="">All Event Categories</option>
@@ -637,13 +654,13 @@ export function SettingsView() {
                 </div>
                 <label className="grid gap-1 text-xs font-medium text-[#475569]">
                   Date from (UTC)
-                  <input type="date" value={auditAfter} max={auditBefore || undefined} onChange={(event) => setAuditAfter(event.target.value)} className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-[#0F172A]" />
+                  <input type="date" value={auditAfter} max={auditBefore || undefined} onChange={(event) => { setAuditAfter(event.target.value); setAuditPage(1); }} className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-[#0F172A]" />
                 </label>
                 <label className="grid gap-1 text-xs font-medium text-[#475569]">
                   Date to (UTC)
-                  <input type="date" value={auditBefore} min={auditAfter || undefined} onChange={(event) => setAuditBefore(event.target.value)} className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-[#0F172A]" />
+                  <input type="date" value={auditBefore} min={auditAfter || undefined} onChange={(event) => { setAuditBefore(event.target.value); setAuditPage(1); }} className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-[#0F172A]" />
                 </label>
-                <select aria-label="Audit archive" value={auditScope} onChange={(event) => setAuditScope(event.target.value)} className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs text-[#0F172A]">
+                <select aria-label="Audit archive" value={auditScope} onChange={(event) => { setAuditScope(event.target.value); setAuditPage(1); }} className="w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs text-[#0F172A]">
                   <option value="active">Current records</option>
                   <option value="archived">Archived records</option>
                   <option value="all">All records</option>
@@ -661,7 +678,7 @@ export function SettingsView() {
                     onRetry={() => auditQuery.refetch()}
                   />
                 </div>
-              ) : (auditQuery.data || []).length === 0 ? (
+              ) : auditRows.length === 0 ? (
                 <div className="p-5">
                   <EmptyState
                     title="No matching audit records"
@@ -681,7 +698,7 @@ export function SettingsView() {
                       </tr>
                     </thead>
                     <tbody className="divide-y divide-[#E2E8E4]">
-                      {(auditQuery.data || []).map((log) => {
+                      {auditRows.map((log) => {
                         const isExpanded = expandedAuditId === log.id;
                         const isSuspicious =
                           log.action.includes('suspicious') ||
@@ -743,6 +760,20 @@ export function SettingsView() {
                       })}
                     </tbody>
                   </table>
+                  <PaginationBar
+                    page={auditPage}
+                    perPage={auditPerPage}
+                    total={auditMeta.total ?? auditRows.length}
+                    totalPages={auditMeta.total_pages ?? 1}
+                    itemCount={auditRows.length}
+                    isFetching={auditQuery.isFetching}
+                    pageSizes={[15, 25, 50]}
+                    onPageChange={setAuditPage}
+                    onPerPageChange={(next) => {
+                      setAuditPerPage(next);
+                      setAuditPage(1);
+                    }}
+                  />
                 </div>
               )}
             </div>

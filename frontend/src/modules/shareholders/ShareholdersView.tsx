@@ -1,5 +1,5 @@
 import { useRef, useState, type FormEvent } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { Check, Download, FileCheck2, ShieldCheck, Upload, Wallet, X } from 'lucide-react';
 import { apiRequest, ApiError } from '../../lib/api';
 import { formatDateTime, formatPHP } from '../../lib/productAssets';
@@ -13,6 +13,7 @@ import type {
   ShareholderProfile,
 } from '../../types/domain';
 import { ConfirmDialog, type ConfirmDetailRow } from '../../components/ui/ConfirmDialog';
+import { PaginationBar, type PaginationMeta } from '../../components/ui/PaginationBar';
 import { EmptyState, ErrorState, LoadingSkeleton, StatusLabel } from '../../components/ui/StateViews';
 import { membershipQuery } from './membershipQuery';
 
@@ -65,10 +66,15 @@ export function ShareholdersView() {
 
   const meQuery = useQuery(membershipQuery(role === 'shareholder' ? user?.id : undefined));
 
+  const [dirPage, setDirPage] = useState(1);
+  const [dirPerPage, setDirPerPage] = useState(10);
+
   const directoryQuery = useQuery({
-    queryKey: ['shareholders-directory'],
+    queryKey: ['shareholders-directory', dirPage, dirPerPage],
     enabled: isStaff,
-    queryFn: async () => (await apiRequest<DirectoryShareholder[]>('/shareholders')).data,
+    placeholderData: keepPreviousData,
+    queryFn: async () =>
+      apiRequest<DirectoryShareholder[]>(`/shareholders?page=${dirPage}&per_page=${dirPerPage}`),
   });
 
   const uploadDocMutation = useMutation({
@@ -297,7 +303,8 @@ export function ShareholdersView() {
       );
     }
 
-    const list = directoryQuery.data || [];
+    const list = directoryQuery.data?.data || [];
+    const dirMeta = (directoryQuery.data?.meta as PaginationMeta | undefined) || {};
     const activeMember = list.find((m) => m.id === selectedShId) || list[0] || null;
     const memberApproved = activeMember?.verification_status === 'approved';
     const landPaperApproved = activeMember?.documents.some((doc) => isLandPaper(doc.document_type) && doc.has_file && doc.review_status === 'approved');
@@ -338,7 +345,7 @@ export function ShareholdersView() {
           <div className="rounded-xl border border-[#E2E8E4] bg-white lg:col-span-5">
             <div className="border-b border-[#E2E8E4] px-5 py-4">
               <h2 className="font-display text-base font-semibold text-[#0F172A]">
-                Shareholder Members ({list.length})
+                Shareholder Members ({dirMeta.total ?? list.length})
               </h2>
               <p className="text-xs text-[#64748B]">
                 Select a member to review land papers, approve membership, or record share capital.
@@ -384,6 +391,19 @@ export function ShareholdersView() {
                 );
               })}
             </div>
+            <PaginationBar
+              page={dirPage}
+              perPage={dirPerPage}
+              total={dirMeta.total ?? list.length}
+              totalPages={dirMeta.total_pages ?? 1}
+              itemCount={list.length}
+              isFetching={directoryQuery.isFetching}
+              onPageChange={setDirPage}
+              onPerPageChange={(next) => {
+                setDirPerPage(next);
+                setDirPage(1);
+              }}
+            />
           </div>
 
           {/* Selected Member Verification & Capital Detail */}

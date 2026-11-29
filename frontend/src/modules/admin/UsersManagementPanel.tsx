@@ -1,5 +1,5 @@
-import { useRef, useState, type FormEvent } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import * as XLSX from 'xlsx';
 import {
   Activity,
@@ -93,10 +93,33 @@ export function UsersManagementPanel() {
     editorMode === 'create'
   );
 
+  const [searchInput, setSearchInput] = useState('');
+  const [debouncedSearch, setDebouncedSearch] = useState('');
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(10);
+
+  useEffect(() => {
+    const t = setTimeout(() => {
+      setDebouncedSearch(searchInput.trim());
+      setPage(1);
+    }, 220);
+    return () => clearTimeout(t);
+  }, [searchInput]);
+
   const usersQuery = useQuery({
-    queryKey: ['admin-users', includeDeleted],
-    queryFn: async () =>
-      (await apiRequest<User[]>(`/users${includeDeleted ? '?include_deleted=1' : ''}`)).data,
+    queryKey: ['admin-users', includeDeleted, roleFilter, statusFilter, debouncedSearch, page, perPage],
+    placeholderData: keepPreviousData,
+    queryFn: async () => {
+      const params = new URLSearchParams({
+        page: String(page),
+        per_page: String(perPage),
+      });
+      if (includeDeleted) params.set('include_deleted', '1');
+      if (roleFilter) params.set('role', roleFilter);
+      if (statusFilter) params.set('status', statusFilter);
+      if (debouncedSearch) params.set('q', debouncedSearch);
+      return apiRequest<User[]>(`/users?${params.toString()}`);
+    },
   });
 
   const analyticsQuery = useQuery({
@@ -317,11 +340,8 @@ export function UsersManagementPanel() {
     return <ErrorState message={(usersQuery.error as Error).message} onRetry={() => usersQuery.refetch()} />;
   }
 
-  const filteredUsers = (usersQuery.data || []).filter((u) => {
-    if (roleFilter && u.role !== roleFilter) return false;
-    if (statusFilter && u.account_status !== statusFilter) return false;
-    return true;
-  });
+  const filteredUsers = usersQuery.data?.data || [];
+  const usersMeta = (usersQuery.data?.meta as { total?: number; total_pages?: number } | undefined) || {};
 
   const columns: TableColumn<User>[] = [
     {
@@ -446,6 +466,20 @@ export function UsersManagementPanel() {
         columns={columns}
         exportFilename="argivit-users"
         rowClassName={(u) => (u.deleted_at ? 'bg-red-50/40' : 'hover:bg-[#F7F9F8]')}
+        serverPagination={{
+          page,
+          perPage,
+          total: usersMeta.total ?? filteredUsers.length,
+          totalPages: usersMeta.total_pages ?? 1,
+          isFetching: usersQuery.isFetching,
+          search: searchInput,
+          onSearchChange: setSearchInput,
+          onPageChange: setPage,
+          onPerPageChange: (next) => {
+            setPerPage(next);
+            setPage(1);
+          },
+        }}
         headerActions={
           <>
             <button
@@ -469,7 +503,10 @@ export function UsersManagementPanel() {
             <select
               aria-label="Filter by role"
               value={roleFilter}
-              onChange={(e) => setRoleFilter(e.target.value)}
+              onChange={(e) => {
+                setRoleFilter(e.target.value);
+                setPage(1);
+              }}
               className="rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs"
             >
               <option value="">All Roles</option>
@@ -481,7 +518,10 @@ export function UsersManagementPanel() {
             <select
               aria-label="Filter by status"
               value={statusFilter}
-              onChange={(e) => setStatusFilter(e.target.value)}
+              onChange={(e) => {
+                setStatusFilter(e.target.value);
+                setPage(1);
+              }}
               className="rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs"
             >
               <option value="">All Statuses</option>
@@ -594,8 +634,8 @@ export function UsersManagementPanel() {
       ) : null}
 
       {/* Security Devices Panel */}
-      {usersQuery.data
-        ?.filter((u) => u.id === securityUserId)
+      {filteredUsers
+        .filter((u) => u.id === securityUserId)
         .map((u) => (
           <UserSecurityPanel key={u.id} user={u} onClose={() => setSecurityUserId(null)} />
         ))}

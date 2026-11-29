@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ArrowRight, QrCode, XCircle } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
 import { formatDateTime, formatPHP } from '../../lib/productAssets';
@@ -7,6 +7,7 @@ import { canAccessWorkspace, useAppStore } from '../../stores/app-store';
 import { usePosStore } from '../../stores/pos-store';
 import type { Order } from '../../types/domain';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
+import { PaginationBar, type PaginationMeta } from '../../components/ui/PaginationBar';
 import { EmptyState, ErrorState, LoadingSkeleton, StatusLabel } from '../../components/ui/StateViews';
 
 export function OrdersView() {
@@ -19,12 +20,20 @@ export function OrdersView() {
 
   const isStaff = session?.user.role !== 'shareholder';
   const [confirmCancelOrder, setConfirmCancelOrder] = useState<Order | null>(null);
+  const [page, setPage] = useState(1);
+  const [perPage, setPerPage] = useState(10);
 
   const ordersQuery = useQuery({
-    queryKey: ['orders', isStaff ? 'all' : 'me'],
+    queryKey: ['orders', isStaff ? 'all' : 'me', filter, page, perPage],
+    placeholderData: keepPreviousData,
     queryFn: async () => {
       const endpoint = isStaff ? '/orders' : '/orders/me';
-      return (await apiRequest<Order[]>(endpoint)).data;
+      const params = new URLSearchParams({
+        page: String(page),
+        per_page: String(perPage),
+      });
+      if (filter !== 'all') params.set('status', filter);
+      return apiRequest<Order[]>(`${endpoint}?${params.toString()}`);
     },
   });
 
@@ -50,8 +59,9 @@ export function OrdersView() {
     );
   }
 
-  const orders = ordersQuery.data || [];
-  const filtered = filter === 'all' ? orders : orders.filter((o) => o.status === filter);
+  const orders = ordersQuery.data?.data || [];
+  const orderMeta = (ordersQuery.data?.meta as PaginationMeta | undefined) || {};
+  const filtered = orders;
 
   return (
     <div className="space-y-5">
@@ -70,7 +80,10 @@ export function OrdersView() {
             <button
               key={status}
               type="button"
-              onClick={() => setFilter(status)}
+              onClick={() => {
+                setFilter(status);
+                setPage(1);
+              }}
               className={`rounded-md px-3 py-1.5 text-xs font-medium capitalize transition-colors whitespace-nowrap ${
                 filter === status
                   ? 'bg-[#15803D] text-white'
@@ -171,6 +184,21 @@ export function OrdersView() {
               ) : null}
             </div>
           ))}
+          <div className="overflow-hidden rounded-xl border border-[#E2E8E4]">
+            <PaginationBar
+              page={page}
+              perPage={perPage}
+              total={orderMeta.total ?? filtered.length}
+              totalPages={orderMeta.total_pages ?? 1}
+              itemCount={filtered.length}
+              isFetching={ordersQuery.isFetching}
+              onPageChange={setPage}
+              onPerPageChange={(next) => {
+                setPerPage(next);
+                setPage(1);
+              }}
+            />
+          </div>
         </div>
       )}
 

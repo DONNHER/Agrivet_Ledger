@@ -380,14 +380,29 @@ final class IdentityController extends Controller
         if (isset($input['before'])) {
             $query->where('created_at', '<', \Carbon\CarbonImmutable::parse($input['before'], 'UTC')->addDay()->toDateString());
         }
-        $entries = $query->orderByDesc('created_at')->orderByDesc('id')->limit(200)->get()->map(static function (object $row): object {
+        $hasPagination = $request->query->has('page') || $request->query->has('per_page');
+        $meta = null;
+        if ($hasPagination) {
+            $total = (int) (clone $query)->count();
+            $perPage = min(100, max(1, (int) $request->query('per_page', 15) ?: 15));
+            $page = max(1, (int) $request->query('page', 1));
+            $offset = ($page - 1) * $perPage;
+            $rawRows = $query->orderByDesc('created_at')->orderByDesc('id')->offset($offset)->limit($perPage)->get();
+            $meta = [
+                'page' => $page, 'per_page' => $perPage, 'total' => $total,
+                'total_pages' => max(1, (int) ceil($total / $perPage)), 'has_more' => $offset + $rawRows->count() < $total,
+            ];
+        } else {
+            $rawRows = $query->orderByDesc('created_at')->orderByDesc('id')->limit(200)->get();
+        }
+        $entries = $rawRows->map(static function (object $row): object {
             $row->metadata = json_decode($row->metadata_json) ?? (object) [];
             unset($row->metadata_json);
 
             return $row;
         });
 
-        return Api::ok('Audit logs retrieved.', $entries);
+        return Api::ok('Audit logs retrieved.', $entries, $meta);
     }
 
     public function settings(): JsonResponse

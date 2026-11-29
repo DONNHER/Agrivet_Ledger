@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
-import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CheckCircle2,
   Minus,
@@ -43,6 +43,7 @@ import {
   ThermalReceipt80mmSheet,
   ThermalReceiptModal,
 } from '../../components/pos/ThermalReceipt80mm';
+import { PaginationBar, type PaginationMeta } from '../../components/ui/PaginationBar';
 import { ConfirmDialog, type ConfirmDetailRow } from '../../components/ui/ConfirmDialog';
 import { EmptyState, ErrorState, LoadingSkeleton, StatusLabel } from '../../components/ui/StateViews';
 
@@ -179,10 +180,15 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
     },
   });
 
+  const [salesPage, setSalesPage] = useState(1);
+  const [salesPerPage, setSalesPerPage] = useState(10);
+
   const salesQuery = useQuery({
-    queryKey: ['pos-sales'],
+    queryKey: ['pos-sales', salesPage, salesPerPage],
     enabled: !offlineMode && tab === 'sales',
-    queryFn: async () => (await apiRequest<Sale[]>('/pos/sales')).data,
+    placeholderData: keepPreviousData,
+    queryFn: async () =>
+      apiRequest<Sale[]>(`/pos/sales?page=${salesPage}&per_page=${salesPerPage}`),
   });
 
   const updateHardwareSettings = useCallback((patch: Partial<PosHardwareSettings>) => {
@@ -1244,7 +1250,7 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E2E8E4]">
-                  {(salesQuery.data || []).map((sale) => (
+                  {(salesQuery.data?.data || []).map((sale) => (
                     <tr key={sale.id} className="hover:bg-[#F7F9F8]/60">
                       <td className="px-5 py-3 font-mono text-xs font-semibold text-[#0F172A]">
                         {sale.sale_number}
@@ -1297,6 +1303,19 @@ export function PosTerminalView({ isSyncing, syncMessage }: PosTerminalViewProps
                   ))}
                 </tbody>
               </table>
+              <PaginationBar
+                page={salesPage}
+                perPage={salesPerPage}
+                total={((salesQuery.data?.meta as PaginationMeta | undefined)?.total) ?? (salesQuery.data?.data?.length || 0)}
+                totalPages={((salesQuery.data?.meta as PaginationMeta | undefined)?.total_pages) ?? 1}
+                itemCount={salesQuery.data?.data?.length || 0}
+                isFetching={salesQuery.isFetching}
+                onPageChange={setSalesPage}
+                onPerPageChange={(next) => {
+                  setSalesPerPage(next);
+                  setSalesPage(1);
+                }}
+              />
             </div>
           )}
 

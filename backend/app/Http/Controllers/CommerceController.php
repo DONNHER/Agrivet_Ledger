@@ -146,18 +146,61 @@ final class CommerceController
         $actor = Api::actor($request);
         $shareholder = Sql::one('SELECT id FROM shareholder_profiles WHERE user_id = ?', [$actor['id']]);
         if ($shareholder === null) {
-            return Api::ok('No shareholder orders.', []);
+            return Api::ok('No shareholder orders.', [], ['page' => 1, 'per_page' => 10, 'total' => 0, 'total_pages' => 1, 'has_more' => false]);
         }
-        $orders = Sql::all('SELECT * FROM orders WHERE shareholder_id = ? ORDER BY created_at DESC', [$shareholder['id']]);
+        $status = trim((string) $request->query('status', ''));
+        $clauses = ['shareholder_id = ?'];
+        $bindings = [$shareholder['id']];
+        if (in_array($status, ['confirmed', 'fulfilled', 'cancelled', 'pending'], true)) {
+            $clauses[] = 'status = ?';
+            $bindings[] = $status;
+        }
+        $where = ' WHERE '.implode(' AND ', $clauses);
+        $hasPagination = $request->query->has('page') || $request->query->has('per_page');
+        if (!$hasPagination) {
+            $orders = Sql::all('SELECT * FROM orders'.$where.' ORDER BY created_at DESC', $bindings);
 
-        return Api::ok('Shareholder orders retrieved.', array_map([$this, 'withOrderItems'], $orders));
+            return Api::ok('Shareholder orders retrieved.', array_map([$this, 'withOrderItems'], $orders));
+        }
+
+        $total = (int) (Sql::one('SELECT COUNT(*) AS count FROM orders'.$where, $bindings)['count'] ?? 0);
+        $perPage = min(50, max(1, (int) $request->query('per_page', 10) ?: 10));
+        $page = max(1, (int) $request->query('page', 1));
+        $offset = ($page - 1) * $perPage;
+        $orders = Sql::all('SELECT * FROM orders'.$where.' ORDER BY created_at DESC LIMIT ? OFFSET ?', [...$bindings, $perPage, $offset]);
+
+        return Api::ok('Shareholder orders retrieved.', array_map([$this, 'withOrderItems'], $orders), [
+            'page' => $page, 'per_page' => $perPage, 'total' => $total,
+            'total_pages' => max(1, (int) ceil($total / $perPage)), 'has_more' => $offset + count($orders) < $total,
+        ]);
     }
 
-    public function orders(): JsonResponse
+    public function orders(Request $request): JsonResponse
     {
-        $orders = Sql::all(self::ORDER_SELECT.' ORDER BY o.created_at DESC');
+        $status = trim((string) $request->query('status', ''));
+        $where = '';
+        $bindings = [];
+        if (in_array($status, ['confirmed', 'fulfilled', 'cancelled', 'pending'], true)) {
+            $where = ' WHERE o.status = ?';
+            $bindings[] = $status;
+        }
+        $hasPagination = $request->query->has('page') || $request->query->has('per_page');
+        if (!$hasPagination) {
+            $orders = Sql::all(self::ORDER_SELECT.$where.' ORDER BY o.created_at DESC', $bindings);
 
-        return Api::ok('All cooperative pre-orders retrieved.', array_map([$this, 'withOrderItems'], $orders));
+            return Api::ok('All cooperative pre-orders retrieved.', array_map([$this, 'withOrderItems'], $orders));
+        }
+
+        $total = (int) (Sql::one('SELECT COUNT(*) AS count FROM orders o'.$where, $bindings)['count'] ?? 0);
+        $perPage = min(50, max(1, (int) $request->query('per_page', 10) ?: 10));
+        $page = max(1, (int) $request->query('page', 1));
+        $offset = ($page - 1) * $perPage;
+        $orders = Sql::all(self::ORDER_SELECT.$where.' ORDER BY o.created_at DESC LIMIT ? OFFSET ?', [...$bindings, $perPage, $offset]);
+
+        return Api::ok('All cooperative pre-orders retrieved.', array_map([$this, 'withOrderItems'], $orders), [
+            'page' => $page, 'per_page' => $perPage, 'total' => $total,
+            'total_pages' => max(1, (int) ceil($total / $perPage)), 'has_more' => $offset + count($orders) < $total,
+        ]);
     }
 
     public function showOrder(Request $request, string $id): JsonResponse
@@ -317,14 +360,26 @@ final class CommerceController
         }, 3);
     }
 
-    public function sales(): JsonResponse
+    public function sales(Request $request): JsonResponse
     {
-        $sales = Sql::all('
-            SELECT s.*, u.name AS cashier_name FROM sales s JOIN users u ON u.id = s.cashier_id
-            ORDER BY s.created_at DESC LIMIT 40
-        ');
+        $hasPagination = $request->query->has('page') || $request->query->has('per_page');
+        $base = 'SELECT s.*, u.name AS cashier_name FROM sales s JOIN users u ON u.id = s.cashier_id ORDER BY s.created_at DESC, s.id DESC';
+        if (!$hasPagination) {
+            $sales = Sql::all($base.' LIMIT 40');
 
-        return Api::ok('Sales retrieved.', array_map([Sales::class, 'withItems'], $sales));
+            return Api::ok('Sales retrieved.', array_map([Sales::class, 'withItems'], $sales));
+        }
+
+        $total = (int) (Sql::one('SELECT COUNT(*) AS count FROM sales')['count'] ?? 0);
+        $perPage = min(100, max(1, (int) $request->query('per_page', 10) ?: 10));
+        $page = max(1, (int) $request->query('page', 1));
+        $offset = ($page - 1) * $perPage;
+        $sales = Sql::all($base.' LIMIT ? OFFSET ?', [$perPage, $offset]);
+
+        return Api::ok('Sales retrieved.', array_map([Sales::class, 'withItems'], $sales), [
+            'page' => $page, 'per_page' => $perPage, 'total' => $total,
+            'total_pages' => max(1, (int) ceil($total / $perPage)), 'has_more' => $offset + count($sales) < $total,
+        ]);
     }
 
     public function returnSale(Request $request): JsonResponse
