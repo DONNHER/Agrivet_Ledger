@@ -22,6 +22,14 @@ Route::middleware('argivit.auth')->group(function (): void {
         Route::get('/pos/sales', [CommerceController::class, 'sales']);
         Route::get('/pos/returns', [CommerceController::class, 'returns']);
         Route::post('/pos/returns', [CommerceController::class, 'returnSale']);
+        Route::post('/pos/returns/approvals', [CommerceController::class, 'createReturnApproval']);
+        Route::get('/pos/returns/approvals/pending', [CommerceController::class, 'pendingReturnApprovals'])
+            ->middleware('argivit.role:admin');
+        Route::get('/pos/returns/approvals/{id}', [CommerceController::class, 'showReturnApproval']);
+        Route::post('/pos/returns/approvals/{id}/verify', [CommerceController::class, 'verifyReturnApproval']);
+        Route::post('/pos/returns/approvals/{id}/reject', [CommerceController::class, 'rejectReturnApproval'])
+            ->middleware('argivit.role:admin');
+        Route::post('/pos/returns/approvals/{id}/cancel', [CommerceController::class, 'cancelReturnApproval']);
 
         Route::post('/sync/batches', [SyncController::class, 'createBatch']);
         Route::get('/sync/batches/{id}', [SyncController::class, 'showBatch']);

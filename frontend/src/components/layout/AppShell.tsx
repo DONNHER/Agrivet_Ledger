@@ -31,6 +31,7 @@ import {
 import { useCartStore } from '../../stores/cart-store';
 import type { AuthSession, UserRole } from '../../types/domain';
 import { AdminAiChatbot } from './AdminAiChatbot';
+import { AdminReturnApprovalPopup } from './AdminReturnApprovalPopup';
 import { NotificationBell } from './NotificationBell';
 
 interface SubNavItem {
@@ -926,7 +927,12 @@ export function AppShell({ children, activeWorkspace, loanAccess }: { children: 
           {children}
         </main>
       </div>
-      {user.role === 'admin' ? <AdminAiChatbot /> : null}
+      {user.role === 'admin' ? (
+        <>
+          <AdminAiChatbot />
+          <AdminReturnApprovalPopup />
+        </>
+      ) : null}
     </div>
   );
 }

@@ -15,6 +15,7 @@ const BYPASS_PREFIXES = [
   '/notifications',
   '/admin/ai/',
   '/sync/',
+  '/pos/returns/approvals',
 ];
 
 const memoryCache = new Map<string, CacheEntry>();

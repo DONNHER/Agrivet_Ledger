@@ -4,9 +4,12 @@ namespace App\Http\Controllers;
 
 use App\Support\Api;
 use App\Support\Catalog;
+use App\Support\LegacyPassword;
 use App\Support\Membership;
+use App\Support\NotificationInbox;
 use App\Support\Sales;
 use App\Support\Sql;
+use Carbon\CarbonImmutable;
 use Illuminate\Http\Exceptions\HttpResponseException;
 use Illuminate\Http\JsonResponse;
 use Illuminate\Http\Request;
@@ -467,7 +470,7 @@ final class CommerceController
         ]);
     }
 
-    public function returnSale(Request $request): JsonResponse
+    public function createReturnApproval(Request $request): JsonResponse
     {
         $validator = Validator::make($request->all(), [
             'sale_id' => 'required|string',
@@ -477,7 +480,7 @@ final class CommerceController
             'items.*.quantity' => 'required|numeric|gt:0',
         ]);
         if ($validator->fails()) {
-            return Api::fail('Invalid return request.', 422, $validator->errors()->toArray());
+            return Api::fail('Invalid return approval request.', 422, $validator->errors()->toArray());
         }
         $data = $validator->validated();
         $actor = Api::actor($request);
@@ -491,38 +494,315 @@ final class CommerceController
                 return Api::fail('This sale has already been fully returned.', 409);
             }
 
-            $lines = [];
-            $requested = [];
-            foreach ($data['items'] as $line) {
-                $item = Sql::one(<<<'SQL'
-                    SELECT si.*, COALESCE(p.base_unit, 'kg') AS base_unit
-                    FROM sale_items si
-                    LEFT JOIN products p ON p.id = si.product_id
-                    WHERE si.id = ? AND si.sale_id = ?
-                    SQL, [$line['sale_item_id'], $sale['id']]);
-                if ($item === null) {
-                    return Api::fail('Sale item not found.', 404);
-                }
-                $quantity = round((float) $line['quantity'], 4);
-                $requested[$item['id']] = round(($requested[$item['id']] ?? 0) + $quantity, 4);
-                $previous = Sql::one('SELECT COALESCE(SUM(quantity), 0) AS quantity FROM return_items WHERE sale_item_id = ?', [$item['id']]);
-                $prevQty = (float) ($previous['quantity'] ?? 0);
-                if ($requested[$item['id']] + $prevQty > (float) $item['quantity'] + 0.0001) {
-                    $remaining = round(max(0.0, (float) $item['quantity'] - $prevQty), 4);
+            $lines = $this->validateReturnLines($sale['id'], $data['items']);
+            if ($lines instanceof JsonResponse) {
+                return $lines;
+            }
 
-                    return Api::fail("Return quantity exceeds remaining returnable quantity ({$remaining} {$item['unit_name']}) for {$item['product_name']}.", 422);
+            $total = round(array_sum(array_column($lines, 'refund_amount')), 2);
+            $totalBaseRestored = round(array_sum(array_column($lines, 'quantity_base')), 4);
+            $nowUtc = CarbonImmutable::now('UTC');
+            $now = $nowUtc->format('Y-m-d\TH:i:s.v\Z');
+            $expiresAt = $nowUtc->addMinutes(5)->format('Y-m-d\TH:i:s.v\Z');
+            $approvalId = Api::id('rap');
+            $reason = trim($data['reason']);
+
+            // Cancel older pending requests from the same requester on the same sale
+            DB::table('return_approval_requests')
+                ->where('sale_id', $sale['id'])
+                ->where('requested_by', $actor['id'])
+                ->where('status', 'pending')
+                ->update(['status' => 'cancelled', 'decided_at' => $now]);
+
+            DB::table('return_approval_requests')->insert([
+                'id' => $approvalId,
+                'sale_id' => $sale['id'],
+                'sale_number' => $sale['sale_number'],
+                'requested_by' => $actor['id'],
+                'requested_by_name' => $actor['name'],
+                'reason' => $reason,
+                'items_json' => json_encode($lines, JSON_THROW_ON_ERROR),
+                'refund_total' => $total,
+                'total_base_restored' => $totalBaseRestored,
+                'status' => 'pending',
+                'expires_at' => $expiresAt,
+                'created_at' => $now,
+            ]);
+
+            $formatted = number_format($total, 2);
+            NotificationInbox::operators(
+                ['admin'],
+                'return-approval-'.$approvalId,
+                'warning',
+                "Admin verification needed: Return {$sale['sale_number']}",
+                "{$actor['name']} requested approval to refund PHP {$formatted} (+{$totalBaseRestored} base units) for {$sale['sale_number']}. Reason: {$reason}"
+            );
+
+            Api::audit($actor, 'pos.return_approval_requested', 'return_approval', $approvalId, [
+                'sale_number' => $sale['sale_number'],
+                'refund_total' => $total,
+                'total_base_restored' => $totalBaseRestored,
+            ]);
+
+            $row = Sql::one('SELECT * FROM return_approval_requests WHERE id = ?', [$approvalId]);
+
+            return Api::ok('Admin verification requested. Waiting for an Administrator to approve.', $this->formatApproval($row), null, 201);
+        }, 3);
+    }
+
+    public function pendingReturnApprovals(): JsonResponse
+    {
+        $this->expireStaleReturnApprovals();
+        $rows = Sql::all("SELECT * FROM return_approval_requests WHERE status = 'pending' ORDER BY created_at ASC");
+
+        return Api::ok('Pending return approvals retrieved.', array_map([$this, 'formatApproval'], $rows))
+            ->header('Cache-Control', 'no-store');
+    }
+
+    public function showReturnApproval(Request $request, string $id): JsonResponse
+    {
+        $this->expireStaleReturnApprovals();
+        $actor = Api::actor($request);
+        $row = Sql::one('SELECT * FROM return_approval_requests WHERE id = ?', [$id]);
+        if ($row === null) {
+            return Api::fail('Return approval request not found.', 404);
+        }
+        if (($actor['role'] ?? '') !== 'admin' && $row['requested_by'] !== $actor['id']) {
+            return Api::fail('You do not have permission to view this approval request.', 403);
+        }
+
+        return Api::ok('Return approval status retrieved.', $this->formatApproval($row))
+            ->header('Cache-Control', 'no-store');
+    }
+
+    public function verifyReturnApproval(Request $request, string $id): JsonResponse
+    {
+        $actor = Api::actor($request);
+        $isRemoteAdmin = ($actor['role'] ?? '') === 'admin';
+        $input = $request->validate([
+            'email' => $isRemoteAdmin ? 'sometimes|nullable|email|max:254' : 'required|email|max:254',
+            'password' => 'required|string|max:128',
+        ]);
+
+        $email = mb_strtolower(trim((string) ($isRemoteAdmin && empty($input['email']) ? $actor['email'] : $input['email'])));
+        $admin = Sql::one(
+            "SELECT id, name, email, role, account_status, password_hash FROM users WHERE lower(email) = ? AND deleted_at IS NULL",
+            [$email]
+        );
+        if (
+            $admin === null
+            || $admin['role'] !== 'admin'
+            || $admin['account_status'] !== 'active'
+            || !LegacyPassword::verify($input['password'], (string) $admin['password_hash'])
+        ) {
+            return Api::fail('Invalid Administrator credentials. Verification failed.', 403, [
+                'password' => ['Incorrect administrator email or password.'],
+            ]);
+        }
+
+        return Sql::serialized(Sql::REGISTER_WRITES, function () use ($id, $admin, $actor, $isRemoteAdmin): JsonResponse {
+            $this->expireStaleReturnApprovals();
+            $row = Sql::one('SELECT * FROM return_approval_requests WHERE id = ?', [$id]);
+            if ($row === null) {
+                return Api::fail('Return approval request not found.', 404);
+            }
+            if ($row['status'] === 'approved') {
+                return Api::ok('Return request was already approved.', $this->formatApproval($row));
+            }
+            if ($row['status'] !== 'pending') {
+                return Api::fail("This return approval request is already {$row['status']}.", 409);
+            }
+
+            $now = Api::now();
+            $via = $isRemoteAdmin ? 'admin_remote' : 'cashier_terminal';
+            DB::table('return_approval_requests')->where('id', $id)->update([
+                'status' => 'approved',
+                'approved_by' => $admin['id'],
+                'approved_by_name' => $admin['name'],
+                'approved_via' => $via,
+                'decided_at' => $now,
+            ]);
+
+            NotificationInbox::add(
+                $row['requested_by'],
+                'return-approved-'.$id,
+                'system',
+                "Return approved for {$row['sale_number']}",
+                "Admin {$admin['name']} verified and approved your return request. You can now finish the refund and restore stock."
+            );
+
+            Api::audit($admin, 'pos.return_approval_verified', 'return_approval', $id, [
+                'sale_number' => $row['sale_number'],
+                'requested_by' => $row['requested_by_name'],
+                'approved_via' => $via,
+                'submitted_by' => $actor['id'],
+            ]);
+
+            $updated = Sql::one('SELECT * FROM return_approval_requests WHERE id = ?', [$id]);
+
+            return Api::ok("Verified by Admin {$admin['name']}. Return is ready to finish.", $this->formatApproval($updated));
+        }, 3);
+    }
+
+    public function rejectReturnApproval(Request $request, string $id): JsonResponse
+    {
+        $actor = Api::actor($request);
+        $input = $request->validate([
+            'rejection_reason' => 'sometimes|nullable|string|max:300',
+        ]);
+
+        return Sql::serialized(Sql::REGISTER_WRITES, function () use ($id, $actor, $input): JsonResponse {
+            $this->expireStaleReturnApprovals();
+            $row = Sql::one('SELECT * FROM return_approval_requests WHERE id = ?', [$id]);
+            if ($row === null) {
+                return Api::fail('Return approval request not found.', 404);
+            }
+            if ($row['status'] !== 'pending') {
+                return Api::fail("This return approval request is already {$row['status']}.", 409);
+            }
+
+            $now = Api::now();
+            $reason = trim((string) ($input['rejection_reason'] ?? '')) ?: 'Declined by Administrator.';
+            DB::table('return_approval_requests')->where('id', $id)->update([
+                'status' => 'rejected',
+                'approved_by' => $actor['id'],
+                'approved_by_name' => $actor['name'],
+                'approved_via' => 'admin_remote',
+                'rejection_reason' => $reason,
+                'decided_at' => $now,
+            ]);
+
+            NotificationInbox::add(
+                $row['requested_by'],
+                'return-rejected-'.$id,
+                'warning',
+                "Return declined for {$row['sale_number']}",
+                "Admin {$actor['name']} declined the return request: {$reason}"
+            );
+
+            Api::audit($actor, 'pos.return_approval_rejected', 'return_approval', $id, [
+                'sale_number' => $row['sale_number'],
+                'reason' => $reason,
+            ]);
+
+            $updated = Sql::one('SELECT * FROM return_approval_requests WHERE id = ?', [$id]);
+
+            return Api::ok('Return approval request rejected.', $this->formatApproval($updated));
+        }, 3);
+    }
+
+    public function cancelReturnApproval(Request $request, string $id): JsonResponse
+    {
+        $actor = Api::actor($request);
+
+        return Sql::serialized(Sql::REGISTER_WRITES, function () use ($id, $actor): JsonResponse {
+            $row = Sql::one('SELECT * FROM return_approval_requests WHERE id = ?', [$id]);
+            if ($row === null) {
+                return Api::fail('Return approval request not found.', 404);
+            }
+            if (($actor['role'] ?? '') !== 'admin' && $row['requested_by'] !== $actor['id']) {
+                return Api::fail('You do not have permission to cancel this request.', 403);
+            }
+            if ($row['status'] === 'pending') {
+                DB::table('return_approval_requests')->where('id', $id)->update([
+                    'status' => 'cancelled',
+                    'decided_at' => Api::now(),
+                ]);
+            }
+
+            $updated = Sql::one('SELECT * FROM return_approval_requests WHERE id = ?', [$id]);
+
+            return Api::ok('Return approval request cancelled.', $this->formatApproval($updated));
+        }, 3);
+    }
+
+    public function returnSale(Request $request): JsonResponse
+    {
+        $validator = Validator::make($request->all(), [
+            'sale_id' => 'required|string',
+            'reason' => 'required|string|min:3|max:500',
+            'items' => 'required|array|list|min:1',
+            'items.*.sale_item_id' => 'required|string',
+            'items.*.quantity' => 'required|numeric|gt:0',
+            'approval_id' => 'sometimes|nullable|string|max:80',
+            'admin_password' => 'sometimes|nullable|string|max:128',
+        ]);
+        if ($validator->fails()) {
+            return Api::fail('Invalid return request.', 422, $validator->errors()->toArray());
+        }
+        $data = $validator->validated();
+        $actor = Api::actor($request);
+        $isAdmin = ($actor['role'] ?? '') === 'admin';
+
+        return Sql::serialized(Sql::REGISTER_WRITES, function () use ($data, $actor, $isAdmin): JsonResponse {
+            $this->expireStaleReturnApprovals();
+
+            $approvedByName = null;
+            $approvalId = !empty($data['approval_id']) ? trim((string) $data['approval_id']) : null;
+
+            if (!$isAdmin) {
+                if ($approvalId === null) {
+                    return Api::fail('Administrator verification is required before finishing a return and refund.', 403, [
+                        'approval_id' => ['Request Administrator approval first.'],
+                    ]);
                 }
-                $lines[] = [
-                    'sale_item_id' => $item['id'],
-                    'product_id' => $item['product_id'],
-                    'product_name' => $item['product_name'],
-                    'sku' => $item['sku'],
-                    'unit_name' => $item['unit_name'],
-                    'base_unit' => $item['base_unit'],
-                    'quantity' => $quantity,
-                    'quantity_base' => round($quantity * (float) $item['conversion_factor'], 4),
-                    'refund_amount' => round($quantity * (float) $item['unit_price'], 2),
-                ];
+                $approval = Sql::one('SELECT * FROM return_approval_requests WHERE id = ?', [$approvalId]);
+                if (
+                    $approval === null
+                    || $approval['requested_by'] !== $actor['id']
+                    || $approval['sale_id'] !== $data['sale_id']
+                ) {
+                    return Api::fail('Matching Administrator approval record not found.', 403);
+                }
+                if ($approval['status'] !== 'approved') {
+                    return Api::fail("Administrator approval is currently '{$approval['status']}' and cannot be used.", 403);
+                }
+                if (!empty($approval['consumed_at'])) {
+                    return Api::fail('This Administrator approval has already been used.', 409);
+                }
+                // Use the exact items & reason approved by Admin so quantities cannot be altered post-approval
+                $approvedItems = json_decode((string) $approval['items_json'], true) ?: [];
+                $data['items'] = array_map(static fn (array $i) => [
+                    'sale_item_id' => $i['sale_item_id'],
+                    'quantity' => $i['quantity'],
+                ], $approvedItems);
+                $data['reason'] = $approval['reason'];
+                $approvedByName = $approval['approved_by_name'];
+            } else {
+                if ($approvalId !== null) {
+                    $approval = Sql::one('SELECT * FROM return_approval_requests WHERE id = ?', [$approvalId]);
+                    if ($approval === null || $approval['status'] !== 'approved' || !empty($approval['consumed_at'])) {
+                        return Api::fail('Invalid or already-used Administrator approval.', 403);
+                    }
+                    $approvedByName = $approval['approved_by_name'];
+                } else {
+                    $adminPassword = (string) ($data['admin_password'] ?? '');
+                    if ($adminPassword === '') {
+                        return Api::fail('Please enter your Administrator password to confirm this refund.', 403, [
+                            'admin_password' => ['Administrator password is required.'],
+                        ]);
+                    }
+                    $adminRow = Sql::one('SELECT password_hash FROM users WHERE id = ?', [$actor['id']]);
+                    if ($adminRow === null || !LegacyPassword::verify($adminPassword, (string) $adminRow['password_hash'])) {
+                        return Api::fail('Incorrect Administrator password. Refund aborted.', 403, [
+                            'admin_password' => ['Incorrect password.'],
+                        ]);
+                    }
+                    $approvedByName = $actor['name'];
+                }
+            }
+
+            $sale = Sql::one('SELECT * FROM sales WHERE id = ?', [$data['sale_id']]);
+            if ($sale === null) {
+                return Api::fail('Original sale not found.', 404);
+            }
+            if ($sale['status'] === 'returned') {
+                return Api::fail('This sale has already been fully returned.', 409);
+            }
+
+            $lines = $this->validateReturnLines($sale['id'], $data['items']);
+            if ($lines instanceof JsonResponse) {
+                return $lines;
             }
 
             $total = round(array_sum(array_column($lines, 'refund_amount')), 2);
@@ -554,9 +834,15 @@ final class CommerceController
                     'return',
                     $returnId,
                     $actor['id'],
-                    "Return {$returnId} from {$sale['sale_number']} ({$line['quantity']} × {$line['unit_name']}): {$reason}",
+                    "Return {$returnId} from {$sale['sale_number']} ({$line['quantity']} × {$line['unit_name']}, verified by {$approvedByName}): {$reason}",
                     $now,
                 );
+            }
+
+            if ($approvalId !== null) {
+                DB::table('return_approval_requests')->where('id', $approvalId)->update([
+                    'consumed_at' => $now,
+                ]);
             }
 
             // Determine whether the entire sale is now returned or only partially returned.
@@ -575,20 +861,99 @@ final class CommerceController
                 'sale_status' => $nextStatus,
                 'refund_total' => $total,
                 'total_base_restored' => $totalBaseRestored,
+                'verified_by' => $approvedByName,
+                'approval_id' => $approvalId,
                 'reason' => $reason,
             ]);
             $formatted = number_format($total, 2, '.', '');
 
-            return Api::ok("Return processed. Refunded PHP {$formatted} and restored {$totalBaseRestored} base units.", [
+            return Api::ok("Return processed (verified by {$approvedByName}). Refunded PHP {$formatted} and restored {$totalBaseRestored} base units.", [
                 'id' => $returnId,
                 'sale_id' => $sale['id'],
                 'sale_number' => $sale['sale_number'],
                 'sale_status' => $nextStatus,
                 'refund_total' => $total,
                 'total_base_restored' => $totalBaseRestored,
+                'verified_by' => $approvedByName,
                 'restored_items' => $lines,
             ], null, 201);
         }, 3);
+    }
+
+    private function validateReturnLines(string $saleId, array $rawItems): array|JsonResponse
+    {
+        $lines = [];
+        $requested = [];
+        foreach ($rawItems as $line) {
+            $item = Sql::one(<<<'SQL'
+                SELECT si.*, COALESCE(p.base_unit, 'kg') AS base_unit
+                FROM sale_items si
+                LEFT JOIN products p ON p.id = si.product_id
+                WHERE si.id = ? AND si.sale_id = ?
+                SQL, [$line['sale_item_id'], $saleId]);
+            if ($item === null) {
+                return Api::fail('Sale item not found.', 404);
+            }
+            $quantity = round((float) $line['quantity'], 4);
+            $requested[$item['id']] = round(($requested[$item['id']] ?? 0) + $quantity, 4);
+            $previous = Sql::one('SELECT COALESCE(SUM(quantity), 0) AS quantity FROM return_items WHERE sale_item_id = ?', [$item['id']]);
+            $prevQty = (float) ($previous['quantity'] ?? 0);
+            if ($requested[$item['id']] + $prevQty > (float) $item['quantity'] + 0.0001) {
+                $remaining = round(max(0.0, (float) $item['quantity'] - $prevQty), 4);
+
+                return Api::fail("Return quantity exceeds remaining returnable quantity ({$remaining} {$item['unit_name']}) for {$item['product_name']}.", 422);
+            }
+            $lines[] = [
+                'sale_item_id' => $item['id'],
+                'product_id' => $item['product_id'],
+                'product_name' => $item['product_name'],
+                'sku' => $item['sku'],
+                'unit_name' => $item['unit_name'],
+                'base_unit' => $item['base_unit'],
+                'quantity' => $quantity,
+                'quantity_base' => round($quantity * (float) $item['conversion_factor'], 4),
+                'refund_amount' => round($quantity * (float) $item['unit_price'], 2),
+            ];
+        }
+
+        return $lines;
+    }
+
+    private function expireStaleReturnApprovals(): void
+    {
+        $now = Api::now();
+        DB::table('return_approval_requests')
+            ->where('status', 'pending')
+            ->where('expires_at', '<=', $now)
+            ->update(['status' => 'expired', 'decided_at' => $now]);
+    }
+
+    private function formatApproval(array $row): array
+    {
+        $nowTs = CarbonImmutable::now('UTC')->getTimestamp();
+        $expTs = CarbonImmutable::parse((string) $row['expires_at'], 'UTC')->getTimestamp();
+
+        return [
+            'id' => $row['id'],
+            'sale_id' => $row['sale_id'],
+            'sale_number' => $row['sale_number'],
+            'requested_by' => $row['requested_by'],
+            'requested_by_name' => $row['requested_by_name'],
+            'reason' => $row['reason'],
+            'items' => json_decode((string) ($row['items_json'] ?? '[]'), true) ?: [],
+            'refund_total' => round((float) $row['refund_total'], 2),
+            'total_base_restored' => round((float) $row['total_base_restored'], 4),
+            'status' => $row['status'],
+            'approved_by' => $row['approved_by'] ?? null,
+            'approved_by_name' => $row['approved_by_name'] ?? null,
+            'approved_via' => $row['approved_via'] ?? null,
+            'rejection_reason' => $row['rejection_reason'] ?? null,
+            'expires_at' => $row['expires_at'],
+            'seconds_remaining' => max(0, $expTs - $nowTs),
+            'decided_at' => $row['decided_at'] ?? null,
+            'consumed_at' => $row['consumed_at'] ?? null,
+            'created_at' => $row['created_at'],
+        ];
     }
 
     private function salesLedgerSummary(): array

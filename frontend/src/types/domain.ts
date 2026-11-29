@@ -261,6 +261,38 @@ export interface PosReturnRecord {
   items: PosReturnItemRecord[];
 }
 
+export interface ReturnApprovalRequest {
+  id: string;
+  sale_id: string;
+  sale_number: string;
+  requested_by: string;
+  requested_by_name: string;
+  reason: string;
+  items: Array<{
+    sale_item_id: string;
+    product_id: string;
+    product_name: string;
+    sku: string;
+    unit_name: string;
+    base_unit: string;
+    quantity: number;
+    quantity_base: number;
+    refund_amount: number;
+  }>;
+  refund_total: number;
+  total_base_restored: number;
+  status: 'pending' | 'approved' | 'rejected' | 'cancelled' | 'expired';
+  approved_by: string | null;
+  approved_by_name: string | null;
+  approved_via: 'cashier_terminal' | 'admin_remote' | null;
+  rejection_reason: string | null;
+  expires_at: string;
+  seconds_remaining: number;
+  decided_at: string | null;
+  consumed_at: string | null;
+  created_at: string;
+}
+
 export type LoanApplicationStatus = 'submitted' | 'under_review' | 'approved' | 'rejected';
 export type LoanStatus = 'approved' | 'disbursed' | 'active' | 'overdue' | 'fully_paid';
 export type InstallmentStatus = 'pending' | 'partial' | 'paid' | 'overdue';
