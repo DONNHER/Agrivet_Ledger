@@ -1,12 +1,12 @@
 # Agrivit Store Laravel API
 
-The Laravel API serves `/api/v1`. It supports PostgreSQL (PDO PgSQL) and SQLite (PDO SQLite) for local development. It requires PHP 8.3 or newer and Composer.
+The Laravel API serves `/api/v1`. It uses PostgreSQL through PDO PgSQL. It requires PHP 8.3 or newer and Composer.
 
 ## Online database and offline register
 
 Set `DB_CONNECTION=pgsql` to serve the store from PostgreSQL after the `argivit` schema is ready. Set the `DB_PGSQL_*` values from `.env.example`, or supply `DATABASE_URL` and `DATABASE_URL_UNPOOLED`. Keep the connection credentials in the backend environment. The PostgreSQL session uses the `argivit` schema for store tables.
 
-The [Windows cashier](../frontend/desktop/README.md) saves offline cash sales to its own SQLite database. It sends the pending sales to Laravel in batches when it reconnects. Loan views and writes require the online Laravel API. Switching databases leaves the local development database available with `DB_CONNECTION=sqlite`.
+The [Windows app](../frontend/desktop/README.md) runs the Cashier POS and Admin portals over LAN HTTP. Loan views and writes require the Laravel API.
 
 ## Run local PostgreSQL in Docker
 
@@ -22,23 +22,9 @@ Docker publishes PostgreSQL on `127.0.0.1:55432` by default and keeps its data i
 
 To try the seeded roles on an empty local database, run `php artisan db:seed --class=DemoAccountsSeeder`. It creates demo accounts and starter shareholder profiles. Then run `php artisan db:seed --class=DemoCatalogSeeder` to add demo products, including **Animal Vitamins & Vet Supplies**, with barcodes, selling units, and opening stock. You can rerun the catalog seed to add missing demo products. Prices, opening quantities, and animal care barcodes are sample values for local testing.
 
-## Open the local SQLite store
-
-Keep the existing database at `database/argivit.sqlite` or set `DB_DATABASE` to its absolute path. This preserves its user, inventory, sales, and loan records. From this folder:
-
-```powershell
-composer install
-Copy-Item .env.example .env  # Only if .env does not already exist
-php artisan key:generate   # Only if APP_KEY is empty
-php artisan migrate
-php artisan serve --host=127.0.0.1
-```
-
-Run the [React frontend](../frontend/README.md) separately. The server defaults to port 8000. Before deploying to another computer, copy the SQLite database as a consistent backup and configure its database path there. The first sign-in for an account with a legacy password hash can take several seconds while Laravel upgrades the hash.
-
 ## Start with a new local database
 
-Create an empty `database/argivit.sqlite` and run `php artisan migrate --seed` for reference data. To populate a separate, empty local database with the existing demo accounts and sample transactions, run `php artisan migrate --seed --seeder=DemoSeeder` instead. The demo seeder is restricted to local and test environments.
+Create an empty PostgreSQL database, configure the Laravel connection, and run `php artisan migrate --seed`. On a separate empty development database, `php artisan migrate --seed --seeder=DemoSeeder` loads demo users and transactions. Keep a copy of any old SQLite database if you still need its records.
 
 To use an existing external identity provider, set `AUTH_JWKS_URL`, `AUTH_JWT_ISSUER`, and `AUTH_JWT_AUDIENCE`.
 
@@ -58,7 +44,7 @@ Reload the Laravel configuration and restart any long-running API workers after 
 
 ## Verify the API
 
-From this folder, run `node --test tests/*.test.ts` with Node.js 24. The suites use temporary SQLite databases and loopback servers. The MFA suite captures mail in a local SMTP fixture.
+From this folder, run `node --test tests/*.test.ts` with Node.js 24. The suites create temporary databases on a disposable PostgreSQL server and use loopback HTTP and SMTP fixtures. They default to PostgreSQL on 127.0.0.1:5432 with the test-only user and password both set to argivit_test. Override these values with ARGIVIT_TEST_PG_HOST, ARGIVIT_TEST_PG_PORT, ARGIVIT_TEST_PG_USER, and ARGIVIT_TEST_PG_PASSWORD. Install pg_dump and pg_restore for the backup tests.
 
 ## API request limits and HTTPS
 

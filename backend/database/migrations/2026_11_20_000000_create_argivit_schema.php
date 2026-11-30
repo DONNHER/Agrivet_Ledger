@@ -8,11 +8,6 @@ return new class extends Migration
     public function up(): void
     {
         $schema = file_get_contents(database_path('schema/argivit.sql'));
-        if (DB::connection()->getDriverName() === 'sqlite') {
-            DB::unprepared($schema);
-
-            return;
-        }
         $schema = preg_replace('/\bREAL\b/', 'DOUBLE PRECISION', $schema);
 
         DB::unprepared('CREATE SCHEMA IF NOT EXISTS argivit');

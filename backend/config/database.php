@@ -18,14 +18,6 @@ $default = env('DB_CONNECTION', 'pgsql');
 return [
     'default' => $default,
     'connections' => [
-        'sqlite' => [
-            'driver' => 'sqlite',
-            'database' => env('DB_SQLITE_DATABASE', database_path('argivit.sqlite')),
-            'foreign_key_constraints' => true,
-            'busy_timeout' => 5000,
-            'journal_mode' => 'wal',
-            'transaction_mode' => 'IMMEDIATE',
-        ],
         'pgsql' => ['url' => env('DATABASE_URL', env('DATABASE_URL_UNPOOLED', env('DB_URL')))] + $postgres,
         'pgsql_direct' => ['url' => env('DATABASE_URL_UNPOOLED')] + $postgres,
         'pgsql_docker' => [
@@ -39,7 +31,7 @@ return [
         ] + $postgres,
     ],
     'migrations' => [
-        'table' => $default === 'sqlite' ? 'migrations' : 'public.argivit_migrations',
+        'table' => 'public.argivit_migrations',
         'update_date_on_publish' => true,
     ],
 ];

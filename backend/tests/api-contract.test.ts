@@ -6,20 +6,17 @@ import { createServer as createHttpServer } from 'node:http';
 import { createServer } from 'node:net';
 import os from 'node:os';
 import path from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
 import test, { after, before } from 'node:test';
+import { createTestPostgres } from './postgres.ts';
 
 const backendDir = path.resolve(import.meta.dirname, '..');
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'argivit-laravel-test-'));
-const database = path.join(tempDir, 'contract.sqlite');
+const db = createTestPostgres();
 const env = {
   ...process.env,
   APP_ENV: 'testing',
   APP_DEBUG: 'false',
-  DB_CONNECTION: 'sqlite',
-  DB_SQLITE_DATABASE: database,
-  DB_URL: '',
-  DATABASE_URL: '',
+  ...db.env,
   JWT_SECRET: 'argivit-test-signing-key-with-more-than-32-bytes',
   AUTH_JWKS_URL: '',
   CACHE_STORE: 'array',
@@ -36,7 +33,16 @@ const env = {
 let server: ChildProcess;
 let baseUrl = '';
 let ollama: ReturnType<typeof createHttpServer>;
-let ollamaPrompt: { question: string; inventory: Array<{ id: string; available: string; category: string }> };
+let ollamaPrompt: { question: string; inventory: Array<{ id: string; stock: string; category: string }> };
+
+async function cashierSignIn() {
+  const response = await api<{ token: string }>('/auth/login', {
+    method: 'POST',
+    body: { email: 'cashier@argivitstore.com', password: 'Argivit2026!', portal_role: 'cashier' },
+  });
+  assert.equal(response.status, 200);
+  return response.json.data;
+}
 
 async function api<T = unknown>(
   endpoint: string,
@@ -61,7 +67,6 @@ async function api<T = unknown>(
 }
 
 before(async () => {
-  fs.closeSync(fs.openSync(database, 'wx'));
   const setup = spawnSync('php', ['artisan', 'migrate', '--force', '--seed', '--seeder=DemoSeeder'], {
     cwd: backendDir, env, encoding: 'utf8', windowsHide: true,
   });
@@ -120,6 +125,7 @@ after(async () => {
     await exited;
   }
   if (ollama?.listening) await new Promise<void>((resolve) => ollama.close(() => resolve()));
+  db.close();
   fs.rmSync(tempDir, { recursive: true, force: true });
 });
 
@@ -356,6 +362,22 @@ test('Loans unlock only after a manager approves land papers and records the req
   assert.equal((await dashboard()).status, 200);
 });
 
+test('desktop sign-in checks the selected portal role', async () => {
+  const credentials = { email: 'admin@argivitstore.com', password: 'Argivit2026!', remember: false };
+  const wrongPortal = await api('/auth/login', {
+    method: 'POST', body: { ...credentials, portal_role: 'cashier' },
+  });
+  assert.equal(wrongPortal.status, 403);
+  assert.equal(wrongPortal.json.data, null);
+
+  const admin = await api<{ user: { role: string }; session: { remembered: boolean } }>('/auth/login', {
+    method: 'POST', body: { ...credentials, portal_role: 'admin' },
+  });
+  assert.equal(admin.status, 200);
+  assert.equal(admin.json.data.user.role, 'admin');
+  assert.equal(admin.json.data.session.remembered, false);
+});
+
 test('products GET/PATCH, indexed search, and auditable inventory adjustments', async () => {
   const mgrLogin = await api<{ token: string }>('/auth/login', {
     method: 'POST',
@@ -380,7 +402,10 @@ test('products GET/PATCH, indexed search, and auditable inventory adjustments', 
   assert.equal(prodPatch.status, 200);
   assert.equal(prodPatch.json.data.cost_price, 22.0);
 
-  const balPage1 = await api<Array<{ id: string }>>('/inventory/balances?page=1&per_page=8', { token: mgrToken });
+  const balancesPath = '/inventory/balances?page=1&per_page=8';
+  assert.equal((await api(balancesPath, { token: mgrToken })).status, 403);
+  const cashier = await cashierSignIn();
+  const balPage1 = await api<Array<{ id: string }>>(balancesPath, { token: cashier.token });
   assert.equal(balPage1.status, 200);
   assert.equal(balPage1.json.data.length, 8);
   assert.equal((balPage1.json.meta as Record<string, unknown>)?.has_more, true);
@@ -419,7 +444,7 @@ test('shop assistance uses scoped live inventory and safely handles model failur
   assert.ok(ollamaPrompt.inventory.every((product) => product.category === category));
   const recommended = result.json.data.products[0];
   assert.ok(recommended.stock_base > 0);
-  assert.equal(ollamaPrompt.inventory.find(({ id }) => id === 'prod-1')?.available, `${recommended.stock_base} kg`);
+  assert.equal(ollamaPrompt.inventory.find(({ id }) => id === 'prod-1')?.stock, `${recommended.stock_base} kg`);
 
   const invented = await ask('Simulate an invented product');
   assert.deepEqual(invented.json.data.products.map(({ id }) => id), ['prod-1']);
@@ -496,20 +521,15 @@ test('online order draft -> confirm -> POS scan & fulfill, plus ownership guard'
   assert.equal(confirmRes.status, 200);
   assert.equal(confirmRes.json.data.status, 'confirmed');
 
-  const mgrLogin = await api<{ token: string }>('/auth/login', {
-    method: 'POST',
-    body: { email: 'manager@argivitstore.com', password: 'Argivit2026!' },
-  });
-  const mgrToken = mgrLogin.json.data.token;
-
+  const cashier = await cashierSignIn();
   const scanRes = await api<{ id: string }>(`/pos/orders/scan/${draftRes.json.data.token_code}`, {
-    token: mgrToken,
+    token: cashier.token,
   });
   assert.equal(scanRes.status, 200);
 
   const fulfillRes = await api<{ total: number }>(`/pos/orders/${draftRes.json.data.id}/fulfill`, {
     method: 'POST',
-    token: mgrToken,
+    token: cashier.token,
     body: { payment_method: 'cash', terminal_id: 'TERMINAL-001' },
   });
   assert.equal(fulfillRes.status, 201);
@@ -950,15 +970,15 @@ test('period reports, rate-limit headers, bulk product import, governance backup
   assert.equal(auditFiltered.json.data[0].action, 'system.backup_created');
 });
 
-test('manager acceptance posts a conflicted cash sale once under the original cashier', async () => {
+test('admin acceptance posts a conflicted cash sale once under the original cashier', async () => {
   const cashier = await api<{ token: string; user: { id: string } }>('/auth/login', {
     method: 'POST', body: { email: 'cashier@argivitstore.com', password: 'Argivit2026!' },
   });
-  const manager = await api<{ token: string }>('/auth/login', {
-    method: 'POST', body: { email: 'manager@argivitstore.com', password: 'Argivit2026!' },
+  const admin = await api<{ token: string }>('/auth/login', {
+    method: 'POST', body: { email: 'admin@argivitstore.com', password: 'Argivit2026!' },
   });
   const cashierToken = cashier.json.data.token;
-  const managerToken = manager.json.data.token;
+  const adminToken = admin.json.data.token;
   const productId = 'prod-2';
   const before = await api<{ stock_base: number }>(`/products/${productId}`, { token: cashierToken });
   assert.equal(before.status, 200);
@@ -977,11 +997,11 @@ test('manager acceptance posts a conflicted cash sale once under the original ca
   };
   const conflicted = await api<{ status: string }>('/sync/events', { method: 'POST', token: cashierToken, body: event });
   assert.equal(conflicted.json.data.status, 'conflict');
-  const list = await api<{ conflicts: Array<{ id: string; event_id: string }> }>('/sync/conflicts', { token: managerToken });
+  const list = await api<{ conflicts: Array<{ id: string; event_id: string }> }>('/sync/conflicts', { token: adminToken });
   const conflict = list.json.data.conflicts.find((entry) => entry.event_id === eventId);
   assert(conflict);
   const resolve = () => api<{ central_sale_id: string }>(`/sync/conflicts/${conflict.id}/resolve`, {
-    method: 'POST', token: managerToken, body: { resolution: 'accepted_negative_adjustment' },
+    method: 'POST', token: adminToken, body: { resolution: 'accepted_negative_adjustment' },
   });
   const accepted = await resolve();
   assert.equal(accepted.status, 200);
@@ -1011,38 +1031,33 @@ test('scheduled database, upload and full backups verify and retain the newest c
     assert.equal(result.status, 0, result.stdout || result.stderr);
   }
 
-  const db = new DatabaseSync(database);
-  try {
-    const sources = db.prepare("SELECT count(*) AS count FROM shareholder_documents WHERE file_path LIKE 'verification/%'").get();
-    assert.ok(Number(sources?.count) > 0, 'Expected the uploaded document from the API contract fixtures');
-    artisan('argivit:backup', 'database');
-    artisan('argivit:backup', 'uploads');
-    artisan('argivit:backup', 'full');
+  const sources = db.query("SELECT count(*) AS count FROM shareholder_documents WHERE file_path LIKE 'verification/%'")[0];
+  assert.ok(Number(sources?.count) > 0, 'Expected the uploaded document from the API contract fixtures');
+  artisan('argivit:backup', 'database');
+  artisan('argivit:backup', 'uploads');
+  artisan('argivit:backup', 'full');
 
-    const records = db.prepare("SELECT backup_type, storage_location, status FROM backup_monitoring WHERE backup_type LIKE 'scheduled_%'").all();
-    assert.equal(records.length, 3);
-    const files = new Map(records.map((record) => {
-      assert.equal(record.status, 'verified');
-      const filename = String(record.storage_location).slice('Private local backup: '.length);
-      const file = path.join(env.ARGIVIT_BACKUP_DIRECTORY, filename);
-      assert.ok(fs.statSync(file).size > 0);
-      return [record.backup_type, file];
-    }));
-    assert.equal(fs.readFileSync(files.get('scheduled_database')!).subarray(0, 15).toString(), 'SQLite format 3');
-    assert.equal(fs.readFileSync(files.get('scheduled_full')!).subarray(0, 2).toString(), 'PK');
+  const records = db.query("SELECT backup_type, storage_location, status FROM backup_monitoring WHERE backup_type LIKE 'scheduled_%'");
+  assert.equal(records.length, 3);
+  const files = new Map(records.map((record) => {
+    assert.equal(record.status, 'verified');
+    const filename = String(record.storage_location).slice('Private local backup: '.length);
+    const file = path.join(env.ARGIVIT_BACKUP_DIRECTORY, filename);
+    assert.ok(fs.statSync(file).size > 0);
+    return [record.backup_type, file];
+  }));
+  assert.equal(fs.readFileSync(files.get('scheduled_database')!).subarray(0, 5).toString(), 'PGDMP');
+  assert.equal(fs.readFileSync(files.get('scheduled_full')!).subarray(0, 2).toString(), 'PK');
 
-    db.prepare("UPDATE backup_monitoring SET created_at = '2000-01-01T00:00:00.000Z' WHERE backup_type = 'scheduled_database'").run();
-    artisan('argivit:prune-backups');
-    assert.equal(fs.existsSync(files.get('scheduled_database')!), false);
-    assert.equal(fs.existsSync(files.get('scheduled_uploads')!), true);
-    assert.equal(db.prepare("SELECT status FROM backup_monitoring WHERE backup_type = 'scheduled_database'").get()?.status, 'expired');
+  db.query("UPDATE backup_monitoring SET created_at = '2000-01-01T00:00:00.000Z' WHERE backup_type = 'scheduled_database'");
+  artisan('argivit:prune-backups');
+  assert.equal(fs.existsSync(files.get('scheduled_database')!), false);
+  assert.equal(fs.existsSync(files.get('scheduled_uploads')!), true);
+  assert.equal(db.query("SELECT status FROM backup_monitoring WHERE backup_type = 'scheduled_database'")[0]?.status, 'expired');
 
-    db.prepare("INSERT INTO audit_logs (id, actor_id, actor_name, action, entity_type, entity_id, metadata_json, created_at) VALUES ('test-archive-90', 'test', 'Test', 'test.archive', 'test', 'test', '{}', '2000-01-01T00:00:00.000Z')").run();
-    artisan('argivit:archive-audit');
-    assert.ok(db.prepare("SELECT archived_at FROM audit_logs WHERE id = 'test-archive-90'").get()?.archived_at);
-  } finally {
-    db.close();
-  }
+  db.query("INSERT INTO audit_logs (id, actor_id, actor_name, action, entity_type, entity_id, metadata_json, created_at) VALUES ('test-archive-90', 'test', 'Test', 'test.archive', 'test', 'test', '{}', '2000-01-01T00:00:00.000Z')");
+  artisan('argivit:archive-audit');
+  assert.ok(db.query("SELECT archived_at FROM audit_logs WHERE id = 'test-archive-90'")[0]?.archived_at);
 });
 
 test('session timeout, devices, force sign-out, and impersonation share revocation semantics', async () => {
@@ -1063,45 +1078,40 @@ test('session timeout, devices, force sign-out, and impersonation share revocati
   assert.ok(active.json.data.some((device) => device.id === manager.session.id && device.current));
   assert.ok(active.json.data.some((device) => device.id === secondDevice.session.id && !device.current));
 
-  const db = new DatabaseSync(database);
-  try {
-    const minuteAgo = new Date(Date.now() - 60_000).toISOString();
-    db.prepare('UPDATE user_sessions SET last_active_at = ? WHERE id = ?').run(minuteAgo, manager.session.id);
-    const touch = await api<Login['session']>('/auth/session/activity', { method: 'POST', token: manager.token });
-    assert.equal(touch.status, 200);
-    assert.ok(Date.parse(touch.json.data.expires_at) >= Date.now() + 29 * 60_000);
+  const minuteAgo = new Date(Date.now() - 60_000).toISOString();
+  db.query('UPDATE user_sessions SET last_active_at = ? WHERE id = ?', minuteAgo, manager.session.id);
+  const touch = await api<Login['session']>('/auth/session/activity', { method: 'POST', token: manager.token });
+  assert.equal(touch.status, 200);
+  assert.ok(Date.parse(touch.json.data.expires_at) >= Date.now() + 29 * 60_000);
 
-    assert.equal((await api('/auth/sessions/' + secondDevice.session.id, { method: 'DELETE', token: manager.token })).status, 200);
-    assert.equal((await api('/auth/me', { token: secondDevice.token })).status, 401);
+  assert.equal((await api('/auth/sessions/' + secondDevice.session.id, { method: 'DELETE', token: manager.token })).status, 200);
+  assert.equal((await api('/auth/me', { token: secondDevice.token })).status, 401);
 
-    const cashier = await signIn('cashier@argivitstore.com', true);
-    assert.equal(cashier.session.idle_timeout, false);
-    db.prepare("UPDATE user_sessions SET last_active_at = '2000-01-01T00:00:00.000Z' WHERE id IN (?, ?)").run(manager.session.id, cashier.session.id);
-    assert.equal((await api('/auth/me', { token: manager.token })).status, 401);
-    assert.equal((await api('/auth/session/activity', { method: 'POST', token: manager.token })).status, 401);
-    assert.equal((await api('/auth/me', { token: cashier.token })).status, 200);
+  const cashier = await signIn('cashier@argivitstore.com', true);
+  assert.equal(cashier.session.idle_timeout, false);
+  db.query("UPDATE user_sessions SET last_active_at = '2000-01-01T00:00:00.000Z' WHERE id IN (?, ?)", manager.session.id, cashier.session.id);
+  assert.equal((await api('/auth/me', { token: manager.token })).status, 401);
+  assert.equal((await api('/auth/session/activity', { method: 'POST', token: manager.token })).status, 401);
+  assert.equal((await api('/auth/me', { token: cashier.token })).status, 200);
 
-    const admin = await signIn('admin@argivitstore.com', true);
-    const secondAdminDevice = await signIn('admin@argivitstore.com', true);
-    const borrowed = await api<Login>('/admin/impersonation', {
-      method: 'POST', token: admin.token, body: { target_user_id: 'usr-manager' },
-    });
-    assert.equal(borrowed.status, 200);
-    const impersonatedToken = borrowed.json.data.token;
-    assert.equal((await api('/auth/me', { token: impersonatedToken })).status, 200);
-    assert.equal((await api('/admin/users/usr-admin/force-logout', { method: 'POST', token: impersonatedToken })).status, 403);
-    const signedOut = await api<{ sessions_revoked: number }>('/admin/users/usr-admin/force-logout', {
-      method: 'POST', token: secondAdminDevice.token,
-    });
-    assert.equal(signedOut.status, 200);
-    assert.ok(signedOut.json.data.sessions_revoked >= 2);
-    assert.equal((await api('/auth/me', { token: admin.token })).status, 401);
-    assert.equal((await api('/auth/me', { token: secondAdminDevice.token })).status, 401);
-    assert.equal((await api('/admin/impersonation', { method: 'DELETE', token: impersonatedToken })).status, 401);
-    assert.equal((await api('/auth/me', { token: cashier.token })).status, 200);
-  } finally {
-    db.close();
-  }
+  const admin = await signIn('admin@argivitstore.com', true);
+  const secondAdminDevice = await signIn('admin@argivitstore.com', true);
+  const borrowed = await api<Login>('/admin/impersonation', {
+    method: 'POST', token: admin.token, body: { target_user_id: 'usr-manager' },
+  });
+  assert.equal(borrowed.status, 200);
+  const impersonatedToken = borrowed.json.data.token;
+  assert.equal((await api('/auth/me', { token: impersonatedToken })).status, 200);
+  assert.equal((await api('/admin/users/usr-admin/force-logout', { method: 'POST', token: impersonatedToken })).status, 403);
+  const signedOut = await api<{ sessions_revoked: number }>('/admin/users/usr-admin/force-logout', {
+    method: 'POST', token: secondAdminDevice.token,
+  });
+  assert.equal(signedOut.status, 200);
+  assert.ok(signedOut.json.data.sessions_revoked >= 2);
+  assert.equal((await api('/auth/me', { token: admin.token })).status, 401);
+  assert.equal((await api('/auth/me', { token: secondAdminDevice.token })).status, 401);
+  assert.equal((await api('/admin/impersonation', { method: 'DELETE', token: impersonatedToken })).status, 401);
+  assert.equal((await api('/auth/me', { token: cashier.token })).status, 200);
 });
 
 test('member and operator notifications are scoped, deduplicated, configurable and streamable', async () => {
@@ -1137,35 +1147,30 @@ test('member and operator notifications are scoped, deduplicated, configurable a
   const enableWarnings = await api('/notifications/preferences', { method: 'PATCH', token: manager, body: { kind: 'warning', enabled: true } });
   assert.equal(enableWarnings.status, 200);
 
-  const db = new DatabaseSync(database);
-  try {
-    const managerBefore = (await inbox(manager)).json.data;
-    assert.ok(managerBefore.items.some((item) => item.title === 'New loan application'));
-    db.prepare(`
-      INSERT INTO user_notifications (id, user_id, event_key, kind, title, message, created_at)
-      SELECT ?, id, 'stock-legacy-test', 'warning', 'Legacy POS warning', 'Old inventory notice', ?
-      FROM users WHERE email = 'manager@argivitstore.com'
-    `).run(crypto.randomUUID(), new Date().toISOString());
+  const managerBefore = (await inbox(manager)).json.data;
+  assert.ok(managerBefore.items.some((item) => item.title === 'New loan application'));
+  db.query(`
+    INSERT INTO user_notifications (id, user_id, event_key, kind, title, message, created_at)
+    SELECT ?, id, 'stock-legacy-test', 'warning', 'Legacy POS warning', 'Old inventory notice', ?
+    FROM users WHERE email = 'manager@argivitstore.com'
+  `, crypto.randomUUID(), new Date().toISOString());
 
-    db.prepare("UPDATE inventory_balances SET quantity_base = 0 WHERE product_id = 'prod-1'").run();
-    for (let iteration = 0; iteration < 2; iteration++) {
-      const scheduled = spawnSync('php', ['artisan', 'argivit:notifications', '--no-ansi'], {
-        cwd: backendDir, env, encoding: 'utf8', windowsHide: true,
-      });
-      assert.equal(scheduled.status, 0, scheduled.stdout || scheduled.stderr);
-    }
-    assert.equal((await inbox(admin)).json.data.items.filter((item) => item.title === 'Products out of stock').length, 1);
-    const managerAfter = (await inbox(manager)).json.data;
-    assert.deepEqual(managerAfter.items, managerBefore.items);
-    assert.equal(managerAfter.unread, managerBefore.unread);
-    const processorPosNotices = db.prepare(`
-      SELECT n.event_key FROM user_notifications n JOIN users u ON u.id = n.user_id
-      WHERE u.email = 'manager@argivitstore.com' AND (n.event_key LIKE 'stock-%' OR n.event_key LIKE 'lowstock-%')
-    `).all();
-    assert.deepEqual(processorPosNotices.map((row) => row.event_key), ['stock-legacy-test']);
-  } finally {
-    db.close();
+  db.query("UPDATE inventory_balances SET quantity_base = 0 WHERE product_id = 'prod-1'");
+  for (let iteration = 0; iteration < 2; iteration++) {
+    const scheduled = spawnSync('php', ['artisan', 'argivit:notifications', '--no-ansi'], {
+      cwd: backendDir, env, encoding: 'utf8', windowsHide: true,
+    });
+    assert.equal(scheduled.status, 0, scheduled.stdout || scheduled.stderr);
   }
+  assert.equal((await inbox(admin)).json.data.items.filter((item) => item.title === 'Products out of stock').length, 1);
+  const managerAfter = (await inbox(manager)).json.data;
+  assert.deepEqual(managerAfter.items, managerBefore.items);
+  assert.equal(managerAfter.unread, managerBefore.unread);
+  const processorPosNotices = db.query(`
+    SELECT n.event_key FROM user_notifications n JOIN users u ON u.id = n.user_id
+    WHERE u.email = 'manager@argivitstore.com' AND (n.event_key LIKE 'stock-%' OR n.event_key LIKE 'lowstock-%')
+  `);
+  assert.deepEqual(processorPosNotices.map((row) => row.event_key), ['stock-legacy-test']);
 
   const live = await fetch(baseUrl + '/api/v1/notifications/events', {
     headers: { Authorization: 'Bearer ' + admin, Accept: 'text/event-stream' }, signal: AbortSignal.timeout(24_000),

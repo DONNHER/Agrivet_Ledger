@@ -14,8 +14,8 @@ class DemoCatalogSeeder extends Seeder
     public function run(): void
     {
         if (!app()->environment('local', 'testing')
-            || (DB::connection()->getDriverName() !== 'sqlite' && !Sessions::allowsLocalDockerAuth())) {
-            throw new RuntimeException('Load demo inventory only into SQLite or local Docker PostgreSQL.');
+            || !Sessions::allowsLocalDockerAuth()) {
+            throw new RuntimeException('Load demo inventory only into local Docker PostgreSQL.');
         }
 
         $fixture = json_decode(file_get_contents(__DIR__.'/demo.json'), true, flags: JSON_THROW_ON_ERROR);

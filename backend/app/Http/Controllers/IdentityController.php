@@ -49,6 +49,7 @@ final class IdentityController extends Controller
             'email' => 'required|email|max:254',
             'password' => 'required|string',
             'remember' => 'sometimes|boolean',
+            'portal_role' => 'sometimes|in:cashier,admin',
             'captcha_token' => 'sometimes|nullable|string|max:512',
             'captcha_answer' => 'sometimes|nullable',
         ]);
@@ -64,6 +65,9 @@ final class IdentityController extends Controller
         }
         if ($user['account_status'] !== 'active') {
             return Api::fail('This account is currently disabled.', 403);
+        }
+        if (isset($input['portal_role']) && $input['portal_role'] !== $user['role']) {
+            return Api::fail('Use the sign-in portal for your account role.', 403);
         }
         $verifiedHash = $user['password_hash'];
         if (LegacyPassword::isLegacy($verifiedHash) && strlen($input['password']) <= 72 && !str_contains($input['password'], "\0")) {

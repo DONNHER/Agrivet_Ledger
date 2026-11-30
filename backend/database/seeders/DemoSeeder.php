@@ -16,8 +16,8 @@ class DemoSeeder extends Seeder
         }
 
         if ($accountsOnly && (config('argivit.auth_url')
-            || (DB::connection()->getDriverName() !== 'sqlite' && !Sessions::allowsLocalDockerAuth()))) {
-            throw new RuntimeException('Demo accounts require SQLite or local Docker PostgreSQL with password sign-in.');
+            || !Sessions::allowsLocalDockerAuth())) {
+            throw new RuntimeException('Demo accounts require local Docker PostgreSQL with password sign-in.');
         }
         DB::transaction(function () use ($accountsOnly): void {
             if (DB::table('users')->exists()) {

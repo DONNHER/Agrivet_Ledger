@@ -5,7 +5,7 @@
   "require": {
     "php": "^8.3",
     "ext-pdo": "*",
-    "ext-pdo_sqlite": "*",
+    "ext-pdo_pgsql": "*",
     "aws/aws-sdk-php": "^3.0",
     "firebase/php-jwt": "^7.0",
     "laravel/framework": "^13.0",

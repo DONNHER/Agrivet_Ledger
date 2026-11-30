@@ -22,14 +22,12 @@ final class Sql
 
     public static function rowSequence(string $alias = ''): string
     {
-        return $alias.(DB::connection()->getDriverName() === 'sqlite' ? 'rowid' : 'id');
+        return $alias.'id';
     }
 
     public static function dateRange(string $expression): string
     {
-        return DB::connection()->getDriverName() === 'pgsql'
-            ? "CAST($expression AS TIMESTAMPTZ) BETWEEN CAST(? AS TIMESTAMPTZ) AND CAST(? AS TIMESTAMPTZ)"
-            : "julianday($expression) BETWEEN julianday(?) AND julianday(?)";
+        return "CAST($expression AS TIMESTAMPTZ) BETWEEN CAST(? AS TIMESTAMPTZ) AND CAST(? AS TIMESTAMPTZ)";
     }
 
     public static function all(string $query, array $bindings = []): array

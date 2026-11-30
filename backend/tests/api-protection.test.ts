@@ -4,19 +4,17 @@ import fs from 'node:fs';
 import os from 'node:os';
 import path from 'node:path';
 import test from 'node:test';
+import { createTestPostgres } from './postgres.ts';
 
 test('API caps mixed traffic per IP and sends security headers on errors and HTTPS responses', () => {
   const backendDir = path.resolve(import.meta.dirname, '..');
   const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), 'argivit-api-protection-'));
-  const database = path.join(tempDir, 'protection.sqlite');
+  const db = createTestPostgres();
   const env = {
     ...process.env,
     APP_ENV: 'production',
     APP_DEBUG: 'false',
-    DB_CONNECTION: 'sqlite',
-    DB_SQLITE_DATABASE: database,
-    DB_URL: '',
-    DATABASE_URL: '',
+    ...db.env,
     AUTH_BASE_URL: '',
     AUTH_JWKS_URL: '',
     CACHE_STORE: 'array',
@@ -30,7 +28,6 @@ test('API caps mixed traffic per IP and sends security headers on errors and HTT
   };
 
   try {
-    fs.closeSync(fs.openSync(database, 'wx'));
     php(['artisan', 'migrate', '--force']);
     const results = JSON.parse(php(['-r', String.raw`
       require 'vendor/autoload.php';
@@ -45,7 +42,7 @@ test('API caps mixed traffic per IP and sends security headers on errors and HTT
                   'HTTP_ACCEPT' => 'application/json',
                   'CONTENT_TYPE' => 'application/json',
                   'REMOTE_ADDR' => $ip,
-                  'HTTP_X_FORWARDED_PROTO' => $forwardedProto,
+                  ...($forwardedProto === '' ? [] : ['HTTP_X_FORWARDED_PROTO' => $forwardedProto]),
               ], content: '{}'
           );
           $response = $kernel->handle($request);
@@ -77,7 +74,7 @@ test('API caps mixed traffic per IP and sends security headers on errors and HTT
       $result['beforeGlobalCap'] = api('/admin/governance');
       $result['globalCap'] = api('/health');
       $result['otherIp'] = api('/health', ip: '192.0.2.11', scheme: 'https');
-      $result['spoofedHttps'] = api('/health', ip: '192.0.2.12', forwardedProto: 'https');
+      $result['proxiedHttps'] = api('/health', ip: '192.0.2.12', forwardedProto: 'https');
       $result['notFound'] = api('/missing');
       $result['limits'] = App\Http\Middleware\ApiRateLimit::telemetry();
 
@@ -102,8 +99,9 @@ test('API caps mixed traffic per IP and sends security headers on errors and HTT
     assert.equal(results.globalCap.retry, '45');
     assert.equal(results.otherIp.status, 200);
     assert.equal(results.otherIp.remaining, '99');
-    assert.equal(results.otherIp.hsts, 'max-age=31536000');
-    assert.equal(results.spoofedHttps.hsts, null);
+    assert.equal(results.otherIp.hsts, 'max-age=31536000; includeSubDomains');
+    assert.equal(results.proxiedHttps.hsts, 'max-age=31536000; includeSubDomains');
+    assert.equal(results.health.hsts, null);
     assert.equal(results.notFound.status, 404);
     assert.equal(results.nextMinute.status, 200);
     assert.equal(results.nextMinute.remaining, '99');
@@ -120,6 +118,7 @@ test('API caps mixed traffic per IP and sends security headers on errors and HTT
     ));
     assert.deepEqual(tiers, { global: 100, auth: 40, public: 100, standard: 100, admin: 100 });
   } finally {
+    db.close();
     fs.rmSync(tempDir, { recursive: true, force: true });
   }
 });
