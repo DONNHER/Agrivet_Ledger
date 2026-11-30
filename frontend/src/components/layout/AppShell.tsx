@@ -92,7 +92,16 @@ const NAV_ITEMS: NavItem[] = [
     ],
   },
   { id: 'shareholders', label: 'Shareholders', icon: Users },
-  { id: 'loans', label: 'Loans', icon: Landmark },
+  {
+    id: 'loans',
+    label: 'Loans',
+    icon: Landmark,
+    subItems: [
+      { id: 'list', label: 'Loan List', roles: ['admin', 'manager'] },
+      { id: 'applications', label: 'Loan Applications', roles: ['admin', 'manager'] },
+      { id: 'accounts', label: 'Accounts & Repayment Schedule', roles: ['admin', 'manager'] },
+    ],
+  },
   { id: 'reports', label: 'Reports', icon: BarChart3 },
   {
     id: 'settings',
@@ -456,7 +465,8 @@ export function AppShell({
                   <button
                     type="button"
                     onClick={() => {
-                      setActiveWorkspace(item.id);
+                      if (item.id === 'loans') navigateToWorkspace('loans');
+                      else setActiveWorkspace(item.id);
                       if (hasSub) {
                         setExpandedGroups((prev) => ({ ...prev, [item.id]: true }));
                       }
@@ -513,7 +523,7 @@ export function AppShell({
                             navigateToWorkspace(item.id, sub.id);
                             setMobileOpen(false);
                           }}
-                          className={`block w-full rounded-md px-2.5 py-1.5 text-left text-xs transition-colors whitespace-nowrap ${
+                          className={`block w-full rounded-md px-2.5 py-1.5 text-left text-xs transition-colors ${
                             isSubActive
                               ? 'bg-white/15 font-semibold text-white'
                               : 'text-emerald-100/80 hover:bg-white/10 hover:text-white'
@@ -793,7 +803,8 @@ export function AppShell({
               <button
                 type="button"
                 onClick={() => {
-                  setActiveWorkspace(miniMenuItem.id);
+                  if (miniMenuItem.id === 'loans') navigateToWorkspace('loans');
+                  else setActiveWorkspace(miniMenuItem.id);
                   setMiniMenuId(null);
                 }}
                 className="flex min-w-0 flex-1 items-center gap-2.5 rounded-lg px-1.5 py-1 text-left hover:bg-[#F7F9F8]"
@@ -833,7 +844,7 @@ export function AppShell({
                               navigateToWorkspace(miniMenuItem.id, sub.id);
                               setMiniMenuId(null);
                             }}
-                            className={`flex w-full items-center justify-between rounded-lg px-3 py-2 text-left text-xs font-medium transition-colors whitespace-nowrap ${
+                            className={`flex w-full items-center justify-between gap-2 rounded-lg px-3 py-2 text-left text-xs font-medium transition-colors ${
                               isSubActive
                                 ? 'bg-[#F0FDF4] text-[#15803D] font-semibold'
                                 : 'text-[#334155] hover:bg-[#F7F9F8] hover:text-[#0F172A]'

@@ -74,7 +74,7 @@ export interface WorkspaceSubTabs {
   shop: string;
   orders: 'all' | 'confirmed' | 'fulfilled' | 'cancelled';
   inventory: 'balances' | 'movements' | 'receipt' | 'adjust' | 'create' | 'import-export';
-  loans: 'overview' | 'history';
+  loans: 'list' | 'applications' | 'accounts';
   settings: 'users' | 'site' | 'policy' | 'sync' | 'audit' | 'data';
 }
 
@@ -83,7 +83,7 @@ const DEFAULT_SUB_TABS: WorkspaceSubTabs = {
   shop: 'all',
   orders: 'all',
   inventory: 'balances',
-  loans: 'overview',
+  loans: 'list',
   settings: 'users',
 };
 
@@ -212,8 +212,9 @@ export const useAppStore = create<AppState>((set) => ({
           ? { adminMode: resolveAdminModeForWorkspace(state.adminMode, workspace) }
           : {};
       const nextFocus: WorkspaceFocus | null = focus ? { workspace, ...focus } : null;
+      const nextSubTab = subTab ?? (workspace === 'loans' ? DEFAULT_SUB_TABS.loans : undefined);
       if (
-        subTab &&
+        nextSubTab &&
         (workspace === 'pos' ||
           workspace === 'shop' ||
           workspace === 'orders' ||
@@ -227,7 +228,7 @@ export const useAppStore = create<AppState>((set) => ({
           ...nextAdminMode,
           subTabs: {
             ...state.subTabs,
-            [workspace]: subTab,
+            [workspace]: nextSubTab,
           },
         };
       }

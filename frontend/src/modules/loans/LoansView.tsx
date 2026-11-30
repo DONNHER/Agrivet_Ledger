@@ -41,11 +41,46 @@ type PendingLoanConfirm =
   | { kind: 'payment'; loan: Loan; amount: number }
   | { kind: 'overdue'; loan: Loan };
 
+const LOAN_STATUSES: Record<Loan['status'], string> = {
+  approved: 'Pending Disbursement',
+  disbursed: 'Disbursed',
+  active: 'Active',
+  overdue: 'Overdue',
+  fully_paid: 'Fully Paid',
+};
+
+const LOAN_SORTS = {
+  newest: 'Newest first',
+  oldest: 'Oldest first',
+  shareholder: 'Shareholder A–Z',
+  loanNumber: 'Loan ID A–Z',
+  balance: 'Highest balance',
+};
+
+type LoanSort = keyof typeof LOAN_SORTS;
+
+function compareLoans(a: Loan, b: Loan, sort: LoanSort): number {
+  switch (sort) {
+    case 'oldest': return a.created_at.localeCompare(b.created_at);
+    case 'shareholder': return (a.shareholder_name ?? '').localeCompare(b.shareholder_name ?? '');
+    case 'loanNumber': return a.loan_number.localeCompare(b.loan_number, undefined, { numeric: true });
+    case 'balance': return b.computed_balance - a.computed_balance;
+    default: return b.created_at.localeCompare(a.created_at);
+  }
+}
+
+function LoanStatus({ status }: { status: Loan['status'] }) {
+  const tone = status === 'overdue' ? 'red' : status === 'fully_paid' || status === 'active' ? 'green' : 'amber';
+  return <StatusLabel tone={tone} label={LOAN_STATUSES[status]} />;
+}
+
 export function LoansView() {
   const queryClient = useQueryClient();
   const session = useAppStore((state) => state.session);
   const workspaceFocus = useAppStore((state) => state.workspaceFocus);
   const clearWorkspaceFocus = useAppStore((state) => state.clearWorkspaceFocus);
+  const loanTab = useAppStore((state) => state.subTabs.loans);
+  const navigateToWorkspace = useAppStore((state) => state.navigateToWorkspace);
   const user = session?.user;
   const role = user?.role;
   const isManager = role === 'admin' || role === 'manager';
@@ -59,6 +94,7 @@ export function LoansView() {
   const [loansPerPage, setLoansPerPage] = useState(5);
   const [loanSearch, setLoanSearch] = useState('');
   const [loanStatusFilter, setLoanStatusFilter] = useState('');
+  const [loanSort, setLoanSort] = useState<LoanSort>('newest');
   const setFeedback = (next: { tone: 'green' | 'amber' | 'red'; text: string } | null) => {
     if (next) toast.feedback(next.tone, next.text);
   };
@@ -66,12 +102,8 @@ export function LoansView() {
 
   useEffect(() => {
     if (workspaceFocus?.workspace !== 'loans') return;
-    if (workspaceFocus.loanNumber || workspaceFocus.query) {
-      setLoanSearch(workspaceFocus.loanNumber || workspaceFocus.query || '');
-    }
-    if (workspaceFocus.status !== undefined) {
-      setLoanStatusFilter(workspaceFocus.status);
-    }
+    setLoanSearch(workspaceFocus.loanNumber ?? workspaceFocus.query ?? '');
+    setLoanStatusFilter(workspaceFocus.status === 'pending_disbursement' ? 'approved' : workspaceFocus.status ?? '');
     setLoansPage(1);
     clearWorkspaceFocus();
   }, [workspaceFocus, clearWorkspaceFocus]);
@@ -186,6 +218,15 @@ export function LoansView() {
 
   const data = dashboardQuery.data!;
   const isShareholder = data.mode === 'shareholder';
+  const search = loanSearch.trim().toLowerCase();
+  const filteredLoans = data.loans.filter((loan) =>
+    (!loanStatusFilter || loan.status === loanStatusFilter) &&
+    [loan.loan_number, loan.id, loan.shareholder_name, loan.membership_number]
+      .some((value) => value?.toLowerCase().includes(search))
+  ).sort((a, b) => compareLoans(a, b, loanSort) || a.loan_number.localeCompare(b.loan_number));
+  const totalLoanPages = Math.max(1, Math.ceil(filteredLoans.length / loansPerPage));
+  const safeLoansPage = Math.min(loansPage, totalLoanPages);
+  const pagedLoans = filteredLoans.slice((safeLoansPage - 1) * loansPerPage, safeLoansPage * loansPerPage);
 
   function handleConfirmTransaction() {
     if (!pendingConfirm) return;
@@ -373,8 +414,7 @@ export function LoansView() {
       ) : null}
 
       {/* MANAGER / ADMIN PORTFOLIO VIEW */}
-      {isManager ? (
-        <>
+      {isManager && loanTab === 'applications' ? (
           <section className="rounded-xl border border-[#E2E8E4] bg-white">
             <div className="border-b border-[#E2E8E4] px-5 py-4">
               <h2 className="font-display text-base font-semibold text-[#0F172A]">
@@ -466,154 +506,174 @@ export function LoansView() {
               </>
             )}
           </section>
+      ) : null}
 
-          <section className="space-y-4">
-            {(() => {
-              const q = loanSearch.trim().toLowerCase();
-              const filteredLoans = data.loans.filter((loan) => {
-                if (loanStatusFilter && loan.status !== loanStatusFilter) return false;
-                if (!q) return true;
-                return (
-                  loan.loan_number.toLowerCase().includes(q) ||
-                  (loan.shareholder_name || '').toLowerCase().includes(q) ||
-                  loan.status.toLowerCase().includes(q)
-                );
-              });
-              const totalLoanPages = Math.max(1, Math.ceil(filteredLoans.length / loansPerPage));
-              const safeLoansPage = Math.min(loansPage, totalLoanPages);
-              const pagedLoans = filteredLoans.slice(
-                (safeLoansPage - 1) * loansPerPage,
-                safeLoansPage * loansPerPage
-              );
+      {isManager && loanTab !== 'applications' ? (
+        <section className="space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <h3 className="font-display text-base font-semibold text-[#0F172A]">
+            {loanTab === 'list' ? 'Loan List' : 'Accounts & Repayment Schedule'} ({filteredLoans.length}
+            {filteredLoans.length !== data.loans.length ? ` of ${data.loans.length}` : ''})
+          </h3>
+          <div className="flex flex-wrap items-center gap-2">
+            <input
+              type="search"
+              aria-label="Search loans"
+              value={loanSearch}
+              onChange={(e) => {
+                setLoanSearch(e.target.value);
+                setLoansPage(1);
+              }}
+              placeholder="Search shareholder or loan ID…"
+              className="rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs focus:border-[#15803D] focus:outline-none"
+            />
+            <select
+              aria-label="Filter loan status"
+              value={loanStatusFilter}
+              onChange={(e) => {
+                setLoanStatusFilter(e.target.value);
+                setLoansPage(1);
+              }}
+              className="rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs"
+            >
+              <option value="">All statuses</option>
+              {Object.entries(LOAN_STATUSES).map(([status, label]) => <option key={status} value={status}>{label}</option>)}
+            </select>
+            <select
+              aria-label="Sort loans"
+              value={loanSort}
+              onChange={(e) => {
+                setLoanSort(e.target.value as LoanSort);
+                setLoansPage(1);
+              }}
+              className="rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs"
+            >
+              {Object.entries(LOAN_SORTS).map(([value, label]) => <option key={value} value={value}>{label}</option>)}
+            </select>
+            {loanSearch || loanStatusFilter ? (
+              <button
+                type="button"
+                onClick={() => {
+                  setLoanSearch('');
+                  setLoanStatusFilter('');
+                  setLoansPage(1);
+                }}
+                className="rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs font-medium text-[#475569] hover:border-[#15803D] hover:text-[#15803D]"
+              >
+                Clear
+              </button>
+            ) : null}
+          </div>
+        </div>
+
+        {filteredLoans.length === 0 ? (
+          <EmptyState
+            title={data.loans.length === 0 ? 'No loan accounts yet' : 'No matching loan accounts'}
+            description={
+              data.loans.length === 0
+                ? 'Approved applications appear here for disbursement and monthly installment tracking.'
+                : 'Clear or adjust the loan search/status filter to view all accounts.'
+            }
+          />
+        ) : (
+          <>
+            {loanTab === 'list' ? (
+              <div className="overflow-x-auto rounded-xl border border-[#E2E8E4] bg-white">
+                <table className="w-full whitespace-nowrap text-left text-sm" aria-label="Loan list">
+                  <thead className="border-b border-[#E2E8E4] bg-[#F7F9F8] text-xs text-[#475569]">
+                    <tr>
+                      <th scope="col" className="px-4 py-3">Loan ID</th>
+                      <th scope="col" className="px-4 py-3">Shareholder</th>
+                      <th scope="col" className="px-4 py-3">Status</th>
+                      <th scope="col" className="px-4 py-3 text-right">Principal</th>
+                      <th scope="col" className="px-4 py-3 text-right">Balance</th>
+                      <th scope="col" className="px-4 py-3">Created</th>
+                    </tr>
+                  </thead>
+                  <tbody className="divide-y divide-[#E2E8E4]">
+                    {pagedLoans.map((loan) => (
+                      <tr key={loan.id}>
+                        <th scope="row" className="px-4 py-3 font-mono font-medium">
+                          <button
+                            type="button"
+                            onClick={() => navigateToWorkspace('loans', 'accounts', { loanNumber: loan.loan_number })}
+                            className="text-[#15803D] underline-offset-4 hover:underline focus-visible:underline"
+                          >
+                            {loan.loan_number}
+                          </button>
+                        </th>
+                        <td className="px-4 py-3">
+                          {loan.shareholder_name || 'Member'}
+                          {loan.membership_number && <div className="text-xs text-[#64748B]">{loan.membership_number}</div>}
+                        </td>
+                        <td className="px-4 py-3"><LoanStatus status={loan.status} /></td>
+                        <td className="px-4 py-3 text-right tabular-nums">{formatPHP(loan.principal)}</td>
+                        <td className="px-4 py-3 text-right tabular-nums">{formatPHP(loan.computed_balance)}</td>
+                        <td className="px-4 py-3">{formatShortDate(loan.created_at)}</td>
+                      </tr>
+                    ))}
+                  </tbody>
+                </table>
+              </div>
+            ) : pagedLoans.map((loan) => {
+              const nextDue = loan.installments.find((i) => i.status !== 'paid');
+              const defaultPay = nextDue ? String(nextDue.amount_due - nextDue.amount_paid) : '';
+              const inputVal = paymentAmountByLoan[loan.id] ?? defaultPay;
+
               return (
-                <>
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <h3 className="font-display text-base font-semibold text-[#0F172A]">
-                      Cooperative Loan Accounts & Repayment Schedules ({filteredLoans.length}
-                      {filteredLoans.length !== data.loans.length ? ` of ${data.loans.length}` : ''})
-                    </h3>
-                    <div className="flex flex-wrap items-center gap-2">
-                      <input
-                        type="search"
-                        aria-label="Filter loan accounts"
-                        value={loanSearch}
-                        onChange={(e) => {
-                          setLoanSearch(e.target.value);
-                          setLoansPage(1);
-                        }}
-                        placeholder="Search loan # or member…"
-                        className="rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs focus:border-[#15803D] focus:outline-none"
-                      />
-                      <select
-                        aria-label="Filter loan status"
-                        value={loanStatusFilter}
-                        onChange={(e) => {
-                          setLoanStatusFilter(e.target.value);
-                          setLoansPage(1);
-                        }}
-                        className="rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs"
-                      >
-                        <option value="">All Statuses</option>
-                        <option value="pending_disbursement">Pending Disbursement</option>
-                        <option value="active">Active</option>
-                        <option value="overdue">Overdue</option>
-                        <option value="fully_paid">Fully Paid</option>
-                      </select>
-                      {loanSearch || loanStatusFilter ? (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            setLoanSearch('');
-                            setLoanStatusFilter('');
-                            setLoansPage(1);
-                          }}
-                          className="rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs font-medium text-[#475569] hover:border-[#15803D] hover:text-[#15803D]"
-                        >
-                          Clear
-                        </button>
-                      ) : null}
+                <div
+                  key={loan.id}
+                  className="rounded-xl border border-[#E2E8E4] bg-white p-5 space-y-4"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E2E8E4] pb-4">
+                    <div>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <span className="font-mono text-sm font-bold text-[#0F172A]">
+                          {loan.loan_number}
+                        </span>
+                        <LoanStatus status={loan.status} />
+                      </div>
+                      <div className="mt-1 text-xs text-[#64748B]">
+                        {loan.shareholder_name ? `${loan.shareholder_name} · ` : ''}
+                        Principal: {formatPHP(loan.principal)} · Interest:{' '}
+                        {formatPHP(loan.interest_amount)} · Term: {loan.term_months} mos
+                      </div>
+                    </div>
+
+                    <div className="text-right font-mono tabular-nums">
+                      <div className="text-xs text-[#64748B]">Computed Ledger Balance</div>
+                      <div className="text-lg font-bold text-[#0F172A]">
+                        {formatPHP(loan.computed_balance)}
+                      </div>
+                      <div className="text-[11px] text-[#15803D]">
+                        Paid: {formatPHP(loan.computed_total_paid)} /{' '}
+                        {formatPHP(loan.computed_total_payable)}
+                      </div>
                     </div>
                   </div>
 
-                  {filteredLoans.length === 0 ? (
-                    <EmptyState
-                      title={data.loans.length === 0 ? 'No loan accounts yet' : 'No matching loan accounts'}
-                      description={
-                        data.loans.length === 0
-                          ? 'Approved applications appear here for disbursement and monthly installment tracking.'
-                          : 'Clear or adjust the loan search/status filter to view all accounts.'
-                      }
-                    />
-                  ) : (
-                    <>
-                      {pagedLoans.map((loan) => {
-                        const nextDue = loan.installments.find((i) => i.status !== 'paid');
-                        const defaultPay = nextDue ? String(nextDue.amount_due - nextDue.amount_paid) : '';
-                        const inputVal = paymentAmountByLoan[loan.id] ?? defaultPay;
-
-                        return (
-                          <div
-                            key={loan.id}
-                            className="rounded-xl border border-[#E2E8E4] bg-white p-5 space-y-4"
-                          >
-                            <div className="flex flex-wrap items-start justify-between gap-4 border-b border-[#E2E8E4] pb-4">
-                              <div>
-                                <div className="flex flex-wrap items-center gap-2">
-                                  <span className="font-mono text-sm font-bold text-[#0F172A]">
-                                    {loan.loan_number}
-                                  </span>
-                                  <StatusLabel
-                                    tone={
-                                      loan.status === 'fully_paid'
-                                        ? 'green'
-                                        : loan.status === 'overdue'
-                                        ? 'red'
-                                        : 'amber'
-                                    }
-                                    label={loan.status.replace('_', ' ')}
-                                  />
-                                </div>
-                                <div className="mt-1 text-xs text-[#64748B]">
-                                  {loan.shareholder_name ? `${loan.shareholder_name} · ` : ''}
-                                  Principal: {formatPHP(loan.principal)} · Interest:{' '}
-                                  {formatPHP(loan.interest_amount)} · Term: {loan.term_months} mos
-                                </div>
-                              </div>
-
-                              <div className="text-right font-mono tabular-nums">
-                                <div className="text-xs text-[#64748B]">Computed Ledger Balance</div>
-                                <div className="text-lg font-bold text-[#0F172A]">
-                                  {formatPHP(loan.computed_balance)}
-                        </div>
-                        <div className="text-[11px] text-[#15803D]">
-                          Paid: {formatPHP(loan.computed_total_paid)} /{' '}
-                          {formatPHP(loan.computed_total_payable)}
-                        </div>
-                      </div>
+                  {loan.status === 'approved' ? (
+                    <div className="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50/70 p-3">
+                      <span className="text-xs font-medium text-[#14532D]">
+                        Loan approved and awaiting transactional disbursement.
+                      </span>
+                      <button
+                        type="button"
+                        disabled={disburseMutation.isPending}
+                        onClick={() => setPendingConfirm({ kind: 'disburse', loan })}
+                        className="inline-flex items-center gap-1.5 rounded-lg bg-[#15803D] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#166534]"
+                      >
+                        <CheckCircle2 className="h-3.5 w-3.5" />
+                        Disburse & Generate Schedule
+                      </button>
                     </div>
+                  ) : null}
 
-                    {loan.status === 'approved' ? (
-                      <div className="flex items-center justify-between rounded-lg border border-emerald-200 bg-emerald-50/70 p-3">
-                        <span className="text-xs font-medium text-[#14532D]">
-                          Loan approved and awaiting transactional disbursement.
-                        </span>
-                        <button
-                          type="button"
-                          disabled={disburseMutation.isPending}
-                          onClick={() => setPendingConfirm({ kind: 'disburse', loan })}
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#15803D] px-3.5 py-1.5 text-xs font-medium text-white hover:bg-[#166534]"
-                        >
-                          <CheckCircle2 className="h-3.5 w-3.5" />
-                          Disburse & Generate Schedule
-                        </button>
-                      </div>
-                    ) : null}
+                  {renderInstallmentTable(loan)}
 
-                    {renderInstallmentTable(loan)}
-
-                    {loan.status === 'active' || loan.status === 'overdue' ? (
-                      <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E8E4] pt-3">
-                        {role === 'manager' && !session?.impersonated_by && (
+                  {loan.status === 'active' || loan.status === 'overdue' ? (
+                    <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E8E4] pt-3">
+                      {role === 'manager' && !session?.impersonated_by && (
                         <div className="flex flex-wrap items-center gap-2">
                           <input
                             type="number"
@@ -644,23 +704,23 @@ export function LoansView() {
                             Record repayment
                           </button>
                         </div>
-                        )}
+                      )}
 
-                        {loan.status === 'active' ? (
-                          <button
-                            type="button"
-                            onClick={() => setPendingConfirm({ kind: 'overdue', loan })}
-                            className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-[#92400E] hover:bg-amber-100"
-                          >
-                            <AlertTriangle className="h-3.5 w-3.5" />
-                            Mark Next Installment Overdue
-                          </button>
-                        ) : null}
-                      </div>
-                    ) : null}
-                  </div>
-                );
-              })}
+                      {loan.status === 'active' ? (
+                        <button
+                          type="button"
+                          onClick={() => setPendingConfirm({ kind: 'overdue', loan })}
+                          className="inline-flex items-center gap-1.5 rounded-lg border border-amber-300 bg-amber-50 px-3 py-1.5 text-xs font-medium text-[#92400E] hover:bg-amber-100"
+                        >
+                          <AlertTriangle className="h-3.5 w-3.5" />
+                          Mark Next Installment Overdue
+                        </button>
+                      ) : null}
+                    </div>
+                  ) : null}
+                </div>
+              );
+            })}
               <div className="overflow-hidden rounded-xl border border-[#E2E8E4]">
                 <PaginationBar
                   page={safeLoansPage}
@@ -676,13 +736,9 @@ export function LoansView() {
                   }}
                 />
               </div>
-              </>
-            )}
-                </>
-              );
-            })()}
-          </section>
-        </>
+            </>
+          )}
+        </section>
       ) : null}
 
       <ConfirmDialog
