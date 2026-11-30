@@ -13,6 +13,7 @@ export type WorkspaceId =
   | 'loans'
   | 'reports'
   | 'settings'
+  | 'notification'
   | 'profile';
 
 export function getDefaultWorkspaceForRole(role: UserRole): WorkspaceId {
@@ -30,6 +31,7 @@ export function getDefaultWorkspaceForRole(role: UserRole): WorkspaceId {
 }
 
 export function canAccessWorkspace(role: UserRole, workspace: WorkspaceId): boolean {
+  if (workspace === 'notification') return true;
   const matrix: Record<UserRole, WorkspaceId[]> = {
     admin: ['dashboard', 'pos', 'shop', 'orders', 'inventory', 'shareholders', 'loans', 'reports', 'settings', 'profile'],
     manager: ['loans', 'shareholders', 'settings', 'profile'],
@@ -95,6 +97,10 @@ export interface WorkspaceFocus {
   status?: string;
   loanNumber?: string;
   memberQuery?: string;
+  notificationId?: string;
+  previousWorkspace?: WorkspaceId;
+  returnApprovalId?: string;
+  loanApplicationId?: string;
 }
 
 interface AppState {

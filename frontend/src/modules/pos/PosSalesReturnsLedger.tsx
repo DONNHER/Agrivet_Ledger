@@ -103,6 +103,7 @@ export function PosSalesReturnsLedger({
   const [paymentFilter, setPaymentFilter] = useState('');
   const [salesPage, setSalesPage] = useState(1);
   const [salesPerPage, setSalesPerPage] = useState(10);
+  const [resumeApprovalId, setResumeApprovalId] = useState<string | null>(null);
 
   useEffect(() => {
     if (workspaceFocus?.workspace !== 'pos') return;
@@ -110,7 +111,9 @@ export function PosSalesReturnsLedger({
     if (workspaceFocus.query !== undefined) {
       setSalesSearchInput(workspaceFocus.query);
       setSalesSearch(workspaceFocus.query.trim());
+      setPaymentFilter('');
     }
+    setResumeApprovalId(workspaceFocus.returnApprovalId ?? null);
     if (workspaceFocus.status !== undefined) {
       setStatusFilter(workspaceFocus.status);
     }
@@ -215,6 +218,42 @@ export function PosSalesReturnsLedger({
       (await apiRequest<ReturnApprovalRequest>(`/pos/returns/approvals/${pendingApproval!.id}`)).data,
   });
 
+  const resumedReturn = useQuery({
+    queryKey: ['resume-return-approval', session?.user.id, resumeApprovalId],
+    enabled: Boolean(resumeApprovalId && session?.user.role === 'cashier' && !offlineMode),
+    staleTime: 0,
+    retry: false,
+    queryFn: async ({ signal }) => {
+      const { data: approval } = await apiRequest<ReturnApprovalRequest>(
+        '/pos/returns/approvals/' + encodeURIComponent(resumeApprovalId!), { signal }
+      );
+      if (approval.status !== 'approved' || approval.consumed_at || approval.requested_by !== session?.user.id) {
+        throw new Error('This approval is no longer available to finish.');
+      }
+      const params = new URLSearchParams({ q: approval.sale_number });
+      const { data: sales } = await apiRequest<Sale[]>('/pos/sales?' + params, { signal });
+      const sale = sales.find((candidate) => candidate.id === approval.sale_id);
+      if (!sale || !approval.items.length || !approval.items.every((line) =>
+        sale.items.some((item) => item.id === line.sale_item_id && getRemainingQty(item) >= line.quantity)
+      )) {
+        throw new Error('The sale changed after approval. Review it before requesting a new approval.');
+      }
+
+      return { approval, sale };
+    },
+  });
+
+  useEffect(() => {
+    if (!resumeApprovalId || resumedReturn.isFetching) return;
+    if (resumedReturn.data) {
+      openReturnProcessor(resumedReturn.data.sale, resumedReturn.data.approval);
+      setResumeApprovalId(null);
+    } else if (resumedReturn.error) {
+      toast.error(resumedReturn.error.message);
+      setResumeApprovalId(null);
+    }
+  }, [resumeApprovalId, resumedReturn.data, resumedReturn.error, resumedReturn.isFetching]);
+
   useEffect(() => {
     const latest = approvalPollQuery.data;
     if (!latest || !pendingApproval || latest.id !== pendingApproval.id) return;
@@ -254,25 +293,27 @@ export function PosSalesReturnsLedger({
     }
   }, [approvalPollQuery.data, pendingApproval]);
 
-  function openReturnProcessor(sale: Sale) {
+  function openReturnProcessor(sale: Sale, approval?: ReturnApprovalRequest) {
     setReturningSale(sale);
     setCloseReturnConfirmOpen(false);
     setReturnError(null);
     setPendingApproval(null);
-    setApprovedApproval(null);
+    setApprovedApproval(approval ?? null);
     setVerifyError(null);
     setAdminLoginEmail('');
     setAdminLoginPassword('');
     setAdminDirectModalOpen(false);
     setAdminDirectPassword('');
     setAdminDirectError(null);
-    setReturnReason('Damaged packaging on delivery');
+    setReturnReason(approval?.reason ?? REASON_PRESETS[0]);
     const qtyMap: Record<string, string> = {};
     const flagMap: Record<string, boolean> = {};
     for (const item of sale.items) {
-      const rem = getRemainingQty(item);
-      qtyMap[item.id] = rem > 0 ? String(rem) : '0';
-      flagMap[item.id] = rem > 0;
+      const quantity = approval
+        ? approval.items.find((line) => line.sale_item_id === item.id)?.quantity ?? 0
+        : getRemainingQty(item);
+      qtyMap[item.id] = String(quantity);
+      flagMap[item.id] = quantity > 0;
     }
     setSelectedQtyByItem(qtyMap);
     setSelectedFlagByItem(flagMap);

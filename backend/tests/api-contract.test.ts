@@ -1114,6 +1114,37 @@ test('session timeout, devices, force sign-out, and impersonation share revocati
   assert.equal((await api('/auth/me', { token: cashier.token })).status, 200);
 });
 
+test('return notifications open the saved approval and only mark the selected notice read', async () => {
+  const cashier = await cashierSignIn();
+  const manager = await api<{ token: string }>('/auth/login', {
+    method: 'POST', body: { email: 'manager@argivitstore.com', password: 'Argivit2026!' },
+  });
+  assert.equal(manager.status, 200);
+
+  const ids = [crypto.randomUUID(), crypto.randomUUID()];
+  for (const [index, id] of ids.entries()) {
+    db.query(`
+      INSERT INTO user_notifications (id, user_id, event_key, kind, title, message, created_at)
+      VALUES (?, 'usr-cashier', ?, 'system', 'Return approved', 'Test notice', ?)
+    `, id, 'return-approved-rap-6abd000' + index, new Date().toISOString());
+  }
+
+  const selected = '/notifications/' + ids[0];
+  type Notice = { id: string; read_at: string | null; target: { type: string; id: string } };
+  const initial = await api<Notice>(selected, { token: cashier.token });
+  assert.equal(initial.status, 200);
+  assert.deepEqual(initial.json.data.target, { type: 'return_approval', id: 'rap-6abd0000' });
+  assert.equal(initial.json.data.read_at, null);
+  assert.equal((await api(selected, { token: manager.json.data.token })).status, 404);
+
+  await api(selected + '/read', { method: 'POST', token: manager.json.data.token });
+  assert.equal((await api<Notice>(selected, { token: cashier.token })).json.data.read_at, null);
+  assert.equal((await api(selected + '/read', { method: 'POST', token: cashier.token })).status, 200);
+  const snapshot = await api<{ items: Notice[] }>('/notifications', { token: cashier.token });
+  assert.ok(snapshot.json.data.items.find((item) => item.id === ids[0])?.read_at);
+  assert.equal(snapshot.json.data.items.find((item) => item.id === ids[1])?.read_at, null);
+});
+
 test('member and operator notifications are scoped, deduplicated, configurable and streamable', async () => {
   const logIn = async (email: string) => {
     const response = await api<{ token: string }>('/auth/login', {

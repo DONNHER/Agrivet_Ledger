@@ -956,6 +956,8 @@ export function AppShell({
                   ? effectiveAdminMode === 'loan'
                     ? 'Loan Reports'
                     : 'POS Reports'
+                  : activeWorkspace === 'notification'
+                  ? 'Notification'
                   : activeItem
                   ? t(getNavLabel(activeItem, user.role))
                   : t('Workspace')}
@@ -964,7 +966,7 @@ export function AppShell({
           </div>
 
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
-            {session && <NotificationBell key={session.user.id} session={session} offline={offlineMode} />}
+            {session && <NotificationBell key={session.user.id} session={session} offline={offlineMode} activeWorkspace={activeWorkspace} />}
             <label className="flex items-center">
               <span className="sr-only">{t('Language')}</span>
               <select

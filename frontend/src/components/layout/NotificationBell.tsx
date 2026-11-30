@@ -1,21 +1,11 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Bell, Settings2, X } from 'lucide-react';
+import { Bell, ChevronRight, Settings2, X } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
 import { formatDateTime } from '../../lib/productAssets';
+import { notificationKinds as kinds, type Notice, type NotificationKind as Kind } from '../../modules/notifications/notice';
+import { canAccessWorkspace, useAppStore, type WorkspaceId } from '../../stores/app-store';
 import type { AuthSession } from '../../types/domain';
-
-const kinds = { system: 'System updates', warning: 'Warnings', critical: 'Security and critical alerts', reminder: 'Reminders' } as const;
-type Kind = keyof typeof kinds;
-
-interface Notice {
-  id: string;
-  kind: Kind;
-  title: string;
-  message: string;
-  created_at: string;
-  read_at: string | null;
-}
 
 interface Inbox {
   items: Notice[];
@@ -55,13 +45,20 @@ async function streamInbox(token: string, signal: AbortSignal, onUpdate: (snapsh
 
 type InboxAction =
   | { type: 'read' }
+  | { type: 'read-one'; id: string }
   | { type: 'remove'; id: string }
   | { type: 'preference'; kind: Kind; enabled: boolean };
 
-export function NotificationBell({ session, offline }: { session: AuthSession; offline: boolean }) {
+export function NotificationBell({ session, offline, activeWorkspace }: {
+  session: AuthSession;
+  offline: boolean;
+  activeWorkspace: WorkspaceId;
+}) {
   const panelId = useId();
   const button = useRef<HTMLButtonElement>(null);
   const queryClient = useQueryClient();
+  const navigate = useAppStore((state) => state.navigateToWorkspace);
+  const focus = useAppStore((state) => state.workspaceFocus);
   const queryKey = ['notifications', session.user.id];
   const [open, setOpen] = useState(false);
   const [preferencesOpen, setPreferencesOpen] = useState(false);
@@ -99,6 +96,7 @@ export function NotificationBell({ session, offline }: { session: AuthSession; o
   const action = useMutation({
     mutationFn: async (request: InboxAction) => {
       if (request.type === 'read') return apiRequest('/notifications/read-all', { method: 'POST' });
+      if (request.type === 'read-one') return apiRequest('/notifications/' + encodeURIComponent(request.id) + '/read', { method: 'POST' });
       if (request.type === 'remove') return apiRequest('/notifications/' + encodeURIComponent(request.id), { method: 'DELETE' });
       return apiRequest('/notifications/preferences', {
         method: 'PATCH', body: JSON.stringify({ kind: request.kind, enabled: request.enabled }),
@@ -113,6 +111,36 @@ export function NotificationBell({ session, offline }: { session: AuthSession; o
   function close() {
     setOpen(false);
     button.current?.focus();
+  }
+
+  function openNotice(item: Notice) {
+    close();
+    setPreferencesOpen(false);
+    if (!offline && !item.read_at) action.mutate({ type: 'read-one', id: item.id });
+
+    const target = item.target;
+    const role = session.user.role;
+    if (target?.type === 'loan_applications' && canAccessWorkspace(role, 'loans')) {
+      void queryClient.invalidateQueries({ queryKey: ['loans-dashboard'] });
+      navigate('loans', 'applications', { loanApplicationId: target.id });
+    } else if (target?.type === 'loan_accounts' && canAccessWorkspace(role, 'loans')) {
+      void queryClient.invalidateQueries({ queryKey: ['loans-dashboard'] });
+      navigate('loans', 'accounts', {});
+    } else if (target?.type === 'membership' && canAccessWorkspace(role, 'shareholders')) {
+      navigate('shareholders');
+    } else if (target?.type === 'inventory' && canAccessWorkspace(role, 'inventory')) {
+      navigate('inventory', 'balances');
+    } else if (role === 'admin' && target?.type === 'audit') {
+      navigate('settings', 'audit');
+    } else if (role === 'admin' && target?.type === 'backups') {
+      navigate('settings', 'data');
+    } else {
+      queryClient.setQueryData(['notification-detail', userId, item.id], item);
+      navigate('notification', undefined, {
+        notificationId: item.id,
+        previousWorkspace: activeWorkspace === 'notification' ? focus?.previousWorkspace : activeWorkspace,
+      });
+    }
   }
 
   return (
@@ -172,16 +200,20 @@ export function NotificationBell({ session, offline }: { session: AuthSession; o
                 {!inbox.isLoading && !inbox.isError && items.length === 0 && <p className="p-4 text-sm text-slate-600">No notifications yet.</p>}
                 <ul className="divide-y divide-slate-200">
                   {items.map((item) => (
-                    <li key={item.id} className="flex items-start gap-3 px-4 py-3">
-                      <div className="min-w-0 flex-1">
-                        <p className="text-xs text-slate-600">{kinds[item.kind]}{item.read_at ? '' : ' · Unread'}</p>
-                        <p className="mt-0.5 text-sm font-semibold text-slate-900">{item.title}</p>
-                        <p className="break-words text-sm text-slate-700">{item.message}</p>
-                        <p className="mt-1 text-xs text-slate-600">{formatDateTime(item.created_at)}</p>
-                      </div>
+                    <li key={item.id} className="flex items-start gap-1 px-2 py-1">
+                      <button type="button" onClick={() => openNotice(item)}
+                        className="group flex min-w-0 flex-1 items-center gap-2 rounded-lg px-2 py-2 text-left hover:bg-emerald-50 focus-visible:outline-2 focus-visible:outline-emerald-700">
+                        <span className="min-w-0 flex-1">
+                          <span className="block text-xs text-slate-600">{kinds[item.kind]}{item.read_at ? '' : ' · Unread'}</span>
+                          <span className="mt-0.5 block break-words text-sm font-semibold text-slate-900 group-hover:text-emerald-800">{item.title}</span>
+                          <span className="block break-words text-sm text-slate-700">{item.message}</span>
+                          <span className="mt-1 block text-xs text-slate-600">{formatDateTime(item.created_at)}</span>
+                        </span>
+                        <ChevronRight aria-hidden="true" className="h-4 w-4 shrink-0 text-slate-500 group-hover:text-emerald-700" />
+                      </button>
                       <button type="button" aria-label={'Remove ' + item.title} disabled={actionDisabled}
                         onClick={() => action.mutate({ type: 'remove', id: item.id })}
-                        className="rounded p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-50">
+                        className="mt-1 rounded p-1.5 text-slate-600 hover:bg-slate-100 disabled:opacity-50">
                         <X aria-hidden="true" className="h-4 w-4" />
                       </button>
                     </li>

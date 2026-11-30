@@ -13,6 +13,7 @@ import { SessionGuard } from './modules/auth/SessionGuard';
 import { DashboardView } from './modules/dashboard/DashboardView';
 import { InventoryView } from './modules/inventory/InventoryView';
 import { LoansView } from './modules/loans/LoansView';
+import { NotificationDetailView } from './modules/notifications/NotificationDetailView';
 import { OrdersView } from './modules/orders/OrdersView';
 import { PosTerminalView } from './modules/pos/PosTerminalView';
 import { usePosSync } from './modules/pos/usePosSync';
@@ -220,7 +221,7 @@ function ArgivitRouter() {
   if (!canAccessWorkspace(session.user.role, workspace)) {
     workspace = getDefaultWorkspaceForRole(session.user.role);
   }
-  if (loanPortal && session.user.role !== 'shareholder' && !['loans', 'shareholders', 'settings', 'profile'].includes(workspace)) {
+  if (loanPortal && session.user.role !== 'shareholder' && !['loans', 'shareholders', 'settings', 'profile', 'notification'].includes(workspace)) {
     workspace = session.user.role === 'cashier' ? 'profile' : session.user.role === 'manager' ? 'loans' : 'shareholders';
   }
   if (workspace === 'loans' && !loanAccess) workspace = 'shareholders';
@@ -266,6 +267,7 @@ function ArgivitRouter() {
         : <LoansView />)}
       {workspace === 'reports' && <ReportsView />}
       {workspace === 'settings' && <SettingsView />}
+      {workspace === 'notification' && <NotificationDetailView session={session} offline={offlineMode} />}
       {workspace === 'profile' && <ProfileView />}
     </AppShell>
   );

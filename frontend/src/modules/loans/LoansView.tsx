@@ -90,6 +90,7 @@ export function LoansView() {
   const [paymentAmountByLoan, setPaymentAmountByLoan] = useState<Record<string, string>>({});
   const [appsPage, setAppsPage] = useState(1);
   const [appsPerPage, setAppsPerPage] = useState(10);
+  const [focusedApplicationId, setFocusedApplicationId] = useState<string>();
   const [loansPage, setLoansPage] = useState(1);
   const [loansPerPage, setLoansPerPage] = useState(5);
   const [loanSearch, setLoanSearch] = useState('');
@@ -104,15 +105,26 @@ export function LoansView() {
     if (workspaceFocus?.workspace !== 'loans') return;
     setLoanSearch(workspaceFocus.loanNumber ?? workspaceFocus.query ?? '');
     setLoanStatusFilter(workspaceFocus.status === 'pending_disbursement' ? 'approved' : workspaceFocus.status ?? '');
+    setFocusedApplicationId(workspaceFocus.loanApplicationId);
+    if (role === 'shareholder') {
+      setApplicationOpen(false);
+      setMemberSection(loanTab === 'applications' ? 'applications' : 'accounts');
+    }
     setLoansPage(1);
     clearWorkspaceFocus();
-  }, [workspaceFocus, clearWorkspaceFocus]);
+  }, [workspaceFocus, clearWorkspaceFocus, loanTab, role]);
 
   const dashboardQuery = useQuery({
     queryKey: ['loans-dashboard', user?.id],
     queryFn: async () =>
       (await apiRequest<ShareholderLoansDashboard | ManagerLoansDashboard>('/loans/dashboard')).data,
   });
+  const applications = dashboardQuery.data?.applications;
+  useEffect(() => {
+    if (!focusedApplicationId) return;
+    const index = applications?.findIndex((entry) => entry.id === focusedApplicationId) ?? -1;
+    if (index >= 0) setAppsPage(Math.floor(index / appsPerPage) + 1);
+  }, [focusedApplicationId, applications, appsPerPage]);
 
   const applyMutation = useMutation({
     mutationFn: async (params: LoanApplicationDraft) =>
@@ -439,7 +451,7 @@ export function LoansView() {
                     .map((app) => (
                   <div
                     key={app.id}
-                    className="flex flex-wrap items-center justify-between gap-4 px-5 py-4"
+                    className={`flex flex-wrap items-center justify-between gap-4 px-5 py-4 ${app.id === focusedApplicationId ? 'bg-emerald-50' : ''}`}
                   >
                     <div>
                       <div className="flex items-center gap-2">

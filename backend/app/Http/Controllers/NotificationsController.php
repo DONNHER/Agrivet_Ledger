@@ -59,6 +59,23 @@ final class NotificationsController extends Controller
         return Api::ok('All notifications marked as read.');
     }
 
+    public function show(Request $request, string $id): JsonResponse
+    {
+        $row = $this->noticeDetails($this->inbox(Api::actor($request))->where('user_notifications.id', $id))->first();
+        if ($row === null) {
+            return Api::fail('This notification is unavailable.', 404);
+        }
+
+        return Api::ok('Notification retrieved.', $this->formatNotice($row))->header('Cache-Control', 'no-store');
+    }
+
+    public function markOneRead(Request $request, string $id): JsonResponse
+    {
+        $this->inbox(Api::actor($request))->where('id', $id)->whereNull('read_at')->update(['read_at' => Api::now()]);
+
+        return Api::ok('Notification marked as read.');
+    }
+
     public function dismiss(Request $request, string $id): JsonResponse
     {
         $this->inbox(Api::actor($request))->where('id', $id)->update(['dismissed_at' => Api::now()]);
@@ -83,16 +100,49 @@ final class NotificationsController extends Controller
             DB::table('notification_preferences')->where('user_id', $actor['id'])->pluck('enabled', 'kind')->all());
 
         return [
-            'items' => (clone $query)->orderByDesc('created_at')->orderByDesc('id')->limit(30)->get(['id', 'kind', 'title', 'message', 'created_at', 'read_at']),
+            'items' => $this->noticeDetails(clone $query)
+                ->orderByDesc('user_notifications.created_at')->orderByDesc('user_notifications.id')->limit(30)
+                ->get()->map($this->formatNotice(...))->all(),
             'unread' => (clone $query)->whereNull('read_at')->count(),
             'preferences' => $preferences + array_fill_keys(NotificationInbox::KINDS, true),
             'stream_enabled' => (bool) config('argivit.notification_stream'),
         ];
     }
 
+    private function noticeDetails(Builder $query): Builder
+    {
+        return $query->leftJoin('audit_logs as audit', 'audit.id', '=', 'user_notifications.event_key')
+            ->select('user_notifications.*', 'audit.action as audit_action', 'audit.entity_id as audit_entity_id');
+    }
+
+    private function formatNotice(object $row): array
+    {
+        $key = $row->event_key;
+        $target = match (true) {
+            preg_match('/^return-(?:approval|approved|rejected)-(rap-[a-f0-9]+)$/D', $key, $match) === 1 =>
+                ['type' => 'return_approval', 'id' => $match[1]],
+            str_starts_with($key, NotificationInbox::LOAN_EVENT_PREFIX.'application-') =>
+                ['type' => 'loan_applications', 'id' => substr($key, strlen(NotificationInbox::LOAN_EVENT_PREFIX.'application-'))],
+            str_starts_with($key, NotificationInbox::LOAN_EVENT_PREFIX.'due-') => ['type' => 'loan_accounts'],
+            str_starts_with($key, 'stock-'), str_starts_with($key, 'lowstock-') => ['type' => 'inventory'],
+            str_starts_with($key, 'storage-'), $row->audit_action === 'system.backup_failed' => ['type' => 'backups'],
+            $row->audit_action === 'auth.suspicious_activity' => ['type' => 'audit'],
+            in_array($row->audit_action, ['shareholder.approved', 'shareholder.rejected'], true) => ['type' => 'membership'],
+            in_array($row->audit_action, ['loan_application.approved', 'loan_application.rejected'], true) =>
+                ['type' => 'loan_applications', 'id' => $row->audit_entity_id],
+            default => null,
+        };
+
+        return [
+            'id' => $row->id, 'kind' => $row->kind, 'title' => $row->title, 'message' => $row->message,
+            'created_at' => $row->created_at, 'read_at' => $row->read_at, 'target' => $target,
+        ];
+    }
+
     private function inbox(array $actor): Builder
     {
-        $inbox = DB::table('user_notifications')->where('user_id', $actor['id'])->whereNull('dismissed_at');
+        $inbox = DB::table('user_notifications')->where('user_notifications.user_id', $actor['id'])
+            ->whereNull('user_notifications.dismissed_at');
         if ($actor['role'] === 'manager') {
             $inbox->where('event_key', 'like', NotificationInbox::LOAN_EVENT_PREFIX.'%');
         }
