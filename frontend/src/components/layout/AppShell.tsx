@@ -6,7 +6,6 @@ import {
   ClipboardList,
   Landmark,
   LayoutDashboard,
-  Leaf,
   Menu,
   Package,
   PanelLeftClose,
@@ -329,7 +328,7 @@ export function AppShell({
       <div className="flex h-14 shrink-0 items-center justify-between border-b border-white/10 px-4">
         <div className="flex items-center gap-2.5">
           <div className="flex h-8 w-8 items-center justify-center rounded-lg bg-white/15">
-            <Leaf className="h-4 w-4 text-emerald-200" />
+            <span aria-hidden="true" className="store-logo" />
           </div>
           <span className="font-display text-base font-bold tracking-tight whitespace-nowrap">
             Argivit Store
@@ -584,7 +583,7 @@ export function AppShell({
           }}
           className="flex h-9 w-9 items-center justify-center rounded-lg bg-white/15 text-emerald-200 transition-colors hover:bg-white/25 hover:text-white"
         >
-          <Leaf className="h-4 w-4" />
+          <span aria-hidden="true" className="store-logo" />
         </button>
       </div>
 

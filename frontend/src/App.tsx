@@ -27,12 +27,14 @@ import type { AuthSession } from './types/domain';
 const queryClient = new QueryClient({
   defaultOptions: {
     queries: {
+      networkMode: getDesktopPosBridge() ? 'always' : 'online',
       retry: 1,
       staleTime: 60_000,
       gcTime: 15 * 60_000,
       refetchOnWindowFocus: false,
       refetchOnReconnect: 'always',
     },
+    mutations: { networkMode: getDesktopPosBridge() ? 'always' : 'online' },
   },
 });
 
@@ -108,15 +110,10 @@ function ArgivitRouter() {
     if (branding.primary_color) {
       document.documentElement.style.setProperty('--argivit-primary', branding.primary_color);
     }
-    if (branding.favicon_data_url) {
-      let link = document.querySelector<HTMLLinkElement>("link[rel='icon']");
-      if (!link) {
-        link = document.createElement('link');
-        link.rel = 'icon';
-        document.head.appendChild(link);
-      }
-      link.href = branding.favicon_data_url;
-    }
+    const logo = branding.logo_data_url || '/argivit-logo.jpg';
+    document.documentElement.style.setProperty('--argivit-logo', `url(${JSON.stringify(logo)})`);
+    const favicon = document.querySelector<HTMLLinkElement>("link[rel='icon']");
+    if (favicon) favicon.href = branding.favicon_data_url || logo;
   }, [publicSiteQuery.data]);
 
   // Access log page visit + client page-load latency telemetry
@@ -218,7 +215,8 @@ function ArgivitRouter() {
     session.user.role === 'shareholder' &&
     (!loanAccess || membership.data?.profile?.verification_status !== 'approved');
   const loanPortal = import.meta.env.VITE_ARGIVET_ENTRY === 'loan';
-  let workspace = offlineMode && session.user.role === 'cashier' ? 'pos' : activeWorkspace;
+  const cashierPaused = Boolean(getDesktopPosBridge()) && session.user.role === 'cashier' && offlineMode;
+  let workspace = offlineMode && !cashierPaused && session.user.role === 'cashier' ? 'pos' : activeWorkspace;
   if (!canAccessWorkspace(session.user.role, workspace)) {
     workspace = getDefaultWorkspaceForRole(session.user.role);
   }
@@ -251,7 +249,7 @@ function ArgivitRouter() {
     );
   }
 
-  return (
+  const shell = (
     <AppShell activeWorkspace={workspace} loanAccess={loanAccess} membershipPending={membershipPending}>
       {session.session && (
         <SessionGuard key={session.session.id} token={session.token} initial={session.session}
@@ -270,6 +268,17 @@ function ArgivitRouter() {
       {workspace === 'settings' && <SettingsView />}
       {workspace === 'profile' && <ProfileView />}
     </AppShell>
+  );
+  if (!getDesktopPosBridge()) return shell;
+  return (
+    <>
+      {cashierPaused && (
+        <main role="status" className="mx-auto max-w-lg p-6">
+          <EmptyState title="Cashier paused" description="Waiting for the Kali server. The register will reopen when the LAN connection returns." />
+        </main>
+      )}
+      <div hidden={cashierPaused} inert={cashierPaused}>{shell}</div>
+    </>
   );
 }
 

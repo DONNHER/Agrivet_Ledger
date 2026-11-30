@@ -15,7 +15,7 @@ import {
 import { apiRequest, ApiError } from '../../lib/api';
 import { useTranslate } from '../../lib/language';
 import { convertToBaseUnit, roundCurrency, validateStockAvailability } from '../../lib/domainRules';
-import { createPosSaleId, isPosConnectionError, loadPosCatalog, savePosCatalog } from '../../lib/posOffline';
+import { createPosSaleId, getDesktopPosBridge, isPosConnectionError, loadPosCatalog, savePosCatalog } from '../../lib/posOffline';
 import { fetchOnlinePosCatalog } from '../../lib/posCatalog';
 import {
   classifyScannedCode,
@@ -308,10 +308,12 @@ export function PosTerminalView({ isSyncing }: PosTerminalViewProps) {
         } catch (error) {
           if (!isPosConnectionError(error) && !(error instanceof ApiError && [502, 503, 504].includes(error.status))) throw error;
           setOfflineMode(true);
+          if (getDesktopPosBridge()) throw error;
           if (event.payload.payment_method !== 'cash') throw new Error(t('Server unavailable. Reconnect to finish this non-cash transaction.'));
         }
       }
 
+      if (getDesktopPosBridge()) throw new Error('Reconnect to the Kali server to complete this sale.');
       const requested = new Map(queuedStock);
       for (const item of event.payload.items) {
         const product = catalog.find((p) => p.id === item.product_id && p.status === 'active');

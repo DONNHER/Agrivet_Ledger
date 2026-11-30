@@ -28,7 +28,7 @@ export function SessionGuard({
     let nextActivity = 0;
 
     const refreshStatus = async (activity: boolean) => {
-      if (!active || updating || offline || !navigator.onLine || document.hidden) return;
+      if (!active || updating || offline || document.hidden) return;
       if (activity && Date.now() < nextActivity) return;
       if (activity) nextActivity = Date.now() + 10_000;
       updating = true;

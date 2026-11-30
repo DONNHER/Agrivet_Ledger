@@ -27,7 +27,7 @@ export function usePosSync() {
           signal: AbortSignal.any([signal, AbortSignal.timeout(3500)]),
         });
         if (!response.ok) throw new Error('POS service is unavailable.');
-        if (!signal.aborted) setOfflineMode(!navigator.onLine);
+        if (!signal.aborted) setOfflineMode(false);
         return true;
       } catch (error) {
         if (!signal.aborted) setOfflineMode(true);
@@ -39,16 +39,14 @@ export function usePosSync() {
 
   useEffect(() => {
     if (!user) return;
-    function handleOffline() { setOfflineMode(true); }
-    function handleOnline() { void refetch(); }
-    window.addEventListener('offline', handleOffline);
-    window.addEventListener('online', handleOnline);
-    if (!navigator.onLine) handleOffline();
+    function checkServer() { void refetch(); }
+    window.addEventListener('offline', checkServer);
+    window.addEventListener('online', checkServer);
     return () => {
-      window.removeEventListener('offline', handleOffline);
-      window.removeEventListener('online', handleOnline);
+      window.removeEventListener('offline', checkServer);
+      window.removeEventListener('online', checkServer);
     };
-  }, [user, refetch, setOfflineMode]);
+  }, [user, refetch]);
 
   const pendingEvents = offlineOutbox.filter((event) =>
     event.terminal_id === terminalId && (!event.cashier_id || event.cashier_id === user?.id)

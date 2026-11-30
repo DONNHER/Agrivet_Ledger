@@ -1,4 +1,4 @@
-import { Leaf, ShieldCheck, Store, UserCheck } from 'lucide-react';
+import { ShieldCheck, Store, UserCheck } from 'lucide-react';
 import { STORE_HERO_IMAGE } from '../../lib/productAssets';
 
 export function AuthShowcasePanel() {
@@ -7,7 +7,7 @@ export function AuthShowcasePanel() {
       <div className="flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5">
           <div className="flex h-9 w-9 shrink-0 items-center justify-center rounded-lg bg-white/15">
-            <Leaf className="h-5 w-5 text-emerald-200" />
+            <span aria-hidden="true" className="store-logo" />
           </div>
           <span className="font-display text-lg font-bold tracking-tight sm:text-xl">Argivit Store</span>
         </div>
