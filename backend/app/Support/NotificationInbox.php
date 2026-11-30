@@ -16,8 +16,13 @@ final class NotificationInbox
 
     public static function add(string $userId, string $key, string $kind, string $title, string $message): void
     {
+        $role = DB::table('users')->where('id', $userId)->value('role');
         if (!str_starts_with($key, self::LOAN_EVENT_PREFIX)
-            && DB::table('users')->where('id', $userId)->where('role', 'manager')->exists()) {
+            && $role === 'manager') {
+            return;
+        }
+        if ($role === 'cashier' && (str_starts_with($key, self::LOAN_EVENT_PREFIX)
+            || DB::table('audit_logs')->where('id', $key)->where('action', 'like', 'loan%')->exists())) {
             return;
         }
 

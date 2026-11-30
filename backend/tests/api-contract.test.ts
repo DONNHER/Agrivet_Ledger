@@ -1145,6 +1145,47 @@ test('return notifications open the saved approval and only mark the selected no
   assert.equal(snapshot.json.data.items.find((item) => item.id === ids[1])?.read_at, null);
 });
 
+test('cashiers cannot receive or access loan notifications, including legacy audit events', async () => {
+  const cashier = await cashierSignIn();
+  type Inbox = { items: Array<{ id: string }>; unread: number };
+  const before = (await api<Inbox>('/notifications', { token: cashier.token })).json.data;
+  const audit = db.query("SELECT id FROM audit_logs WHERE action LIKE 'loan%' LIMIT 1")[0];
+  assert.ok(audit);
+  const keys = ['loan-application-cashier-scope-test', String(audit.id)];
+  const ids = keys.map(() => crypto.randomUUID());
+  for (const [index, key] of keys.entries()) {
+    db.query(`
+      INSERT INTO user_notifications (id, user_id, event_key, kind, title, message, created_at)
+      VALUES (?, 'usr-cashier', ?, 'system', 'Loan notification', 'Legacy notice', ?)
+    `, ids[index], key, new Date().toISOString());
+  }
+  const after = (await api<Inbox>('/notifications', { token: cashier.token })).json.data;
+  assert.deepEqual(after.items, before.items);
+  assert.equal(after.unread, before.unread);
+  for (const id of ids) {
+    assert.equal((await api('/notifications/' + id, { token: cashier.token })).status, 404);
+    await api('/notifications/' + id + '/read', { method: 'POST', token: cashier.token });
+    await api('/notifications/' + id, { method: 'DELETE', token: cashier.token });
+    const row = db.query('SELECT read_at, dismissed_at FROM user_notifications WHERE id = ?', id)[0];
+    assert.deepEqual(row, { read_at: null, dismissed_at: null });
+  }
+  db.query("DELETE FROM user_notifications WHERE user_id = 'usr-cashier' AND event_key IN (?, ?)", ...keys);
+  const generated = spawnSync('php', ['-r', String.raw`
+    require 'vendor/autoload.php';
+    $app = require 'bootstrap/app.php';
+    $app->make(Illuminate\Contracts\Console\Kernel::class)->bootstrap();
+    foreach (json_decode(stream_get_contents(STDIN), true) as $key) {
+        App\Support\NotificationInbox::add('usr-cashier', $key, 'system', 'Loan notification', 'Test');
+    }
+    App\Support\NotificationInbox::add('usr-cashier', 'return-approved-rap-cafe0001', 'system', 'Return approved', 'Test');
+  `], { cwd: backendDir, env, input: JSON.stringify(keys), encoding: 'utf8', windowsHide: true });
+  assert.equal(generated.status, 0, generated.stderr || generated.stdout);
+  assert.equal(db.query("SELECT id FROM user_notifications WHERE user_id = 'usr-cashier' AND event_key IN (?, ?)", ...keys).length, 0);
+  const visible = (await api<Inbox>('/notifications', { token: cashier.token })).json.data;
+  assert.equal(visible.unread, before.unread + 1);
+  assert.equal(visible.items.length, before.items.length + 1);
+});
+
 test('member and operator notifications are scoped, deduplicated, configurable and streamable', async () => {
   const logIn = async (email: string) => {
     const response = await api<{ token: string }>('/auth/login', {

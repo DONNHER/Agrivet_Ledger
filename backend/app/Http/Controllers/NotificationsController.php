@@ -145,6 +145,13 @@ final class NotificationsController extends Controller
             ->whereNull('user_notifications.dismissed_at');
         if ($actor['role'] === 'manager') {
             $inbox->where('event_key', 'like', NotificationInbox::LOAN_EVENT_PREFIX.'%');
+        } elseif ($actor['role'] === 'cashier') {
+            $inbox->where('event_key', 'not like', NotificationInbox::LOAN_EVENT_PREFIX.'%')
+                ->whereNotExists(function (Builder $audit): void {
+                    $audit->selectRaw('1')->from('audit_logs as loan_audit')
+                        ->whereColumn('loan_audit.id', 'user_notifications.event_key')
+                        ->where('loan_audit.action', 'like', 'loan%');
+                });
         }
 
         return $inbox;
