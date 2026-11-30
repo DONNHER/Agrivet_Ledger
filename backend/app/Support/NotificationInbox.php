@@ -12,9 +12,15 @@ use Throwable;
 final class NotificationInbox
 {
     public const KINDS = ['system', 'warning', 'critical', 'reminder'];
+    public const LOAN_EVENT_PREFIX = 'loan-';
 
     public static function add(string $userId, string $key, string $kind, string $title, string $message): void
     {
+        if (!str_starts_with($key, self::LOAN_EVENT_PREFIX)
+            && DB::table('users')->where('id', $userId)->where('role', 'manager')->exists()) {
+            return;
+        }
+
         $enabled = DB::table('notification_preferences')->where('user_id', $userId)->where('kind', $kind)->value('enabled');
         if ($enabled === null) {
             $defaults = SiteSettings::category('notifications');
@@ -94,6 +100,9 @@ final class NotificationInbox
             if ($userId !== null) {
                 self::add($userId, $event, 'system', 'Membership review updated', 'Open Membership to view the decision.');
             }
+        } elseif ($action === 'loan_application.submitted') {
+            self::operators(['manager'], self::LOAN_EVENT_PREFIX.'application-'.$entityId, 'system',
+                'New loan application', 'Open Loans → Loan Applications to review the request.');
         } elseif (in_array($action, ['loan_application.approved', 'loan_application.rejected'], true)) {
             $userId = DB::table('loan_applications as a')->join('shareholder_profiles as sp', 'sp.id', '=', 'a.shareholder_id')
                 ->where('a.id', $entityId)->value('sp.user_id');
@@ -114,7 +123,7 @@ final class NotificationInbox
             ->where('p.status', 'active')->whereNull('p.deleted_at')->where('i.quantity_base', '<=', 0)->count();
         if ($outOfStock > 0) {
             $msg = "Inventory has {$outOfStock} active products with zero available stock.";
-            self::operators(['admin', 'manager'], 'stock-'.$date, 'warning', 'Products out of stock', $msg);
+            self::operators(['admin'], 'stock-'.$date, 'warning', 'Products out of stock', $msg);
             self::emailAdmins('Low Stock Warning — Out of Stock Items', $msg);
         }
 
@@ -123,7 +132,7 @@ final class NotificationInbox
             ->where('i.quantity_base', '>', 0)->where('i.quantity_base', '<=', $lowThreshold)->count();
         if ($lowStock > 0) {
             $msg = "Inventory has {$lowStock} active products at or below {$lowThreshold} kg low-stock threshold.";
-            self::operators(['admin', 'manager'], 'lowstock-'.$date, 'warning', 'Low stock threshold alert', $msg);
+            self::operators(['admin'], 'lowstock-'.$date, 'warning', 'Low stock threshold alert', $msg);
             self::emailAdmins('Low Stock Warning — Replenishment Needed', $msg);
         }
 
@@ -145,7 +154,7 @@ final class NotificationInbox
         foreach ($due as $installment) {
             $dueDate = substr($installment->due_date, 0, 10);
             $msg = "An installment is due on {$dueDate}. View Loans for details.";
-            self::add($installment->user_id, 'loan-due-'.$installment->id, 'reminder', 'Upcoming loan installment', $msg);
+            self::add($installment->user_id, self::LOAN_EVENT_PREFIX.'due-'.$installment->id, 'reminder', 'Upcoming loan installment', $msg);
             if (!empty(SiteSettings::category('email')['enable_email_alerts'])) {
                 self::emailUser($installment->email, 'Reminder: Upcoming Loan Installment', $msg);
             }

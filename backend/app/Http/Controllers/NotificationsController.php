@@ -16,7 +16,7 @@ final class NotificationsController extends Controller
 {
     public function index(Request $request): JsonResponse
     {
-        return Api::ok('Notifications retrieved.', $this->snapshot(Api::actor($request)['id']))
+        return Api::ok('Notifications retrieved.', $this->snapshot(Api::actor($request)))
             ->header('Cache-Control', 'no-store');
     }
 
@@ -34,7 +34,7 @@ final class NotificationsController extends Controller
                 if (Sessions::validOrigin($session, $actor) === null) {
                     return;
                 }
-                $encoded = json_encode($this->snapshot($actor['id']), JSON_THROW_ON_ERROR);
+                $encoded = json_encode($this->snapshot($actor), JSON_THROW_ON_ERROR);
                 if ($encoded !== $previous) {
                     echo 'data: '.$encoded."\n\n";
                     $previous = $encoded;
@@ -54,14 +54,14 @@ final class NotificationsController extends Controller
 
     public function markRead(Request $request): JsonResponse
     {
-        $this->inbox(Api::actor($request)['id'])->whereNull('read_at')->update(['read_at' => Api::now()]);
+        $this->inbox(Api::actor($request))->whereNull('read_at')->update(['read_at' => Api::now()]);
 
         return Api::ok('All notifications marked as read.');
     }
 
     public function dismiss(Request $request, string $id): JsonResponse
     {
-        $this->inbox(Api::actor($request)['id'])->where('id', $id)->update(['dismissed_at' => Api::now()]);
+        $this->inbox(Api::actor($request))->where('id', $id)->update(['dismissed_at' => Api::now()]);
 
         return Api::ok('Notification removed.');
     }
@@ -76,11 +76,11 @@ final class NotificationsController extends Controller
         return Api::ok('Notification preference saved.');
     }
 
-    private function snapshot(string $userId): array
+    private function snapshot(array $actor): array
     {
-        $query = $this->inbox($userId);
+        $query = $this->inbox($actor);
         $preferences = array_map(static fn ($enabled): bool => (bool) $enabled,
-            DB::table('notification_preferences')->where('user_id', $userId)->pluck('enabled', 'kind')->all());
+            DB::table('notification_preferences')->where('user_id', $actor['id'])->pluck('enabled', 'kind')->all());
 
         return [
             'items' => (clone $query)->orderByDesc('created_at')->orderByDesc('id')->limit(30)->get(['id', 'kind', 'title', 'message', 'created_at', 'read_at']),
@@ -90,8 +90,13 @@ final class NotificationsController extends Controller
         ];
     }
 
-    private function inbox(string $userId): Builder
+    private function inbox(array $actor): Builder
     {
-        return DB::table('user_notifications')->where('user_id', $userId)->whereNull('dismissed_at');
+        $inbox = DB::table('user_notifications')->where('user_id', $actor['id'])->whereNull('dismissed_at');
+        if ($actor['role'] === 'manager') {
+            $inbox->where('event_key', 'like', NotificationInbox::LOAN_EVENT_PREFIX.'%');
+        }
+
+        return $inbox;
     }
 }

@@ -1134,9 +1134,19 @@ test('member and operator notifications are scoped, deduplicated, configurable a
   const prefs = await api('/notifications/preferences', { method: 'PATCH', token: manager, body: { kind: 'warning', enabled: false } });
   assert.equal(prefs.status, 200);
   assert.equal((await inbox(manager)).json.data.preferences.warning, false);
+  const enableWarnings = await api('/notifications/preferences', { method: 'PATCH', token: manager, body: { kind: 'warning', enabled: true } });
+  assert.equal(enableWarnings.status, 200);
 
   const db = new DatabaseSync(database);
   try {
+    const managerBefore = (await inbox(manager)).json.data;
+    assert.ok(managerBefore.items.some((item) => item.title === 'New loan application'));
+    db.prepare(`
+      INSERT INTO user_notifications (id, user_id, event_key, kind, title, message, created_at)
+      SELECT ?, id, 'stock-legacy-test', 'warning', 'Legacy POS warning', 'Old inventory notice', ?
+      FROM users WHERE email = 'manager@argivitstore.com'
+    `).run(crypto.randomUUID(), new Date().toISOString());
+
     db.prepare("UPDATE inventory_balances SET quantity_base = 0 WHERE product_id = 'prod-1'").run();
     for (let iteration = 0; iteration < 2; iteration++) {
       const scheduled = spawnSync('php', ['artisan', 'argivit:notifications', '--no-ansi'], {
@@ -1145,7 +1155,14 @@ test('member and operator notifications are scoped, deduplicated, configurable a
       assert.equal(scheduled.status, 0, scheduled.stdout || scheduled.stderr);
     }
     assert.equal((await inbox(admin)).json.data.items.filter((item) => item.title === 'Products out of stock').length, 1);
-    assert.equal((await inbox(manager)).json.data.items.filter((item) => item.title === 'Products out of stock').length, 0);
+    const managerAfter = (await inbox(manager)).json.data;
+    assert.deepEqual(managerAfter.items, managerBefore.items);
+    assert.equal(managerAfter.unread, managerBefore.unread);
+    const processorPosNotices = db.prepare(`
+      SELECT n.event_key FROM user_notifications n JOIN users u ON u.id = n.user_id
+      WHERE u.email = 'manager@argivitstore.com' AND (n.event_key LIKE 'stock-%' OR n.event_key LIKE 'lowstock-%')
+    `).all();
+    assert.deepEqual(processorPosNotices.map((row) => row.event_key), ['stock-legacy-test']);
   } finally {
     db.close();
   }
