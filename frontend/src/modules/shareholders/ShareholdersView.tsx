@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Check, Download, FileCheck2, ShieldCheck, Upload, Wallet, X } from 'lucide-react';
+import { ArrowLeft, Check, Download, FileCheck2, ShieldCheck, Upload, Wallet, X } from 'lucide-react';
 import { apiRequest, ApiError } from '../../lib/api';
 import { formatDateTime, formatPHP } from '../../lib/productAssets';
 import { downloadVerificationDocument, uploadVerificationDocument } from '../../lib/verificationDocuments';
@@ -59,6 +59,7 @@ export function ShareholdersView() {
     if (next) toast.feedback(next.tone, next.text);
   };
   const [selectedShId, setSelectedShId] = useState<string | null>(null);
+  const backToDirectory = useRef<HTMLButtonElement>(null);
   const [pendingTx, setPendingTx] = useState<PendingShareholderTx | null>(null);
 
   // Shareholder self-service states
@@ -81,6 +82,10 @@ export function ShareholdersView() {
     queryFn: async () =>
       apiRequest<DirectoryShareholder[]>(`/shareholders?page=${dirPage}&per_page=${dirPerPage}`),
   });
+
+  useEffect(() => {
+    if (selectedShId) backToDirectory.current?.focus();
+  }, [selectedShId]);
 
   useEffect(() => {
     if (!isStaff || workspaceFocus?.workspace !== 'shareholders') return;
@@ -330,7 +335,7 @@ export function ShareholdersView() {
 
     const list = directoryQuery.data?.data || [];
     const dirMeta = (directoryQuery.data?.meta as PaginationMeta | undefined) || {};
-    const activeMember = list.find((m) => m.id === selectedShId) || list[0] || null;
+    const activeMember = list.find((m) => m.id === selectedShId);
     const memberApproved = activeMember?.verification_status === 'approved';
     const landPaperApproved = activeMember?.documents.some((doc) => isLandPaper(doc.document_type) && doc.has_file && doc.review_status === 'approved');
 
@@ -347,305 +352,318 @@ export function ShareholdersView() {
       });
     }
 
+    if (!selectedShId) {
+      return (
+        <section className="rounded-xl border border-[#E2E8E4] bg-white">
+          <div className="border-b border-[#E2E8E4] px-5 py-4">
+            <h2 className="font-display text-base font-semibold text-[#0F172A]">
+              Shareholder Members ({dirMeta.total ?? list.length})
+            </h2>
+            <p className="text-xs text-[#64748B]">
+              Select a member to review land papers, approve membership, or record share capital.
+            </p>
+          </div>
+          {list.length === 0 ? (
+            <EmptyState
+              title="No shareholders registered"
+              description="Shareholder profiles will appear here for verification."
+            />
+          ) : (
+            <div className="overflow-x-auto">
+              <table aria-label="Shareholder members" className="w-full text-left text-sm whitespace-nowrap">
+                <thead className="border-b border-[#E2E8E4] bg-[#F7F9F8] text-xs text-[#475569]">
+                  <tr>
+                    <th scope="col" className="px-5 py-3">Shareholder</th>
+                    <th scope="col" className="px-5 py-3">Membership ID</th>
+                    <th scope="col" className="px-5 py-3">Verification</th>
+                    <th scope="col" className="px-5 py-3 text-right">Verified share capital</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-[#E2E8E4]">
+                  {list.map((member) => (
+                    <tr
+                      key={member.id}
+                      onClick={() => {
+                        setPayAmount('');
+                        setPayMethod('cash');
+                        setPayRef('');
+                        setSelectedShId(member.id);
+                      }}
+                      className="cursor-pointer hover:bg-[#F7F9F8] focus-within:bg-[#F7F9F8]"
+                    >
+                      <th scope="row" className="px-5 py-3 font-medium">
+                        <button type="button" className="text-[#15803D] underline-offset-4 hover:underline focus-visible:underline">
+                          {member.first_name} {member.last_name}
+                        </button>
+                      </th>
+                      <td className="px-5 py-3 font-mono text-xs">{member.membership_number}</td>
+                      <td className="px-5 py-3">
+                        <StatusLabel
+                          tone={member.verification_status === 'approved' ? 'green' : member.verification_status === 'rejected' ? 'red' : 'amber'}
+                          label={member.verification_status.replace('_', ' ')}
+                        />
+                      </td>
+                      <td className="px-5 py-3 text-right tabular-nums">{formatPHP(member.capital_account?.paid_amount ?? 0)}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          )}
+          <PaginationBar
+            page={dirPage}
+            perPage={dirPerPage}
+            total={dirMeta.total ?? list.length}
+            totalPages={dirMeta.total_pages ?? 1}
+            itemCount={list.length}
+            isFetching={directoryQuery.isFetching}
+            onPageChange={setDirPage}
+            onPerPageChange={(next) => {
+              setDirPerPage(next);
+              setDirPage(1);
+            }}
+          />
+        </section>
+      );
+    }
+
     return (
       <div className="space-y-5">
-        <div className="grid grid-cols-1 gap-6 lg:grid-cols-12">
-          {/* Member Directory */}
-          <div className="rounded-xl border border-[#E2E8E4] bg-white lg:col-span-5">
-            <div className="border-b border-[#E2E8E4] px-5 py-4">
-              <h2 className="font-display text-base font-semibold text-[#0F172A]">
-                Shareholder Members ({dirMeta.total ?? list.length})
-              </h2>
-              <p className="text-xs text-[#64748B]">
-                Select a member to review land papers, approve membership, or record share capital.
-              </p>
-            </div>
-            <div className="divide-y divide-[#E2E8E4]">
-              {list.map((sh) => {
-                const selected = activeMember?.id === sh.id;
-                return (
-                  <button
-                    key={sh.id}
-                    type="button"
-                    onClick={() => {
-                      setSelectedShId(sh.id);
-                      setPayAmount('');
-                      setPayMethod('cash');
-                      setPayRef('');
-                    }}
-                    className={`flex w-full items-center justify-between gap-3 px-5 py-4 text-left transition-colors ${
-                      selected ? 'bg-[#F0FDF4]' : 'hover:bg-[#F7F9F8]'
-                    }`}
-                  >
-                    <div className="min-w-0">
-                      <div className="font-medium text-sm text-[#0F172A]">
-                        {sh.first_name} {sh.last_name}
-                      </div>
-                      <div className="mt-0.5 font-mono text-xs text-[#64748B]">
-                        {sh.membership_number} · Capital:{' '}
-                        {formatPHP(sh.capital_account?.paid_amount ?? 0)}
-                      </div>
-                    </div>
-                    <StatusLabel
-                      tone={
-                        sh.verification_status === 'approved'
-                          ? 'green'
-                          : sh.verification_status === 'rejected'
-                          ? 'red'
-                          : 'amber'
+        <button
+          ref={backToDirectory}
+          type="button"
+          onClick={() => setSelectedShId(null)}
+          className="inline-flex items-center gap-2 rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-sm font-medium text-[#14532D] hover:bg-[#F0FDF4]"
+        >
+          <ArrowLeft aria-hidden="true" className="h-4 w-4" />
+          Back to Shareholders
+        </button>
+        {!activeMember ? (
+          <EmptyState
+            title="Shareholder record unavailable"
+            description="Return to the list to select a shareholder."
+          />
+        ) : (
+          <>
+            <div className="rounded-xl border border-[#E2E8E4] bg-white p-5 space-y-4">
+              <div className="flex flex-wrap items-start justify-between gap-3">
+                <div>
+                  <div className="font-mono text-xs text-[#15803D]">
+                    {activeMember.membership_number}
+                  </div>
+                  <h3 className="font-display text-lg font-semibold text-[#0F172A]">
+                    {activeMember.first_name} {activeMember.last_name}
+                  </h3>
+                  <p className="text-xs text-[#64748B]">
+                    {activeMember.email} · {activeMember.contact_number || 'No phone'} ·{' '}
+                    {activeMember.address || 'No address'}
+                  </p>
+                </div>
+
+                <div className="flex items-center gap-2">
+                  {memberApproved ? (
+                    <StatusLabel tone="green" label="Membership approved" />
+                  ) : landPaperApproved ? (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        setPendingTx({
+                          kind: 'verify_membership',
+                          shId: activeMember.id,
+                          memberName: `${activeMember.first_name} ${activeMember.last_name}`,
+                          membershipNumber: activeMember.membership_number,
+                        })
                       }
-                      label={sh.verification_status.replace('_', ' ')}
-                    />
-                  </button>
-                );
-              })}
+                      className="inline-flex items-center gap-1.5 rounded-lg bg-[#15803D] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#166534]"
+                    >
+                      <ShieldCheck className="h-3.5 w-3.5" />
+                      Approve Membership
+                    </button>
+                  ) : (
+                    <p className="text-sm text-slate-600">Approve a land paper to continue.</p>
+                  )}
+                </div>
+              </div>
             </div>
-            <PaginationBar
-              page={dirPage}
-              perPage={dirPerPage}
-              total={dirMeta.total ?? list.length}
-              totalPages={dirMeta.total_pages ?? 1}
-              itemCount={list.length}
-              isFetching={directoryQuery.isFetching}
-              onPageChange={setDirPage}
-              onPerPageChange={(next) => {
-                setDirPerPage(next);
-                setDirPage(1);
-              }}
-            />
-          </div>
 
-          {/* Selected Member Verification & Capital Detail */}
-          <div className="space-y-5 lg:col-span-7">
-            {!activeMember ? (
-              <EmptyState
-                title="No shareholders registered"
-                description="Shareholder profiles will appear here for loan processor verification."
-              />
-            ) : (
-              <>
-                <div className="rounded-xl border border-[#E2E8E4] bg-white p-5 space-y-4">
-                  <div className="flex flex-wrap items-start justify-between gap-3">
-                    <div>
-                      <div className="font-mono text-xs text-[#15803D]">
-                        {activeMember.membership_number}
+            {/* Documents Queue */}
+            <div className="rounded-xl border border-[#E2E8E4] bg-white p-5 space-y-3">
+              <h4 className="font-display text-sm font-semibold text-[#0F172A]">
+                Submitted documents
+              </h4>
+              {activeMember.documents.length === 0 ? (
+                <p className="text-xs text-[#64748B]">No documents uploaded yet.</p>
+              ) : (
+                <div className="divide-y divide-[#E2E8E4]">
+                  {activeMember.documents.map((doc) => (
+                    <div
+                      key={doc.id}
+                      className="flex flex-wrap items-center justify-between gap-3 py-3"
+                    >
+                      <div>
+                        <div className="text-sm font-medium text-[#0F172A] capitalize">
+                          {documentLabel(doc.document_type)}
+                        </div>
+                        <div className="font-mono text-xs text-[#64748B]">{doc.file_name}</div>
                       </div>
-                      <h3 className="font-display text-lg font-semibold text-[#0F172A]">
-                        {activeMember.first_name} {activeMember.last_name}
-                      </h3>
-                      <p className="text-xs text-[#64748B]">
-                        {activeMember.email} · {activeMember.contact_number || 'No phone'} ·{' '}
-                        {activeMember.address || 'No address'}
-                      </p>
+                      <div className="flex items-center gap-2">
+                        {downloadButton(doc)}
+                        <StatusLabel
+                          tone={
+                            doc.review_status === 'approved'
+                              ? 'green'
+                              : doc.review_status === 'rejected'
+                              ? 'red'
+                              : 'amber'
+                          }
+                          label={doc.review_status}
+                        />
+                        {doc.review_status === 'pending' && (doc.has_file || !isLandPaper(doc.document_type)) ? (
+                          <>
+                            <button
+                              type="button"
+                              aria-label={`Approve ${doc.file_name}`}
+                              onClick={() =>
+                                setPendingTx({
+                                  kind: 'review_doc',
+                                  docId: doc.id,
+                                  docType: doc.document_type,
+                                  fileName: doc.file_name,
+                                  decision: 'approved',
+                                })
+                              }
+                              className="rounded border border-emerald-300 bg-emerald-50 p-1.5 text-[#15803D] hover:bg-emerald-100"
+                            >
+                              <Check className="h-3.5 w-3.5" />
+                            </button>
+                            <button
+                              type="button"
+                              aria-label={`Reject ${doc.file_name}`}
+                              onClick={() =>
+                                setPendingTx({
+                                  kind: 'review_doc',
+                                  docId: doc.id,
+                                  docType: doc.document_type,
+                                  fileName: doc.file_name,
+                                  decision: 'rejected',
+                                })
+                              }
+                              className="rounded border border-red-300 bg-red-50 p-1.5 text-[#DC2626] hover:bg-red-100"
+                            >
+                              <X className="h-3.5 w-3.5" />
+                            </button>
+                          </>
+                        ) : null}
+                      </div>
                     </div>
+                  ))}
+                </div>
+              )}
+            </div>
 
+            {/* Fixed Initial Share Capital Ledger */}
+            <div className="rounded-xl border border-[#E2E8E4] bg-white p-5 space-y-3">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h4 className="font-display text-sm font-semibold text-[#0F172A]">
+                    Fixed Share Capital Ledger
+                  </h4>
+                  <p className="text-xs text-[#64748B]">
+                    Verified contributions count toward the member’s required share capital.
+                  </p>
+                </div>
+                {activeMember.capital_account ? (
+                  <div className="text-right font-mono text-xs tabular-nums">
+                    <div className="font-semibold text-[#0F172A]">
+                      {formatPHP(activeMember.capital_account.paid_amount)} /{' '}
+                      {formatPHP(activeMember.capital_account.required_amount)}
+                    </div>
+                    <div className="text-[#64748B] capitalize">
+                      Status: {activeMember.capital_account.status}
+                    </div>
+                  </div>
+                ) : null}
+              </div>
+
+              {memberApproved && activeMember.capital_account ? (
+                <form onSubmit={handleCapitalEntry} className="grid gap-3 rounded-xl border border-emerald-100 bg-emerald-50/40 p-4 sm:grid-cols-3">
+                  <label className="min-w-0 text-xs font-semibold text-slate-700">
+                    Amount (PHP)
+                    <input type="number" min="0.01" step="0.01" required value={payAmount} onChange={(event) => setPayAmount(event.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal" />
+                  </label>
+                  <label className="min-w-0 text-xs font-semibold text-slate-700">
+                    Payment method
+                    <select value={payMethod} onChange={(event) => setPayMethod(event.target.value as ShareCapitalPayment['payment_method'])}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal">
+                      <option value="cash">Cash</option>
+                      <option value="bank_transfer">Bank transfer</option>
+                      <option value="gcash">GCash</option>
+                    </select>
+                  </label>
+                  <label className="min-w-0 text-xs font-semibold text-slate-700">
+                    Receipt reference
+                    <input type="text" required minLength={3} maxLength={150} value={payRef} onChange={(event) => setPayRef(event.target.value)}
+                      className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal" />
+                  </label>
+                  <button type="submit" disabled={recordCapitalMutation.isPending || payRef.trim().length < 3 || Number(payAmount) <= 0}
+                    className="justify-self-start rounded-lg bg-[#15803D] px-3.5 py-2 text-sm font-semibold text-white hover:bg-[#166534] disabled:opacity-50 sm:col-span-3">
+                    Record share capital
+                  </button>
+                </form>
+              ) : !memberApproved ? (
+                <p className="text-sm text-slate-600">Approve membership before recording share capital.</p>
+              ) : null}
+
+              <div className="divide-y divide-[#E2E8E4]">
+                {activeMember.capital_payments.map((pay) => (
+                  <div
+                    key={pay.id}
+                    className="flex flex-wrap items-center justify-between gap-3 py-3 text-xs"
+                  >
+                    <div>
+                      <div className="font-mono font-semibold text-[#0F172A]">
+                        {pay.reference} · {formatPHP(pay.amount)}
+                      </div>
+                      <div className="text-[#64748B] capitalize">
+                        {pay.payment_method.replace('_', ' ')} · {formatDateTime(pay.created_at)}
+                      </div>
+                    </div>
                     <div className="flex items-center gap-2">
-                      {memberApproved ? (
-                        <StatusLabel tone="green" label="Membership approved" />
-                      ) : landPaperApproved ? (
+                      <StatusLabel
+                        tone={
+                          pay.status === 'verified'
+                            ? 'green'
+                            : pay.status === 'rejected'
+                            ? 'red'
+                            : 'amber'
+                        }
+                        label={pay.status}
+                      />
+                      {memberApproved && pay.status === 'pending' ? (
                         <button
                           type="button"
                           onClick={() =>
                             setPendingTx({
-                              kind: 'verify_membership',
-                              shId: activeMember.id,
-                              memberName: `${activeMember.first_name} ${activeMember.last_name}`,
-                              membershipNumber: activeMember.membership_number,
+                              kind: 'verify_capital_pay',
+                              payId: pay.id,
+                              reference: pay.reference,
+                              amount: pay.amount,
+                              method: pay.payment_method,
                             })
                           }
-                          className="inline-flex items-center gap-1.5 rounded-lg bg-[#15803D] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#166534]"
+                          className="rounded-lg bg-[#15803D] px-3 py-1.5 font-medium text-white hover:bg-[#166534]"
                         >
-                          <ShieldCheck className="h-3.5 w-3.5" />
-                          Approve Membership
+                          Verify Payment
                         </button>
-                      ) : (
-                        <p className="text-sm text-slate-600">Approve a land paper to continue.</p>
-                      )}
+                      ) : null}
                     </div>
                   </div>
-                </div>
-
-                {/* Documents Queue */}
-                <div className="rounded-xl border border-[#E2E8E4] bg-white p-5 space-y-3">
-                  <h4 className="font-display text-sm font-semibold text-[#0F172A]">
-                    Submitted documents
-                  </h4>
-                  {activeMember.documents.length === 0 ? (
-                    <p className="text-xs text-[#64748B]">No documents uploaded yet.</p>
-                  ) : (
-                    <div className="divide-y divide-[#E2E8E4]">
-                      {activeMember.documents.map((doc) => (
-                        <div
-                          key={doc.id}
-                          className="flex flex-wrap items-center justify-between gap-3 py-3"
-                        >
-                          <div>
-                            <div className="text-sm font-medium text-[#0F172A] capitalize">
-                              {documentLabel(doc.document_type)}
-                            </div>
-                            <div className="font-mono text-xs text-[#64748B]">{doc.file_name}</div>
-                          </div>
-                          <div className="flex items-center gap-2">
-                            {downloadButton(doc)}
-                            <StatusLabel
-                              tone={
-                                doc.review_status === 'approved'
-                                  ? 'green'
-                                  : doc.review_status === 'rejected'
-                                  ? 'red'
-                                  : 'amber'
-                              }
-                              label={doc.review_status}
-                            />
-                            {doc.review_status === 'pending' && (doc.has_file || !isLandPaper(doc.document_type)) ? (
-                              <>
-                                <button
-                                  type="button"
-                                  aria-label={`Approve ${doc.file_name}`}
-                                  onClick={() =>
-                                    setPendingTx({
-                                      kind: 'review_doc',
-                                      docId: doc.id,
-                                      docType: doc.document_type,
-                                      fileName: doc.file_name,
-                                      decision: 'approved',
-                                    })
-                                  }
-                                  className="rounded border border-emerald-300 bg-emerald-50 p-1.5 text-[#15803D] hover:bg-emerald-100"
-                                >
-                                  <Check className="h-3.5 w-3.5" />
-                                </button>
-                                <button
-                                  type="button"
-                                  aria-label={`Reject ${doc.file_name}`}
-                                  onClick={() =>
-                                    setPendingTx({
-                                      kind: 'review_doc',
-                                      docId: doc.id,
-                                      docType: doc.document_type,
-                                      fileName: doc.file_name,
-                                      decision: 'rejected',
-                                    })
-                                  }
-                                  className="rounded border border-red-300 bg-red-50 p-1.5 text-[#DC2626] hover:bg-red-100"
-                                >
-                                  <X className="h-3.5 w-3.5" />
-                                </button>
-                              </>
-                            ) : null}
-                          </div>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </div>
-
-                {/* Fixed Initial Share Capital Ledger */}
-                <div className="rounded-xl border border-[#E2E8E4] bg-white p-5 space-y-3">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <h4 className="font-display text-sm font-semibold text-[#0F172A]">
-                        Fixed Share Capital Ledger
-                      </h4>
-                      <p className="text-xs text-[#64748B]">
-                        Verified contributions count toward the member’s required share capital.
-                      </p>
-                    </div>
-                    {activeMember.capital_account ? (
-                      <div className="text-right font-mono text-xs tabular-nums">
-                        <div className="font-semibold text-[#0F172A]">
-                          {formatPHP(activeMember.capital_account.paid_amount)} /{' '}
-                          {formatPHP(activeMember.capital_account.required_amount)}
-                        </div>
-                        <div className="text-[#64748B] capitalize">
-                          Status: {activeMember.capital_account.status}
-                        </div>
-                      </div>
-                    ) : null}
-                  </div>
-
-                  {memberApproved && activeMember.capital_account ? (
-                    <form onSubmit={handleCapitalEntry} className="grid gap-3 rounded-xl border border-emerald-100 bg-emerald-50/40 p-4 sm:grid-cols-3">
-                      <label className="min-w-0 text-xs font-semibold text-slate-700">
-                        Amount (PHP)
-                        <input type="number" min="0.01" step="0.01" required value={payAmount} onChange={(event) => setPayAmount(event.target.value)}
-                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal" />
-                      </label>
-                      <label className="min-w-0 text-xs font-semibold text-slate-700">
-                        Payment method
-                        <select value={payMethod} onChange={(event) => setPayMethod(event.target.value as ShareCapitalPayment['payment_method'])}
-                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal">
-                          <option value="cash">Cash</option>
-                          <option value="bank_transfer">Bank transfer</option>
-                          <option value="gcash">GCash</option>
-                        </select>
-                      </label>
-                      <label className="min-w-0 text-xs font-semibold text-slate-700">
-                        Receipt reference
-                        <input type="text" required minLength={3} maxLength={150} value={payRef} onChange={(event) => setPayRef(event.target.value)}
-                          className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal" />
-                      </label>
-                      <button type="submit" disabled={recordCapitalMutation.isPending || payRef.trim().length < 3 || Number(payAmount) <= 0}
-                        className="justify-self-start rounded-lg bg-[#15803D] px-3.5 py-2 text-sm font-semibold text-white hover:bg-[#166534] disabled:opacity-50 sm:col-span-3">
-                        Record share capital
-                      </button>
-                    </form>
-                  ) : !memberApproved ? (
-                    <p className="text-sm text-slate-600">Approve membership before recording share capital.</p>
-                  ) : null}
-
-                  <div className="divide-y divide-[#E2E8E4]">
-                    {activeMember.capital_payments.map((pay) => (
-                      <div
-                        key={pay.id}
-                        className="flex flex-wrap items-center justify-between gap-3 py-3 text-xs"
-                      >
-                        <div>
-                          <div className="font-mono font-semibold text-[#0F172A]">
-                            {pay.reference} · {formatPHP(pay.amount)}
-                          </div>
-                          <div className="text-[#64748B] capitalize">
-                            {pay.payment_method.replace('_', ' ')} · {formatDateTime(pay.created_at)}
-                          </div>
-                        </div>
-                        <div className="flex items-center gap-2">
-                          <StatusLabel
-                            tone={
-                              pay.status === 'verified'
-                                ? 'green'
-                                : pay.status === 'rejected'
-                                ? 'red'
-                                : 'amber'
-                            }
-                            label={pay.status}
-                          />
-                          {memberApproved && pay.status === 'pending' ? (
-                            <button
-                              type="button"
-                              onClick={() =>
-                                setPendingTx({
-                                  kind: 'verify_capital_pay',
-                                  payId: pay.id,
-                                  reference: pay.reference,
-                                  amount: pay.amount,
-                                  method: pay.payment_method,
-                                })
-                              }
-                              className="rounded-lg bg-[#15803D] px-3 py-1.5 font-medium text-white hover:bg-[#166534]"
-                            >
-                              Verify Payment
-                            </button>
-                          ) : null}
-                        </div>
-                      </div>
-                    ))}
-                  </div>
-                </div>
-              </>
-            )}
-          </div>
-        </div>
-
+                ))}
+              </div>
+            </div>
+          </>
+        )}
         <ConfirmDialog
           open={Boolean(confirmConfig)}
           title={confirmConfig?.title || ''}
