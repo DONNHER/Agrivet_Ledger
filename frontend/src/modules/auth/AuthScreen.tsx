@@ -77,6 +77,8 @@ export function AuthScreen({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const desktopRegister = Boolean(getDesktopPosBridge());
+  const desktopPortalRole = desktopRegister && (portal === 'cashier' || portal === 'admin') ? portal : undefined;
+  const rememberCashier = desktopPortalRole === 'cashier';
   const [remember, setRemember] = useState(false);
   const [recoveryAvailable, setRecoveryAvailable] = useState(false);
   const [recovering, setRecovering] = useState(false);
@@ -93,7 +95,7 @@ export function AuthScreen({
   const [code, setCode] = useState('');
   const [captcha, setCaptcha] = useState<CaptchaChallenge | null>(null);
   const [captchaAnswer, setCaptchaAnswer] = useState('');
-  const sampleAccounts = [
+  const sampleAccounts = desktopPortalRole ? DEMO_ACCOUNTS.filter((account) => account.portal === portal) : [
     ...DEMO_ACCOUNTS.filter((account) => account.portal === portal),
     ...DEMO_ACCOUNTS.filter((account) => account.portal !== portal),
   ];
@@ -202,7 +204,8 @@ export function AuthScreen({
         body: JSON.stringify({
           email: targetEmail,
           password: targetPassword,
-          remember: desktopRegister || remember,
+          remember: rememberCashier || remember,
+          ...(desktopPortalRole ? { portal_role: desktopPortalRole } : {}),
           ...(captcha ? { captcha_token: captcha.challenge_token, captcha_answer: captchaAnswer.trim() } : {}),
         }),
       });
@@ -542,9 +545,9 @@ export function AuthScreen({
               </div>
             ) : null}
 
-            {mode === 'login' && (!desktopRegister || recoveryAvailable) && (
+            {mode === 'login' && (!rememberCashier || recoveryAvailable) && (
               <div className="flex flex-wrap items-center justify-between gap-3 text-sm">
-                {!desktopRegister && (
+                {!rememberCashier && (
                   <label className="inline-flex min-h-8 items-center gap-2">
                     <input type="checkbox" className="h-4 w-4 accent-emerald-700" checked={remember}
                       onChange={(event) => setRemember(event.target.checked)} />

@@ -1,14 +1,16 @@
 # Agrivit Cashier for Windows
 
-The installer includes Electron, the React app, and native SQLite. The cashier computer needs a reachable Laravel URL for first sign-in and product download. After setup, the desktop app can reopen offline and queue cash sales in `cashier.sqlite` under its Windows application data directory. Keep using the same Windows profile and cashier account until the app confirms that its sales have synced.
+Agrivit Cashier includes **Cashier POS** and **Admin** portals. Both connect to the configured Laravel server. The register and inventory work over the local network during an internet outage. If the server becomes unreachable, the cashier workspace pauses until it reconnects.
 
 ## Install and connect
 
 1. Run `Agrivit-Cashier-Setup-*.exe` and open **Agrivit Cashier**.
-2. On **Server connection**, enter the public HTTPS origin of Laravel, such as `https://pos.example.com`. For testing Laravel on the same computer, `http://localhost:8000` also works.
-3. Sign in online with the assigned cashier account and wait for the product catalog to load. Pending cash sales sync automatically in batches when the same server is reachable again.
+2. On **Server connection**, enter the Laravel origin. For the Kali VM, use `http://192.168.95.128:8081`.
+3. Choose **Cashier POS** or **Admin** and sign in with the corresponding account.
 
 Use **Register → Server connection** to update the server address. The app keeps the existing address while offline sales are pending.
+
+The app stores the server address, product cache, and pending sales in `cashier-store.json` under its Windows application data directory. On first launch with a legacy `cashier.sqlite` file and no JSON store, it imports the settings and sales. Keep the same Windows profile and cashier account until existing sales have synced.
 
 ## Build and test
 

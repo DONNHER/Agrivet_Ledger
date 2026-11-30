@@ -5,7 +5,8 @@ const { ORIGIN, normalizeApiOrigin, verifyApiOrigin, openLoopback } = require('.
 
 async function launch() {
   if (process.platform !== 'win32') throw new Error('The standalone register targets Windows.');
-  const database = openCashierDatabase(join(app.getPath('userData'), 'cashier-store.json'));
+  const userData = app.getPath('userData');
+  const database = openCashierDatabase(join(userData, 'cashier-store.json'), join(userData, 'cashier.sqlite'));
   if (!database.getApiOrigin() && process.env.ARGIVIT_API_URL) {
     database.setApiOrigin(normalizeApiOrigin(process.env.ARGIVIT_API_URL));
   }

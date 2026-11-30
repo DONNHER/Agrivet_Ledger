@@ -109,7 +109,10 @@ function openLoopback({ dist, desktopPath, getApiOrigin }) {
     }
     const setup = ['/setup.html', '/setup.js', '/setup.css'].includes(relative);
     const directory = setup ? desktopPath : dist;
-    const file = resolve(directory, `.${relative}`);
+    let file = resolve(directory, `.${relative}`);
+    if ((!file.startsWith(directory + sep) || !existsSync(file) || !statSync(file).isFile()) && !setup && !extname(relative)) {
+      file = resolve(dist, 'index.html');
+    }
     if (!file.startsWith(directory + sep) || !existsSync(file) || !statSync(file).isFile()) {
       return json(response, 404, 'The requested local asset was not found.');
     }

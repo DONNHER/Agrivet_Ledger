@@ -534,15 +534,15 @@ export function DashboardView() {
                   {isLoanDashboard
                     ? `Cooperative Loan Volume (${range.toUpperCase()})`
                     : isPosDashboard
-                    ? `POS Sales Revenue Trend (${range.toUpperCase()})`
-                    : `Transaction Overview (${range.toUpperCase()})`}
+                      ? `POS Sales Revenue Trend (${range.toUpperCase()})`
+                      : `Transaction Overview (${range.toUpperCase()})`}
                 </h2>
                 <p className="text-xs text-[#64748B]">
                   {isLoanDashboard
                     ? 'Daily cooperative loan origination volume across the selected date window'
                     : isPosDashboard
-                    ? 'Daily POS & online shop revenue across the selected date window'
-                    : 'Daily POS revenue and cooperative loan volume across the selected date window'}
+                      ? 'Daily POS & online shop revenue across the selected date window'
+                      : 'Daily POS revenue and cooperative loan volume across the selected date window'}
                 </p>
               </div>
               <Activity className="h-4 w-4 text-[#15803D]" />

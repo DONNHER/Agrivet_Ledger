@@ -1,20 +1,24 @@
-import { ArrowRight, Briefcase, ShieldCheck, ShoppingBag } from 'lucide-react';
+import { ArrowRight, Briefcase, ShieldCheck, ShoppingBag, Store } from 'lucide-react';
 import { AuthShowcasePanel } from './AuthShowcasePanel';
 
-export type PortalRoute = '/admin-login' | '/manager' | '/online-shop';
+export type PortalRoute = '/admin-login' | '/manager' | '/online-shop' | '/cashier';
 
-const PORTALS: Array<{
+interface Portal {
   route: PortalRoute;
   label: string;
   description: string;
   icon: typeof ShieldCheck;
-}> = [
-  {
-    route: '/admin-login',
-    label: 'Admin Login',
-    description: 'System administration, approvals, inventory & loan governance',
-    icon: ShieldCheck,
-  },
+}
+
+const ADMIN_PORTAL: Portal = {
+  route: '/admin-login',
+  label: 'Admin Login',
+  description: 'System administration, approvals, inventory & loan governance',
+  icon: ShieldCheck,
+};
+
+const WEB_PORTALS: Portal[] = [
+  ADMIN_PORTAL,
   {
     route: '/manager',
     label: 'Loan Processor',
@@ -29,7 +33,23 @@ const PORTALS: Array<{
   },
 ];
 
-export function PortalScreen({ onSelectPortal }: { onSelectPortal: (route: PortalRoute) => void }) {
+const DESKTOP_PORTALS: Portal[] = [
+  {
+    route: '/cashier',
+    label: 'Cashier POS',
+    description: 'Scan products, complete checkout, and handle pickups.',
+    icon: Store,
+  },
+  {
+    ...ADMIN_PORTAL,
+    label: 'Admin',
+  },
+];
+
+export function PortalScreen({ onSelectPortal, desktop = false }: {
+  onSelectPortal: (route: PortalRoute) => void;
+  desktop?: boolean;
+}) {
   return (
     <div className="flex min-h-screen flex-col bg-[#F7F9F8] text-[#0F172A] lg:grid lg:grid-cols-12">
       <AuthShowcasePanel />
@@ -46,7 +66,7 @@ export function PortalScreen({ onSelectPortal }: { onSelectPortal: (route: Porta
           </div>
 
           <div className="space-y-3">
-            {PORTALS.map(({ route, label, description, icon: Icon }) => (
+            {(desktop ? DESKTOP_PORTALS : WEB_PORTALS).map(({ route, label, description, icon: Icon }) => (
               <button
                 key={route}
                 type="button"

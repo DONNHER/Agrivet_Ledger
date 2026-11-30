@@ -200,12 +200,12 @@ function ArgivitRouter() {
   }
 
   if (!session) {
-    if (getDesktopPosBridge()) {
-      return <AuthScreen key="cashier" portal="cashier" />;
-    }
-    const selectedPortal = ROUTE_PORTALS[pathname];
+    const desktop = Boolean(getDesktopPosBridge());
+    const selectedPortal = !desktop || pathname === '/cashier' || pathname === '/admin-login'
+      ? ROUTE_PORTALS[pathname]
+      : undefined;
     if (!selectedPortal) {
-      return <PortalScreen onSelectPortal={navigate} />;
+      return <PortalScreen desktop={desktop} onSelectPortal={navigate} />;
     }
     return <AuthScreen key={selectedPortal} portal={selectedPortal} onBackToPortal={() => navigate('/')} />;
   }
