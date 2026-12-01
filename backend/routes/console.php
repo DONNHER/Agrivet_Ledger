@@ -1,6 +1,7 @@
 <?php
 
 use App\Support\Api;
+use App\Support\LoanLedger;
 use App\Support\NotificationInbox;
 use App\Support\PrivateBackups;
 use Carbon\CarbonImmutable;
@@ -55,6 +56,13 @@ Artisan::command('argivit:notifications', function (): void {
 })->purpose('Send in-app stock, storage and upcoming loan notices.');
 
 Schedule::command('argivit:notifications')->dailyAt('08:00')->timezone('Asia/Manila')->withoutOverlapping(10);
+
+Artisan::command('argivit:refresh-loan-statuses', function (): void {
+    LoanLedger::refreshOverdue();
+    $this->info('Loan installment and overdue statuses refreshed.');
+})->purpose('Automatically update overdue installments from their repayment due dates.');
+
+Schedule::command('argivit:refresh-loan-statuses')->everyMinute()->withoutOverlapping(10);
 
 Artisan::command('argivit:scheduled-reports', function (): void {
     $today = CarbonImmutable::today('Asia/Manila');

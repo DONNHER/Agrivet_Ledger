@@ -76,7 +76,7 @@ export interface WorkspaceSubTabs {
   shop: string;
   orders: 'all' | 'confirmed' | 'fulfilled' | 'cancelled';
   inventory: 'balances' | 'movements' | 'receipt' | 'adjust' | 'create' | 'import-export';
-  loans: 'list' | 'applications' | 'accounts';
+  loans: 'list' | 'details' | 'applications' | 'accounts';
   settings: 'users' | 'site' | 'policy' | 'sync' | 'audit' | 'data';
 }
 

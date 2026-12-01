@@ -664,12 +664,9 @@ test('loan applications/me, review, disbursement, schedule, payment allocation, 
   assert.equal(histRes.json.data.payments.length, 1);
   assert.ok(histRes.json.data.loan.computed_balance < 10600);
 
-  // Marking next installment overdue suspends withdrawal/application privileges
-  const overdueRes = await api(`/loans/${loanId}/simulate-overdue`, {
-    method: 'POST',
-    token: mgrToken,
-  });
-  assert.equal(overdueRes.status, 200);
+  // An unpaid past-due installment automatically suspends new applications.
+  db.query(`UPDATE loan_installments SET due_date = ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Manila')::date - 1)::text
+    WHERE loan_id = ? AND installment_number = 2`, loanId);
 
   const blockedWithdraw = await api('/loans/applications', {
     method: 'POST',
@@ -681,6 +678,65 @@ test('loan applications/me, review, disbursement, schedule, payment allocation, 
     },
   });
   assert.equal(blockedWithdraw.status, 422);
+
+  type Schedule = { status: string; installments: Array<{ id: string; status: string; amount_due: number; amount_paid: number }> };
+  const getSchedule = () => api<Schedule>(`/loans/${loanId}/schedule`, { token: mateoToken });
+  let schedule = (await getSchedule()).json.data;
+  assert.equal(schedule.status, 'overdue');
+  assert.deepEqual(schedule.installments.map((item) => item.status), ['paid', 'overdue', 'pending']);
+
+  // A partial payment leaves an unpaid past-due installment overdue.
+  const partial = await api(`/loans/${loanId}/payments`, {
+    method: 'POST', token: mgrToken,
+    body: { amount: 100, payment_method: 'cash', reference: 'LPAY-OVERDUE-PARTIAL' },
+  });
+  assert.equal(partial.status, 201);
+  assert.equal((await getSchedule()).json.data.installments[1].status, 'overdue');
+
+  const shareholderId = String(db.query('SELECT shareholder_id FROM loans WHERE id = ?', loanId)[0].shareholder_id);
+  // Existing manual markers on future installments are repaired without losing a cooling period.
+  db.query(`UPDATE loan_installments SET due_date = ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Manila')::date + 1)::text,
+    status = 'overdue' WHERE loan_id = ? AND installment_number = 2`, loanId);
+  db.query(`UPDATE loan_installments SET due_date = ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Manila')::date)::text,
+    status = 'overdue' WHERE loan_id = ? AND installment_number = 3`, loanId);
+  db.query(`UPDATE loan_eligibility SET next_eligible_at = ?, updated_at = ? WHERE shareholder_id = ?`,
+    '2099-01-01T00:00:00.000Z', new Date().toISOString(), shareholderId);
+  schedule = (await getSchedule()).json.data;
+  assert.equal(schedule.status, 'active');
+  assert.deepEqual(schedule.installments.map((item) => item.status), ['paid', 'partial', 'pending']);
+  const eligibility = (await api<{ stage: string; available_at: string }>('/loans/eligibility', { token: mateoToken })).json.data;
+  assert.equal(eligibility.stage, 'WAITING_PERIOD');
+  assert.equal(eligibility.available_at, '2099-01-01T00:00:00.000Z');
+
+  // The scheduler performs the same transition without a page visit and is idempotent.
+  db.query(`UPDATE loan_installments SET due_date = ((CURRENT_TIMESTAMP AT TIME ZONE 'Asia/Manila')::date - 1)::text
+    WHERE loan_id = ? AND installment_number IN (1, 2)`, loanId);
+  const refresh = () => {
+    const result = spawnSync('php', ['artisan', 'argivit:refresh-loan-statuses', '--no-ansi'], {
+      cwd: backendDir, env, encoding: 'utf8', windowsHide: true,
+    });
+    assert.equal(result.status, 0, result.stdout || result.stderr);
+  };
+  refresh();
+  const firstRun = db.query('SELECT * FROM loan_eligibility WHERE shareholder_id = ?', shareholderId);
+  const auditCount = db.query("SELECT COUNT(*) AS count FROM audit_logs WHERE action = 'loan.status_reconciled'");
+  refresh();
+  assert.deepEqual(db.query('SELECT * FROM loan_eligibility WHERE shareholder_id = ?', shareholderId), firstRun);
+  assert.deepEqual(db.query("SELECT COUNT(*) AS count FROM audit_logs WHERE action = 'loan.status_reconciled'"), auditCount);
+  schedule = (await getSchedule()).json.data;
+  assert.deepEqual(schedule.installments.map((item) => item.status), ['paid', 'overdue', 'pending']);
+  assert.equal((await api(`/loans/${loanId}/simulate-overdue`, { method: 'POST', token: mgrToken })).status, 404);
+
+  // Settling the real overdue installment starts the normal waiting period.
+  const remaining = schedule.installments[1].amount_due - schedule.installments[1].amount_paid;
+  assert.equal((await api(`/loans/${loanId}/payments`, {
+    method: 'POST', token: mgrToken,
+    body: { amount: remaining, payment_method: 'cash', reference: 'LPAY-OVERDUE-SETTLED' },
+  })).status, 201);
+  const waiting = (await api<{ stage: string; available_at: string }>('/loans/eligibility', { token: mateoToken })).json.data;
+  assert.equal(waiting.stage, 'WAITING_PERIOD');
+  assert.notEqual(waiting.available_at, '2099-01-01T00:00:00.000Z');
+  assert.equal((await getSchedule()).json.data.status, 'active');
 });
 
 test('offline sync single event idempotency, batch inspection, and cursor-based sync changes', async () => {

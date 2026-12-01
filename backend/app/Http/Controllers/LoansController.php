@@ -40,6 +40,7 @@ class LoansController extends Controller
     {
         $actor = Api::actor($request);
         if (in_array($actor['role'], ['manager', 'admin'], true)) {
+            LoanLedger::refreshOverdue();
             $applications = Sql::all(<<<'SQL'
                 SELECT la.*, sp.first_name || ' ' || sp.last_name AS shareholder_name, sp.membership_number
                 FROM loan_applications la JOIN shareholder_profiles sp ON sp.id = la.shareholder_id
@@ -325,6 +326,8 @@ class LoansController extends Controller
             if ($loan === null) {
                 return Api::fail('Loan not found.', 404);
             }
+            LoanLedger::refreshOverdue($loan['shareholder_id']);
+            $loan = Sql::one('SELECT * FROM loans WHERE id = ?', [$id]);
             if (in_array($loan['status'], ['fully_paid', 'approved'], true)) {
                 return Api::fail('Payments can only be posted to disbursed/active loans.', 400);
             }
@@ -401,36 +404,12 @@ class LoansController extends Controller
         }, 3);
     }
 
-    public function overdue(Request $request, string $id): JsonResponse
-    {
-        $actor = Api::actor($request);
-
-        return Sql::serialized(Sql::LOAN_WRITES, function () use ($id, $actor) {
-            $loan = Sql::one('SELECT * FROM loans WHERE id = ?', [$id]);
-            if ($loan === null) {
-                return Api::fail('Loan not found.', 404);
-            }
-            $next = Sql::one("SELECT id FROM loan_installments WHERE loan_id = ? AND status IN ('pending', 'partial') ORDER BY installment_number LIMIT 1", [$id]);
-            if ($next === null) {
-                return Api::fail('No pending installment to mark overdue.', 400);
-            }
-
-            DB::table('loan_installments')->where('id', $next['id'])->update(['status' => 'overdue']);
-            DB::table('loans')->where('id', $id)->update(['status' => 'overdue']);
-            DB::table('loan_eligibility')->updateOrInsert(['shareholder_id' => $loan['shareholder_id']], [
-                'withdrawal_blocked' => 1,
-                'restriction_reason' => 'Missed scheduled loan installment — withdrawal suspended',
-                'next_eligible_at' => null,
-                'updated_at' => Api::now(),
-            ]);
-            Api::audit($actor, 'loan.marked_overdue', 'loan', $id, ['installment_id' => $next['id']]);
-
-            return Api::ok('Installment marked overdue and loan withdrawal suspended.', ['loan_id' => $id]);
-        }, 3);
-    }
-
     private function loanWithOwner(string $id): ?array
     {
+        $shareholderId = DB::table('loans')->where('id', $id)->value('shareholder_id');
+        if ($shareholderId !== null) {
+            LoanLedger::refreshOverdue($shareholderId);
+        }
         return Sql::one(<<<'SQL'
             SELECT l.*, sp.user_id AS owner_user_id, sp.first_name || ' ' || sp.last_name AS shareholder_name, sp.membership_number
             FROM loans l JOIN shareholder_profiles sp ON sp.id = l.shareholder_id WHERE l.id = ?

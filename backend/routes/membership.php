@@ -33,6 +33,5 @@ Route::middleware('argivit.auth')->group(function () {
         Route::get('{id}/schedule', 'schedule');
         Route::get('{id}/history', 'history');
         Route::post('{id}/payments', 'payment')->middleware('argivit.role:manager');
-        Route::post('{id}/simulate-overdue', 'overdue')->middleware('argivit.role:admin,manager');
     });
 });

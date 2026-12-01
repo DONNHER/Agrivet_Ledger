@@ -92,16 +92,7 @@ const NAV_ITEMS: NavItem[] = [
     ],
   },
   { id: 'shareholders', label: 'Shareholders', icon: Users },
-  {
-    id: 'loans',
-    label: 'Loans',
-    icon: Landmark,
-    subItems: [
-      { id: 'list', label: 'Loan List', roles: ['admin', 'manager'] },
-      { id: 'applications', label: 'Loan Applications', roles: ['admin', 'manager'] },
-      { id: 'accounts', label: 'Accounts & Repayment Schedule', roles: ['admin', 'manager'] },
-    ],
-  },
+  { id: 'loans', label: 'Loan Management', icon: Landmark },
   { id: 'reports', label: 'Reports', icon: BarChart3 },
   {
     id: 'settings',
@@ -200,7 +191,7 @@ export function AppShell({
   const loanPortal = import.meta.env.VITE_ARGIVET_ENTRY === 'loan';
   const totalCartQty = cartItems.reduce((sum, i) => sum + i.quantity, 0);
   const navItems = user.role === 'shareholder'
-    ? NAV_ITEMS.map((item) => item.id === 'shareholders' ? { ...item, label: 'Membership' as const } : item)
+    ? NAV_ITEMS.map((item) => item.id === 'shareholders' ? { ...item, label: 'Membership' as const } : item.id === 'loans' ? { ...item, label: 'Loans' as const } : item)
     : NAV_ITEMS;
   const baseAllowedItems = navItems.filter((item) => canAccessWorkspace(user.role, item.id) &&
     (item.id !== 'loans' || loanAccess) &&
@@ -311,7 +302,8 @@ export function AppShell({
     const visibleSubs = getVisibleSubItems(item, user.role);
     if (visibleSubs.length === 0) {
       setMiniMenuId(null);
-      setActiveWorkspace(item.id);
+      if (item.id === 'loans') navigateToWorkspace('loans');
+      else setActiveWorkspace(item.id);
       return;
     }
     if (miniMenuId === item.id) {

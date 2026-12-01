@@ -3668,41 +3668,6 @@ paths:
           "$ref": "#/components/responses/ValidationError"
         "500":
           "$ref": "#/components/responses/ServerError"
-  "/api/v1/loans/{id}/simulate-overdue":
-    post:
-      tags:
-        - "Shareholders & Loans"
-      summary: Simulate overdue installment status for testing
-      description: "Required role: **Admin, Manager**. All timestamps are returned in ISO 8601 UTC (`YYYY-MM-DDTHH:mm:ss.sssZ`)."
-      security:
-        - bearerAuth: []
-      parameters:
-        - name: id
-          in: path
-          required: true
-          description: Resource identifier
-          schema:
-            type: string
-      responses:
-        "200":
-          description: Request succeeded.
-          content:
-            "application/json":
-              schema:
-                "$ref": "#/components/schemas/ApiSuccess"
-              example:
-                success: true
-                message: OK
-                data: {}
-                meta: null
-        "401":
-          "$ref": "#/components/responses/Unauthorized"
-        "403":
-          "$ref": "#/components/responses/Forbidden"
-        "404":
-          "$ref": "#/components/responses/NotFound"
-        "500":
-          "$ref": "#/components/responses/ServerError"
   "/api/v1/dashboard/analytics":
     get:
       tags:

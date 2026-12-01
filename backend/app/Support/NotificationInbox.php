@@ -107,7 +107,7 @@ final class NotificationInbox
             }
         } elseif ($action === 'loan_application.submitted') {
             self::operators(['manager'], self::LOAN_EVENT_PREFIX.'application-'.$entityId, 'system',
-                'New loan application', 'Open Loans → Loan Applications to review the request.');
+                'New loan application', 'Open Loan Management to review the request.');
         } elseif (in_array($action, ['loan_application.approved', 'loan_application.rejected'], true)) {
             $userId = DB::table('loan_applications as a')->join('shareholder_profiles as sp', 'sp.id', '=', 'a.shareholder_id')
                 ->where('a.id', $entityId)->value('sp.user_id');

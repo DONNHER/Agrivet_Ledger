@@ -3,9 +3,84 @@
 namespace App\Support;
 
 use Carbon\CarbonImmutable;
+use Illuminate\Support\Facades\DB;
 
 class LoanLedger
 {
+    private const OVERDUE_RESTRICTION = 'Missed scheduled loan installment — withdrawal suspended';
+
+    public static function refreshOverdue(?string $shareholderId = null): void
+    {
+        Sql::serialized(Sql::LOAN_WRITES, function () use ($shareholderId): void {
+            $today = CarbonImmutable::today('Asia/Manila')->toDateString();
+            $loans = DB::table('loans')->whereIn('status', ['disbursed', 'active', 'overdue']);
+            if ($shareholderId !== null) {
+                $loans->where('shareholder_id', $shareholderId);
+            }
+            $overdueShareholders = [];
+            foreach ($loans->get() as $loan) {
+                $installments = self::installments($loan->id);
+                if ($installments === []) {
+                    continue;
+                }
+                $statuses = [];
+                $changes = [];
+                foreach ($installments as $installment) {
+                    $paid = (int) round($installment['amount_paid'] * 100);
+                    $due = (int) round($installment['amount_due'] * 100);
+                    $status = match (true) {
+                        $paid >= $due => 'paid',
+                        substr($installment['due_date'], 0, 10) < $today => 'overdue',
+                        $paid > 0 => 'partial',
+                        default => 'pending',
+                    };
+                    $statuses[] = $status;
+                    if ($status !== $installment['status']) {
+                        DB::table('loan_installments')->where('id', $installment['id'])->update(['status' => $status]);
+                        $changes[] = ['id' => $installment['id'], 'before' => $installment['status'], 'after' => $status];
+                    }
+                }
+                $hasOverdue = in_array('overdue', $statuses, true);
+                $status = match (true) {
+                    array_unique($statuses) === ['paid'] => 'fully_paid',
+                    $hasOverdue => 'overdue',
+                    $loan->status === 'disbursed' => 'disbursed',
+                    default => 'active',
+                };
+                if ($hasOverdue) {
+                    $overdueShareholders[$loan->shareholder_id] = true;
+                }
+                if ($status !== $loan->status) {
+                    DB::table('loans')->where('id', $loan->id)->update([
+                        'status' => $status, 'completed_at' => $status === 'fully_paid' ? Api::now() : null,
+                    ]);
+                }
+                if ($changes !== [] || $status !== $loan->status) {
+                    Api::audit(['id' => 'loan-scheduler', 'name' => 'Automatic loan status'], 'loan.status_reconciled', 'loan', $loan->id, [
+                        'before' => $loan->status, 'after' => $status, 'installments' => $changes,
+                    ]);
+                }
+            }
+            foreach (array_keys($overdueShareholders) as $id) {
+                $restriction = DB::table('loan_eligibility')->where('shareholder_id', $id)->first();
+                if (!$restriction || !$restriction->withdrawal_blocked) {
+                    DB::table('loan_eligibility')->updateOrInsert(['shareholder_id' => $id], [
+                        'withdrawal_blocked' => 1, 'restriction_reason' => self::OVERDUE_RESTRICTION, 'updated_at' => Api::now(),
+                    ]);
+                }
+            }
+            $restrictions = DB::table('loan_eligibility')->where('withdrawal_blocked', true)
+                ->where('restriction_reason', self::OVERDUE_RESTRICTION);
+            if ($shareholderId !== null) {
+                $restrictions->where('shareholder_id', $shareholderId);
+            }
+            if ($overdueShareholders !== []) {
+                $restrictions->whereNotIn('shareholder_id', array_keys($overdueShareholders));
+            }
+            $restrictions->update(['withdrawal_blocked' => 0, 'restriction_reason' => null, 'updated_at' => Api::now()]);
+        });
+    }
+
     public static function installments(string $loanId): array
     {
         return Sql::all('SELECT * FROM loan_installments WHERE loan_id = ? ORDER BY installment_number', [$loanId]);
@@ -122,6 +197,7 @@ class LoanLedger
 
     public static function portfolio(string $shareholderId): ?array
     {
+        self::refreshOverdue($shareholderId);
         $shareholder = Sql::one('SELECT * FROM shareholder_profiles WHERE id = ?', [$shareholderId]);
         if ($shareholder === null) {
             return null;
