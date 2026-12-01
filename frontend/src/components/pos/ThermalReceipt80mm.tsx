@@ -1,38 +1,14 @@
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { Download, X } from 'lucide-react';
 import {
   RECEIPT_FOOTER,
   RECEIPT_STORE,
   RECEIPT_SUBTITLE,
-  receiptBarcode,
   saleReceiptDetails,
 } from '../../lib/saleReceipt';
 import { createSaleReceiptPdf } from '../../lib/saleReceiptPdf';
 import type { Sale } from '../../types/domain';
-
-interface Code128BarcodeSvgProps {
-  value: string;
-  height?: number;
-}
-
-export function Code128BarcodeSvg({ value, height = 38 }: Code128BarcodeSvgProps) {
-  const barcode = useMemo(() => receiptBarcode(value), [value]);
-  if (!barcode) return null;
-
-  return (
-    <svg
-      viewBox={[0, 0, barcode.width, height].join(' ')}
-      className="mx-auto h-10 w-full max-w-[230px]"
-      role="img"
-      aria-label={'1D Barcode ' + value}
-    >
-      <rect width={barcode.width} height={height} fill="#fff" />
-      {barcode.bars.map((bar) => (
-        <rect key={bar.x} x={bar.x} width={bar.width} height={height} fill="#000" />
-      ))}
-    </svg>
-  );
-}
+import { Code128BarcodeSvg } from './Code128BarcodeSvg';
 
 interface ThermalReceipt80mmSheetProps {
   sale: Sale;

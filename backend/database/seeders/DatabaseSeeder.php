@@ -23,5 +23,7 @@ class DatabaseSeeder extends Seeder
                 DB::table($table)->insertOrIgnore($rows);
             }
         });
+
+        $this->call(ProductBarcodesSeeder::class);
     }
 }

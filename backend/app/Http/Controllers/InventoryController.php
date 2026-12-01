@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Support\Api;
 use App\Support\Catalog;
+use App\Support\ProductBarcode;
 use App\Support\Sql;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Http\JsonResponse;
@@ -267,7 +268,7 @@ final class InventoryController
         $input = $request->validate([
             'category_id' => ['required', 'string', 'exists:categories,id'],
             'sku' => ['required', 'string', 'min:2'],
-            'barcode' => ['sometimes', 'nullable', 'string'],
+            'barcode' => ['sometimes', ...ProductBarcode::RULES],
             'name' => ['required', 'string', 'min:2'],
             'description' => ['required', 'string', 'min:2'],
             'base_unit' => ['sometimes', 'required', 'string'],
@@ -295,7 +296,7 @@ final class InventoryController
                     return $this->duplicateBarcode();
                 }
 
-                $this->insertProduct($id, $sku, $barcode, $input, $now);
+                $this->insertProduct($id, $sku, $barcode ?? ProductBarcode::generate(), $input, $now);
                 foreach ($input['units'] as $unit) {
                     $this->insertUnit($id, $unit['unit_name'], (float) $unit['conversion_factor'],
                         (float) $unit['selling_price'], (bool) ($unit['is_default'] ?? false));
@@ -324,7 +325,7 @@ final class InventoryController
     {
         $input = $request->validate([
             'category_id' => ['sometimes', 'required', 'string', 'exists:categories,id'],
-            'barcode' => ['sometimes', 'nullable', 'string'],
+            'barcode' => ['sometimes', ...ProductBarcode::RULES],
             'name' => ['sometimes', 'required', 'string', 'min:2'],
             'description' => ['sometimes', 'required', 'string', 'min:2'],
             'cost_price' => ['sometimes', 'required', 'numeric', 'min:0'],
@@ -348,8 +349,13 @@ final class InventoryController
                 if ($expectedVersion !== null && (int) ($before['version'] ?? 1) !== (int) $expectedVersion) {
                     return Api::fail('Concurrent edit conflict: this product was updated by another user. Reload and retry.', 409);
                 }
-                if ($barcode !== null && Sql::one('SELECT id FROM products WHERE barcode = ? AND id <> ? AND deleted_at IS NULL', [$barcode, $id])) {
+                if ($barcode !== null && Sql::one('SELECT id FROM products WHERE barcode = ? AND id <> ?', [$barcode, $id])) {
                     return $this->duplicateBarcode();
+                }
+                if (array_key_exists('barcode', $input) && $barcode === null) {
+                    $input['barcode'] = ProductBarcode::isScannable($before['barcode'] ?? null)
+                        ? $before['barcode']
+                        : ProductBarcode::generate();
                 }
                 if ($input !== []) {
                     DB::table('products')->where('id', $id)->update($input + [
@@ -363,7 +369,7 @@ final class InventoryController
                 return Api::ok('Product updated successfully.', $after);
             });
         } catch (UniqueConstraintViolationException $error) {
-            if ($barcode !== null && Sql::one('SELECT id FROM products WHERE barcode = ? AND id <> ? AND deleted_at IS NULL', [$barcode, $id])) {
+            if ($barcode !== null && Sql::one('SELECT id FROM products WHERE barcode = ? AND id <> ?', [$barcode, $id])) {
                 return $this->duplicateBarcode();
             }
             throw $error;
@@ -412,7 +418,7 @@ final class InventoryController
                     'description' => ['required', 'string', 'min:2'],
                     'cost_price' => ['required', 'numeric', 'gt:0', 'max:999999.99'],
                     'stock_base' => ['required', 'numeric', 'min:0'],
-                    'barcode' => ['nullable', 'string'],
+                    'barcode' => ProductBarcode::RULES,
                     'sack_factor' => ['sometimes', 'required', 'numeric', 'gt:0', 'max:1000'],
                     'sack_price' => ['sometimes', 'required', 'numeric', 'gt:0', 'max:999999.99'],
                     'kg_price' => ['sometimes', 'required', 'numeric', 'gt:0', 'max:999999.99'],
@@ -453,8 +459,11 @@ final class InventoryController
                 $stock = round((float) $item['stock_base'], 4);
                 if ($existing) {
                     $id = $existing['id'];
+                    $barcode ??= ProductBarcode::isScannable($existing['barcode'] ?? null)
+                        ? $existing['barcode']
+                        : ProductBarcode::generate();
                     Sql::run('UPDATE products SET category_id = ?, barcode = ?, name = ?, description = ?, cost_price = ?, image_key = ? WHERE id = ?', [
-                        $item['category_id'], $barcode ?? $existing['barcode'], trim($item['name']), trim($item['description']),
+                        $item['category_id'], $barcode, trim($item['name']), trim($item['description']),
                         $item['cost_price'], $item['image_key'], $id,
                     ]);
                     Sql::run('UPDATE inventory_balances SET quantity_base = ? WHERE product_id = ?', [$stock, $id]);
@@ -466,7 +475,7 @@ final class InventoryController
                 $id = Api::id('prod');
                 $kgPrice = $item['kg_price'] ?? round($item['cost_price'] * 1.25, 2);
                 $sackPrice = $item['sack_price'] ?? round($kgPrice * $item['sack_factor'] * 0.94, 2);
-                $this->insertProduct($id, $sku, $barcode, $item, $now);
+                $this->insertProduct($id, $sku, $barcode ?? ProductBarcode::generate(), $item, $now);
                 $this->insertUnit($id, "sack ({$item['sack_factor']} kg)", (float) $item['sack_factor'], (float) $sackPrice, true);
                 $this->insertUnit($id, 'kg', 1, (float) $kgPrice, false);
                 $this->insertBalance($id, $stock);
@@ -675,7 +684,7 @@ final class InventoryController
         ]);
     }
 
-    private function insertProduct(string $id, string $sku, ?string $barcode, array $input, string $now): void
+    private function insertProduct(string $id, string $sku, string $barcode, array $input, string $now): void
     {
         Sql::run(<<<'SQL'
             INSERT INTO products (id, category_id, sku, barcode, name, description, base_unit, cost_price, status, image_key, created_at)

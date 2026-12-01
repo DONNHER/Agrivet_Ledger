@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
+import { createPortal } from 'react-dom';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CheckCircle2,
@@ -6,7 +7,6 @@ import {
   ChevronRight,
   Minus,
   Plus,
-  QrCode,
   Search,
   Sparkles,
   Trash2,
@@ -17,6 +17,7 @@ import { formatPHP, resolveProductImage } from '../../lib/productAssets';
 import { useAppStore } from '../../stores/app-store';
 import { useCartStore } from '../../stores/cart-store';
 import type { Order, Product } from '../../types/domain';
+import { Code128BarcodeSvg } from '../../components/pos/Code128BarcodeSvg';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { EmptyState, ErrorState, LoadingSkeleton } from '../../components/ui/StateViews';
 
@@ -303,28 +304,6 @@ export function OnlineShopView() {
           </select>
         </div>
       </div>
-
-      {confirmedOrder ? (
-        <section className="rounded-xl border border-emerald-200 bg-emerald-50/70 p-6 space-y-3">
-          <div className="flex flex-wrap items-center justify-between gap-3">
-            <div className="flex items-center gap-2.5">
-              <CheckCircle2 className="h-5 w-5 text-[#15803D]" />
-              <div>
-                <h3 className="font-display text-base font-semibold text-[#14532D]">
-                  Pre-Order {confirmedOrder.order_number} Confirmed
-                </h3>
-                <p className="text-xs text-[#166534]">
-                  Present this fulfillment token to any Argivit POS cashier to complete pickup
-                </p>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 rounded-lg border border-emerald-300 bg-white px-4 py-2 font-mono text-base font-bold text-[#14532D]">
-              <QrCode className="h-4 w-4" />
-              <span>{confirmedOrder.token_code}</span>
-            </div>
-          </div>
-        </section>
-      ) : null}
 
       {showingAssistance && (
         <section aria-label="AI shop assistance" className="rounded-xl border border-emerald-200 bg-emerald-50 p-4 sm:p-5">
@@ -767,7 +746,7 @@ export function OnlineShopView() {
                 >
                   {placeOrderMutation.isPending
                     ? 'Confirming Pre-Order...'
-                    : 'Confirm Pre-Order & Generate Token'}
+                  : 'Confirm Pre-Order'}
                 </button>
               </div>
             ) : null}
@@ -778,7 +757,7 @@ export function OnlineShopView() {
       <ConfirmDialog
         open={confirmPreOrderOpen}
         title="Confirm Online Pre-Order"
-        description="Reserve these cooperative supplies for counter pickup and generate a fulfillment token."
+        description="Reserve these supplies for counter pickup and get a barcode for the cashier."
         details={[
           { label: 'Total Quantity', value: `${totalCartQty} unit(s)` },
           { label: 'Pre-Order Total', value: formatPHP(getTotal()) },
@@ -789,6 +768,33 @@ export function OnlineShopView() {
         onConfirm={() => placeOrderMutation.mutate()}
         onCancel={() => setConfirmPreOrderOpen(false)}
       />
+
+      {confirmedOrder && createPortal(
+        <section
+          aria-label="Pre-order confirmation"
+          className="fixed inset-x-3 bottom-4 z-[80] max-w-sm rounded-xl border border-emerald-200 bg-white p-4 shadow-xl sm:left-auto sm:right-5 sm:w-full"
+        >
+          <div className="mb-3 flex items-start gap-2.5">
+            <CheckCircle2 aria-hidden="true" className="mt-0.5 h-5 w-5 shrink-0 text-emerald-700" />
+            <div role="status" className="min-w-0 flex-1">
+              <h3 className="font-display font-semibold text-emerald-950">Pre-order confirmed</h3>
+              <p className="text-sm text-slate-600">{confirmedOrder.order_number}</p>
+            </div>
+            <button
+              type="button"
+              aria-label="Dismiss pre-order confirmation"
+              onClick={() => setConfirmedOrder(null)}
+              className="shrink-0 rounded-md p-1 text-slate-600 hover:bg-slate-100"
+            >
+              <X className="h-5 w-5" />
+            </button>
+          </div>
+          <p className="text-center text-sm text-slate-700">Show this pickup barcode to the cashier.</p>
+          <Code128BarcodeSvg value={confirmedOrder.token_code} className="mx-auto mt-2 h-16 w-full" />
+          <p className="text-center font-mono text-sm font-semibold text-slate-900">{confirmedOrder.token_code}</p>
+        </section>,
+        document.body,
+      )}
     </div>
   );
 }

@@ -16,7 +16,7 @@ import { useAppStore } from '../../stores/app-store';
 import { toast } from '../../stores/toast-store';
 import type { Category, InventoryMovement, Product, Supplier } from '../../types/domain';
 import { ProductImportExportPanel } from '../../components/inventory/ProductImportExportPanel';
-import { Code128BarcodeSvg } from '../../components/pos/ThermalReceipt80mm';
+import { Code128BarcodeSvg, isCode128LabelValue } from '../../components/pos/Code128BarcodeSvg';
 import { ConfirmDialog, type ConfirmDetailRow } from '../../components/ui/ConfirmDialog';
 import { PaginationBar, type PaginationMeta } from '../../components/ui/PaginationBar';
 import { RecordDetailDialog, type RecordDetailSpec } from '../../components/ui/RecordDetailDialog';
@@ -90,6 +90,10 @@ export function InventoryView() {
   const [newBarcode, setNewBarcode] = useState('');
   const [labelProduct, setLabelProduct] = useState<Product | null>(null);
   const labelRef = useRef<HTMLDivElement>(null);
+
+  useEffect(() => {
+    if (labelProduct) labelRef.current?.scrollIntoView({ block: 'nearest' });
+  }, [labelProduct]);
   const [newCatId, setNewCatId] = useState('cat-fert');
   const [newDesc, setNewDesc] = useState('');
   const [newCost, setNewCost] = useState('22');
@@ -425,9 +429,9 @@ export function InventoryView() {
     <div className="space-y-5">
       {(tab === 'balances' || tab === 'movements') && labelProduct?.barcode && (
         <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-emerald-200 bg-white p-4">
-          <div ref={labelRef} className="max-w-full text-center text-sm text-slate-900">
+          <div ref={labelRef} className="w-full max-w-sm text-center text-sm text-slate-900">
             <strong>{labelProduct.name}</strong>
-            <Code128BarcodeSvg value={labelProduct.barcode} />
+            <Code128BarcodeSvg value={labelProduct.barcode} className="mx-auto h-16 w-full" />
             <div className="font-mono text-xs">{labelProduct.barcode}</div>
           </div>
           <div className="flex items-center gap-3">
@@ -445,6 +449,7 @@ export function InventoryView() {
           canEdit={canEdit}
           isAdmin={role === 'admin'}
           headerActions={inventoryActionButtons}
+          onShowBarcode={setLabelProduct}
         />
       ) : null}
 
@@ -980,7 +985,7 @@ export function InventoryView() {
                     <ScanBarcode className="h-4 w-4" /> Generate barcode
                   </button>
                   <p id="np-barcode-help" className="mt-1 text-xs text-slate-600">
-                    Focus the field to scan a supplier label. Generate a code for an unlabeled product.
+                    Focus here to scan a supplier label. Leave blank to generate a barcode on save.
                   </p>
                 </div>
                 <div>
@@ -999,6 +1004,13 @@ export function InventoryView() {
                   />
                 </div>
               </div>
+
+              {isCode128LabelValue(newBarcode.trim()) && (
+                <div className="rounded-lg border border-[#E2E8E4] bg-white px-3 py-2 text-center">
+                  <Code128BarcodeSvg value={newBarcode.trim()} className="mx-auto h-16 w-full max-w-sm" />
+                  <p className="break-all font-mono text-xs text-slate-700">{newBarcode.trim()}</p>
+                </div>
+              )}
 
               <div>
                 <label htmlFor="np-desc" className="block text-xs font-medium text-[#334155]">

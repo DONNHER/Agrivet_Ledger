@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Support\Api;
+use App\Support\ProductBarcode;
 use App\Support\Sql;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
@@ -337,7 +338,7 @@ final class AdditionalSuppliesSeeder extends Seeder
         $actorRow = Sql::one("SELECT id FROM users WHERE role = 'admin' ORDER BY created_at ASC LIMIT 1");
         $actorId = $actorRow['id'] ?? null;
 
-        DB::transaction(function () use ($now, $actorId): void {
+        Sql::serialized(Sql::REGISTER_WRITES, function () use ($now, $actorId): void {
             $inserted = 0;
 
             foreach (self::SUPPLIES as $item) {
@@ -355,11 +356,12 @@ final class AdditionalSuppliesSeeder extends Seeder
 
                 Sql::run(<<<'SQL'
                     INSERT INTO products (id, category_id, sku, barcode, name, description, base_unit, cost_price, status, image_key, created_at)
-                    VALUES (?, ?, ?, NULL, ?, ?, ?, ?, 'active', ?, ?)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'active', ?, ?)
                     SQL, [
                     $productId,
                     $item['category_id'],
                     $item['sku'],
+                    ProductBarcode::generate(),
                     $item['name'],
                     $item['description'],
                     $item['base_unit'],

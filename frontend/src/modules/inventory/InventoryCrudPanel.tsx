@@ -7,6 +7,7 @@ import { useUnsavedChangesWarning } from '../../lib/formUx';
 import { useAppStore } from '../../stores/app-store';
 import { toast } from '../../stores/toast-store';
 import type { AuditLog, Category, Product } from '../../types/domain';
+import { isCode128LabelValue } from '../../components/pos/Code128BarcodeSvg';
 import { AdvancedDataTable, type TableColumn } from '../../components/ui/AdvancedDataTable';
 import { PasswordConfirmModal, type ImpactRow } from '../../components/ui/PasswordConfirmModal';
 import { RecordDetailDialog, type RecordDetailSpec } from '../../components/ui/RecordDetailDialog';
@@ -17,11 +18,13 @@ export function InventoryCrudPanel({
   canEdit,
   isAdmin,
   headerActions,
+  onShowBarcode,
 }: {
   categories: Category[];
   canEdit: boolean;
   isAdmin: boolean;
   headerActions?: ReactNode;
+  onShowBarcode: (product: Product) => void;
 }) {
   const queryClient = useQueryClient();
   const workspaceFocus = useAppStore((s) => s.workspaceFocus);
@@ -165,7 +168,10 @@ export function InventoryCrudPanel({
         if (editCategory !== editing.category_id) diffs.push('Category');
         if (Number(editCost) !== editing.cost_price) diffs.push('Cost Price');
         if (editStatus !== editing.status) diffs.push('Status');
-        if (editBarcode !== (editing.barcode || '')) diffs.push('Barcode');
+        if (res.data.barcode !== editing.barcode) {
+          diffs.push('Barcode');
+          onShowBarcode(res.data);
+        }
       }
       setChangedFields(diffs);
       toast.success(
@@ -176,6 +182,8 @@ export function InventoryCrudPanel({
       queryClient.invalidateQueries({ queryKey: ['products-catalog-full'] });
       queryClient.invalidateQueries({ queryKey: ['products'] });
       queryClient.invalidateQueries({ queryKey: ['inventory-balances'] });
+      queryClient.invalidateQueries({ queryKey: ['pos-catalog-cache'] });
+      queryClient.invalidateQueries({ queryKey: ['pos-product-search'] });
     },
     onError: (err) => {
       setEditError(err instanceof ApiError ? err.message : 'Update failed.');
@@ -296,7 +304,20 @@ export function InventoryCrudPanel({
             {p.deleted_at ? <StatusLabel tone="red" label="Deleted" /> : null}
           </div>
           <div className="font-mono text-[11px] text-[#64748B]">
-            {p.sku} {p.barcode ? `· ${p.barcode}` : ''}
+            {p.sku}
+            {p.barcode && isCode128LabelValue(p.barcode) && (
+              <button
+                type="button"
+                aria-label={`Show barcode for ${p.name}`}
+                onClick={(event) => {
+                  event.stopPropagation();
+                  onShowBarcode(p);
+                }}
+                className="ml-2 text-[#15803D] underline underline-offset-2 hover:text-[#14532D]"
+              >
+                {p.barcode}
+              </button>
+            )}
           </div>
         </div>
       ),
@@ -691,13 +712,23 @@ export function InventoryCrudPanel({
                 />
               </div>
               <div>
-                <label className="block text-xs font-medium text-[#334155]">Barcode</label>
+                <label htmlFor="edit-product-barcode" className="block text-xs font-medium text-[#334155]">Barcode</label>
                 <input
+                  id="edit-product-barcode"
                   type="text"
                   value={editBarcode}
                   onChange={(e) => setEditBarcode(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') e.preventDefault();
+                  }}
+                  maxLength={32}
+                  pattern={'[\\x20-\\x7E]{3,32}'}
+                  aria-describedby="edit-product-barcode-help"
                   className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-sm"
                 />
+                <p id="edit-product-barcode-help" className="mt-1 text-xs text-slate-600">
+                  Scan a supplier label or leave blank to keep the current barcode.
+                </p>
               </div>
               <div>
                 <label className="block text-xs font-medium text-[#334155]">Status</label>

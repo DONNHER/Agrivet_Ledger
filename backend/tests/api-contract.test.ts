@@ -421,6 +421,42 @@ test('products GET/PATCH, indexed search, and auditable inventory adjustments', 
     },
   });
   assert.equal(adjRes.status, 201);
+
+  const productInput = {
+    category_id: 'cat-fert',
+    name: 'Barcode test product',
+    description: 'Product used to verify barcode assignment and lookup.',
+    cost_price: 12,
+    units: [{ unit_name: 'kg', conversion_factor: 1, selling_price: 15, is_default: true }],
+  };
+  const newProduct = await api<{ id: string; barcode: string }>('/products', {
+    method: 'POST',
+    token: mgrToken,
+    body: { ...productInput, sku: 'TEST-GENERATED-BARCODE' },
+  });
+  assert.equal(newProduct.status, 201);
+  assert.match(newProduct.json.data.barcode, /^AGV-[0-9A-F]{12}$/);
+
+  const scan = await api<Array<{ id: string }>>(
+    `/products/search?q=${encodeURIComponent(newProduct.json.data.barcode)}`,
+    { token: cashier.token },
+  );
+  assert.equal(scan.status, 200);
+  assert.equal(scan.json.data[0]?.id, newProduct.json.data.id);
+
+  const duplicate = await api('/products', {
+    method: 'POST',
+    token: mgrToken,
+    body: { ...productInput, sku: 'TEST-DUPLICATE-BARCODE', barcode: '480001001001' },
+  });
+  assert.equal(duplicate.status, 409);
+
+  const reserved = await api('/products', {
+    method: 'POST',
+    token: mgrToken,
+    body: { ...productInput, sku: 'TEST-PICKUP-BARCODE', barcode: 'ARG-ORD-1234' },
+  });
+  assert.equal(reserved.status, 422);
 });
 
 test('shop assistance uses scoped live inventory and safely handles model failures', async () => {

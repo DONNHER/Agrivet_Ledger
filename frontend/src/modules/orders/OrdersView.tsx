@@ -1,11 +1,12 @@
 import { useState } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowRight, QrCode, XCircle } from 'lucide-react';
+import { ArrowRight, ScanBarcode, XCircle } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
 import { formatDateTime, formatPHP } from '../../lib/productAssets';
 import { canAccessWorkspace, useAppStore } from '../../stores/app-store';
 import { usePosStore } from '../../stores/pos-store';
 import type { Order } from '../../types/domain';
+import { Code128BarcodeSvg } from '../../components/pos/Code128BarcodeSvg';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { PaginationBar, type PaginationMeta } from '../../components/ui/PaginationBar';
 import { EmptyState, ErrorState, LoadingSkeleton, StatusLabel } from '../../components/ui/StateViews';
@@ -133,15 +134,25 @@ export function OrdersView() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3">
-                  <div className="flex items-center gap-1.5 rounded-lg border border-[#E2E8E4] bg-[#F7F9F8] px-3 py-1.5 font-mono text-xs font-semibold text-[#0F172A]">
-                    <QrCode className="h-3.5 w-3.5 text-[#15803D]" />
-                    <span>{order.token_code}</span>
-                  </div>
+                  {(isStaff || order.status !== 'confirmed') && (
+                    <div className="flex items-center gap-1.5 rounded-lg border border-[#E2E8E4] bg-[#F7F9F8] px-3 py-1.5 font-mono text-xs font-semibold text-[#0F172A]">
+                      <ScanBarcode className="h-3.5 w-3.5 text-[#15803D]" />
+                      <span>{order.token_code}</span>
+                    </div>
+                  )}
                   <div className="font-mono text-base font-bold text-[#0F172A] tabular-nums">
                     {formatPHP(order.total)}
                   </div>
                 </div>
               </div>
+
+              {!isStaff && order.status === 'confirmed' && (
+                <div className="w-full max-w-sm rounded-lg border border-emerald-200 bg-white px-3 py-2 text-center">
+                  <p className="text-xs font-medium text-emerald-800">Cashier pickup barcode</p>
+                  <Code128BarcodeSvg value={order.token_code} className="mx-auto h-16 w-full" />
+                  <p className="font-mono text-xs font-semibold text-slate-900">{order.token_code}</p>
+                </div>
+              )}
 
               <div className="divide-y divide-[#E2E8E4] border-t border-[#E2E8E4] pt-2 text-xs">
                 {order.items.map((item) => (

@@ -3,6 +3,7 @@
 namespace Database\Seeders;
 
 use App\Support\Api;
+use App\Support\ProductBarcode;
 use App\Support\Sql;
 use Illuminate\Database\Seeder;
 use Illuminate\Support\Facades\DB;
@@ -30,7 +31,7 @@ class BulfaAgrivetCatalogSeeder extends Seeder
 
                     DB::table('products')->insert([
                         'id' => $id, 'category_id' => $group['category_id'], 'sku' => $sku,
-                        'barcode' => $sku, 'name' => $item['name'], 'description' => $item['description'] ?? '',
+                        'barcode' => ProductBarcode::generate(), 'name' => $item['name'], 'description' => $item['description'] ?? '',
                         'base_unit' => 'pack', 'cost_price' => 0, 'image_key' => $group['image_key'], 'created_at' => $created,
                     ]);
                     DB::table('product_units')->insert([
