@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, apiRequest } from '../../lib/api';
 import { useTranslate } from '../../lib/language';
-import { isPosConnectionError } from '../../lib/posOffline';
+import { getDesktopPosBridge, isPosConnectionError } from '../../lib/posOffline';
 import { canAccessWorkspace, useAppStore } from '../../stores/app-store';
 import { toast } from '../../stores/toast-store';
 
@@ -40,17 +40,31 @@ export function usePosSync() {
     },
   });
   const { refetch } = health;
+  const internetOnline = getDesktopPosBridge()?.internetOnline;
+  const internet = useQuery({
+    queryKey: ['internet-connectivity'],
+    enabled: Boolean(user && internetOnline),
+    networkMode: 'always',
+    retry: false,
+    refetchInterval: 10_000,
+    refetchIntervalInBackground: true,
+    queryFn: async () => internetOnline?.() ?? true,
+  });
+  const refetchInternet = internet.refetch;
 
   useEffect(() => {
     if (!user) return;
-    function checkServer() { void refetch(); }
+    function checkServer() {
+      void refetch();
+      if (internetOnline) void refetchInternet();
+    }
     window.addEventListener('offline', checkServer);
     window.addEventListener('online', checkServer);
     return () => {
       window.removeEventListener('offline', checkServer);
       window.removeEventListener('online', checkServer);
     };
-  }, [user, refetch]);
+  }, [user, refetch, internetOnline, refetchInternet]);
 
   const pendingEvents = offlineOutbox.filter((event) =>
     event.terminal_id === terminalId && (!event.cashier_id || event.cashier_id === user?.id)
@@ -109,6 +123,8 @@ export function usePosSync() {
 
   return {
     isCheckingServer: !health.isFetched,
+    isCheckingConnection: !health.isFetched || Boolean(internetOnline && internet.isPending),
+    internetOffline: internet.data === false || internet.isError,
     isSyncing: isPending,
     syncMessage: null,
   };

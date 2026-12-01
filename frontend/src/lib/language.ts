@@ -82,6 +82,7 @@ const FILIPINO = {
   '1D Scanner & 80mm Printer': '1D Scanner at 80mm Printer',
   'Checking server': 'Sinusuri ang server',
   'Server connected': 'Konektado sa server',
+  Offline: 'Offline',
   'Server disconnected': 'Hindi konektado sa server',
   'Offline · Cash only': 'Offline · Cash lamang',
   Online: 'Online',

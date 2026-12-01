@@ -59,11 +59,18 @@ function openCashierDatabase(filename, jsonFilename, legacyFilename) {
 
   return {
     getApiOrigin: () => getSetting('api_origin'),
+    getSyncOrigin: () => getSetting('sync_origin'),
+    setSyncOrigin: (origin) => setSetting.run('sync_origin', JSON.stringify(origin)),
+    getCashier: () => getSetting('local_cashier'),
+    setCashier: (cashier) => setSetting.run('local_cashier', JSON.stringify(cashier)),
     setApiOrigin(origin) {
       return transaction(() => {
         if (getSetting('api_origin') === origin) return false;
         if (database.prepare('SELECT 1 FROM pending_sales LIMIT 1').get()) {
           throw new Error('Sync the pending cash sales before switching servers.');
+        }
+        if (getSetting('local_cashier')) {
+          throw new Error('This register is already enrolled with its Laravel server.');
         }
         setSetting.run('api_origin', JSON.stringify(origin));
         database.prepare("DELETE FROM register_settings WHERE setting = 'catalog'").run();

@@ -1,6 +1,7 @@
-const { app, BrowserWindow, Menu, dialog, ipcMain } = require('electron');
+const { app, BrowserWindow, Menu, dialog, ipcMain, safeStorage } = require('electron');
 const { join } = require('node:path');
 const { openCashierDatabase } = require('./cashier-db.cjs');
+const { openLocalCashier } = require('./local-cashier.cjs');
 const { ORIGIN, normalizeApiOrigin, verifyApiOrigin, openLoopback } = require('./loopback.cjs');
 
 async function launch() {
@@ -15,6 +16,7 @@ async function launch() {
     database.setApiOrigin(normalizeApiOrigin(process.env.ARGIVIT_API_URL));
   }
   let mainWindow;
+  const cashier = openLocalCashier(database, safeStorage);
   const server = await openLoopback({
     dist: join(__dirname, '..', 'dist'), desktopPath: __dirname, getApiOrigin: database.getApiOrigin,
   });
@@ -35,6 +37,32 @@ async function launch() {
   handle('queue-sale', database.queueSale);
   handle('acknowledge-sales', database.acknowledgeSales);
   handle('server-origin', database.getApiOrigin);
+  handle('local-sign-in', cashier.signIn);
+  handle('local-sign-out', cashier.signOut);
+  handle('local-enroll', cashier.enroll);
+  handle('sync-origin', database.getSyncOrigin);
+  handle('set-sync-origin', async (value) => {
+    const origin = normalizeApiOrigin(value);
+    if (!origin.startsWith('https://')) throw new Error('Use an HTTPS address for online sync.');
+    database.setSyncOrigin(await verifyApiOrigin(origin));
+  });
+  handle('sync-health', async () => {
+    await verifyApiOrigin(database.getSyncOrigin() || database.getApiOrigin());
+    return true;
+  });
+  handle('sync-catalog', () => cashier.sync('catalog'));
+  handle('sync-sales', () => cashier.sync('sales'));
+  handle('internet-online', async () => {
+    try {
+      const response = await fetch('https://www.cloudflare.com/cdn-cgi/trace', {
+        redirect: 'error',
+        signal: AbortSignal.timeout(3500),
+      });
+      return response.ok && /^colo=\w+$/m.test(await response.text());
+    } catch {
+      return false;
+    }
+  });
   handle('set-server-origin', async (value) => {
     const origin = await verifyApiOrigin(value);
     return database.setApiOrigin(origin);

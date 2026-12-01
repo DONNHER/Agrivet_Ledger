@@ -254,7 +254,7 @@ function ArgivitRouter() {
 
   return (
     <AppShell activeWorkspace={workspace} loanAccess={loanAccess} membershipPending={membershipPending}
-      checkingServer={sync.isCheckingServer}>
+      checkingServer={sync.isCheckingConnection} internetOffline={sync.internetOffline}>
       {session.session && (
         <SessionGuard key={session.session.id} token={session.token} initial={session.session}
           offline={offlineMode} onExpired={expireSession} />

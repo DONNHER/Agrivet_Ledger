@@ -36,6 +36,7 @@ export interface AccountDevice extends SessionStatus {
 }
 
 export interface AuthSession {
+  local_cashier?: boolean;
   session?: SessionStatus | null;
   token: string;
   user: User;

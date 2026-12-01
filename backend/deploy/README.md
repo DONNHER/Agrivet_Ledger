@@ -18,9 +18,44 @@ GitHub builds and uploads the commit-tagged images after the test gate. The Kali
 
 ## Endpoints
 
-- Windows POS server connection is `http://192.168.95.128:8081` on the private VMware network. The cashier installer supports private IPv4 HTTP and keeps offline cash sales in local SQLite.
+- Windows POS connects over the permanent HTTPS origin when the named tunnel is configured. The private VMware connection is `http://192.168.95.128:8081`. The cashier installer stores its catalog and pending sales in local SQLite.
 - The loan frontend listens on Kali at `http://127.0.0.1:8082`. Its public gateway allows the loan, membership and required account endpoints. It rejects POS, inventory and sync requests.
 - The health URLs are `/api/v1/health` on each endpoint. The JSON includes the deployed commit.
+
+### Permanent Windows POS connection
+
+Create a remotely managed Cloudflare Tunnel named `agrivet-pos`. Add a published application route for a hostname in your Cloudflare DNS zone, such as `pos-api.example.com`. Set its service to `http://pos_api:80`. Add the connector token to `ARGIVET_POS_TUNNEL_TOKEN` in the private Kali `server.env` file.
+
+From the project checkout on Kali, start the connector for the deployed release.
+
+```sh
+export APP_VERSION="$(cat ~/.config/argivet-ledger/current-release)"
+docker compose --env-file ~/.config/argivet-ledger/server.env -f backend/deploy/compose.yaml --profile pos-tunnel up -d --no-deps pos_tunnel
+```
+
+From the other laptop, open `https://pos-api.example.com/api/v1/health` using your actual hostname and check for `"status":"online"` and the expected release version. Enter the HTTPS origin without the health path in **Register → Server connection**. Sign in with a cashier account. The app sends pending sales to this backend after it connects. If an existing register has queued sales, sync them on its current connection before switching origins.
+
+### Windows POS on workers.dev
+
+The separate `agrivet-pos-api` Worker forwards the health check and sales batch uploads to the POS sync gateway through a Quick Tunnel. The gateway allows those same two routes. Batch uploads require a valid Laravel cashier authorization.
+
+From the deployed checkout on Kali, start the POS Quick Tunnel and find its current URL.
+
+```sh
+export APP_VERSION="$(cat ~/.config/argivet-ledger/current-release)"
+docker compose --env-file ~/.config/argivet-ledger/server.env -f backend/deploy/compose.yaml --profile pos-worker up -d --no-deps pos_sync_gateway pos_quick_tunnel
+docker compose --env-file ~/.config/argivet-ledger/server.env -f backend/deploy/compose.yaml logs --tail 50 pos_quick_tunnel
+```
+
+From the project root on Windows, use Wrangler with the Cloudflare account that hosts the frontend. When prompted for the Worker secret, enter the current HTTPS `trycloudflare.com` origin from the POS tunnel logs without a trailing slash.
+
+```powershell
+npx.cmd wrangler login
+npx.cmd wrangler deploy --config backend/deploy/pos-worker/wrangler.toml
+npx.cmd wrangler secret put POS_TUNNEL_ORIGIN --config backend/deploy/pos-worker/wrangler.toml
+```
+
+Open `/api/v1/health` on the `workers.dev` URL printed by Wrangler. Once it reports `"status":"online"`, the Worker is ready to receive authorized sales batches. The desktop register needs a separate sync setting before this URL can be used in the app. If the POS Quick Tunnel URL changes, repeat the secret update with the new origin. The Worker URL stays the same.
 
 To start the demo tunnel:
 

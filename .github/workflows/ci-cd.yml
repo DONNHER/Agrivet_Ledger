@@ -73,11 +73,15 @@ jobs:
           docker build --target loan -f backend/deploy/Dockerfile -t "agrivet-ledger-loan:$GITHUB_SHA" .
           docker pull postgres:17
           docker save "agrivet-ledger-api:$GITHUB_SHA" "agrivet-ledger-loan:$GITHUB_SHA" postgres:17 | gzip -1 > agrivet-images.tar.gz
+          gzip -t agrivet-images.tar.gz
+          sha256sum agrivet-images.tar.gz > agrivet-images.sha256
       - uses: actions/upload-artifact@v4
         if: github.repository == 'DONNHER/Agrivet_Ledger' && github.event_name == 'push' && github.ref == 'refs/heads/main'
         with:
           name: agrivet-images
-          path: agrivet-images.tar.gz
+          path: |
+            agrivet-images.tar.gz
+            agrivet-images.sha256
           compression-level: 0
           retention-days: 3
 
@@ -97,10 +101,30 @@ jobs:
         with:
           persist-credentials: false
       - uses: actions/download-artifact@v4
+        id: download_release
+        continue-on-error: true
         with:
           name: agrivet-images
+          path: release-download
+      - name: Check the downloaded archive
+        id: verify_release
+        if: steps.download_release.outcome == 'success'
+        continue-on-error: true
+        working-directory: release-download
+        run: sha256sum --check agrivet-images.sha256
+      - name: Download the release archive again
+        id: retry_release
+        if: steps.verify_release.outcome != 'success'
+        uses: actions/download-artifact@v4
+        with:
+          name: agrivet-images
+          path: release-retry
       - name: Load the checked release images
-        run: docker load -i agrivet-images.tar.gz
+        working-directory: ${{ steps.retry_release.outcome == 'success' && 'release-retry' || 'release-download' }}
+        run: |
+          set -e
+          sha256sum --check agrivet-images.sha256
+          docker load -i agrivet-images.tar.gz
       - name: Deploy and verify exact commit on both entry points
         run: bash backend/deploy/deploy.sh "$GITHUB_SHA" prebuilt
       - name: Sync Kali checkout and restart frontend

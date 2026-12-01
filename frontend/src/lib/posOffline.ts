@@ -6,6 +6,13 @@ interface DesktopPosSnapshot {
 }
 
 interface DesktopPosBridge {
+  localSignIn: (email: string, password: string) => Promise<AuthSession['user'] | null>;
+  localSignOut: () => Promise<void>;
+  localEnroll: (token: string, password: string) => Promise<AuthSession['user']>;
+  syncHealth: () => Promise<boolean>;
+  syncCatalog: () => Promise<Product[]>;
+  syncSales: () => Promise<{ results: Array<{ event_id: string; status: string; reason?: string }> }>;
+  internetOnline?: () => Promise<boolean>;
   snapshot: () => Promise<DesktopPosSnapshot>;
   saveCatalog: (products: Product[]) => Promise<void>;
   queueSale: (event: OfflineSyncEventPayload) => Promise<OfflineSyncEventPayload[]>;

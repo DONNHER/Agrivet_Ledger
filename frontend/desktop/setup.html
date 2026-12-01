@@ -11,10 +11,12 @@
     <main>
       <p class="brand">Agrivit Cashier</p>
       <h1>Server connection</h1>
-      <p>Connect to your store’s Laravel server to sign in and download the product catalog.</p>
+      <p>Enter the Kali LAN address for enrollment and the HTTPS address for online sync.</p>
       <form>
         <label for="server">Laravel server URL</label>
         <input id="server" type="url" placeholder="http://192.168.95.128:8081" required autocomplete="url" />
+        <label for="sync">Online sync URL</label>
+        <input id="sync" type="url" placeholder="https://agrivet-pos-api.example.workers.dev" autocomplete="url" />
         <div class="actions">
           <button type="submit">Save and connect</button>
           <a href="/" hidden>Back to register</a>
