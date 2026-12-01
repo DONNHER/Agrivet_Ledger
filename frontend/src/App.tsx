@@ -216,8 +216,8 @@ function ArgivitRouter() {
     session.user.role === 'shareholder' &&
     (!loanAccess || membership.data?.profile?.verification_status !== 'approved');
   const loanPortal = import.meta.env.VITE_ARGIVET_ENTRY === 'loan';
-  const cashierPaused = Boolean(getDesktopPosBridge()) && session.user.role === 'cashier' && offlineMode;
-  let workspace = offlineMode && !cashierPaused && session.user.role === 'cashier' ? 'pos' : activeWorkspace;
+  const desktop = Boolean(getDesktopPosBridge());
+  let workspace = offlineMode && session.user.role === 'cashier' ? 'pos' : activeWorkspace;
   if (!canAccessWorkspace(session.user.role, workspace)) {
     workspace = getDefaultWorkspaceForRole(session.user.role);
   }
@@ -250,14 +250,27 @@ function ArgivitRouter() {
     );
   }
 
-  const shell = (
-    <AppShell activeWorkspace={workspace} loanAccess={loanAccess} membershipPending={membershipPending}>
+  const desktopPosPaused = desktop && (offlineMode || sync.isCheckingServer) && workspace === 'pos';
+
+  return (
+    <AppShell activeWorkspace={workspace} loanAccess={loanAccess} membershipPending={membershipPending}
+      checkingServer={sync.isCheckingServer}>
       {session.session && (
         <SessionGuard key={session.session.id} token={session.token} initial={session.session}
           offline={offlineMode} onExpired={expireSession} />
       )}
       {workspace === 'dashboard' && <DashboardView />}
-      {workspace === 'pos' && <PosTerminalView {...sync} />}
+      {workspace === 'pos' && (
+        <>
+          {desktopPosPaused && (
+            <div role="status">
+              <EmptyState title={offlineMode ? 'Cashier paused' : 'Checking server'}
+                description={offlineMode ? 'Waiting for the Kali server. The register will reopen when the LAN connection returns.' : 'The register opens once the server responds.'} />
+            </div>
+          )}
+          <div hidden={desktopPosPaused} inert={desktopPosPaused}><PosTerminalView {...sync} paused={desktopPosPaused} /></div>
+        </>
+      )}
       {workspace === 'shop' && <OnlineShopView />}
       {workspace === 'orders' && <OrdersView />}
       {workspace === 'inventory' && <InventoryView />}
@@ -270,17 +283,6 @@ function ArgivitRouter() {
       {workspace === 'notification' && <NotificationDetailView session={session} offline={offlineMode} />}
       {workspace === 'profile' && <ProfileView />}
     </AppShell>
-  );
-  if (!getDesktopPosBridge()) return shell;
-  return (
-    <>
-      {cashierPaused && (
-        <main role="status" className="mx-auto max-w-lg p-6">
-          <EmptyState title="Cashier paused" description="Waiting for the Kali server. The register will reopen when the LAN connection returns." />
-        </main>
-      )}
-      <div hidden={cashierPaused} inert={cashierPaused}>{shell}</div>
-    </>
   );
 }
 

@@ -27,6 +27,10 @@ export function usePosSync() {
           signal: AbortSignal.any([signal, AbortSignal.timeout(3500)]),
         });
         if (!response.ok) throw new Error('POS service is unavailable.');
+        const status = await response.json();
+        if (status?.success !== true || status.status !== 'online') {
+          throw new Error('POS service is unavailable.');
+        }
         if (!signal.aborted) setOfflineMode(false);
         return true;
       } catch (error) {
@@ -104,6 +108,7 @@ export function usePosSync() {
   }, [enabled, offlineMode, health.isSuccess, health.dataUpdatedAt, isPending, pendingEvents, sync]);
 
   return {
+    isCheckingServer: !health.isFetched,
     isSyncing: isPending,
     syncMessage: null,
   };

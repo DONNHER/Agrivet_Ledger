@@ -83,10 +83,11 @@ function cartLineKey(line: { product_id: string; unit_id: string }): string {
 
 interface PosTerminalViewProps {
   isSyncing: boolean;
+  paused?: boolean;
   syncMessage: { tone: 'green' | 'amber' | 'red'; text: string } | null;
 }
 
-export function PosTerminalView({ isSyncing }: PosTerminalViewProps) {
+export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewProps) {
   const queryClient = useQueryClient();
   const t = useTranslate();
   const {
@@ -563,6 +564,7 @@ export function PosTerminalView({ isSyncing }: PosTerminalViewProps) {
 
   const processScannedBarcode = useCallback(
     async (rawCode: string) => {
+      if (getDesktopPosBridge() && useAppStore.getState().offlineMode) return;
       const classified = classifyScannedCode(rawCode);
       if (!classified) return;
 
@@ -638,7 +640,7 @@ export function PosTerminalView({ isSyncing }: PosTerminalViewProps) {
 
   // Global USB HID Keyboard Wedge listener for wired 1D barcode scanners
   useEffect(() => {
-    if (tab !== 'register' || !hardwareSettings.hidWedgeArmed) return;
+    if (paused || tab !== 'register' || !hardwareSettings.hidWedgeArmed) return;
 
     function onWindowKeyDown(e: KeyboardEvent) {
       if (pendingConfirm || hardwareModalOpen || previewReceiptSale) return;
@@ -683,6 +685,7 @@ export function PosTerminalView({ isSyncing }: PosTerminalViewProps) {
   }, [
     hardwareModalOpen,
     hardwareSettings.hidWedgeArmed,
+    paused,
     pendingConfirm,
     previewReceiptSale,
     processScannedBarcode,

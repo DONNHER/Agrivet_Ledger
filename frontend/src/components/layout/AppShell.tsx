@@ -1,3 +1,4 @@
+import { getDesktopPosBridge } from '../../lib/posOffline';
 import { useEffect, useRef, useState, type ReactNode } from 'react';
 import {
   BarChart3,
@@ -132,11 +133,13 @@ export function AppShell({
   activeWorkspace,
   loanAccess,
   membershipPending = false,
+  checkingServer = false,
 }: {
   children: ReactNode;
   activeWorkspace: WorkspaceId;
   loanAccess: boolean;
   membershipPending?: boolean;
+  checkingServer?: boolean;
 }) {
   const t = useTranslate();
   const { language, setLanguage } = useLanguage();
@@ -192,6 +195,8 @@ export function AppShell({
 
   const { user, impersonated_by } = session;
   const loanPortal = import.meta.env.VITE_ARGIVET_ENTRY === 'loan';
+  const offlineLabel = getDesktopPosBridge() ? 'Server disconnected' : 'Offline · Cash only';
+  const connectionLabel = t(offlineMode ? offlineLabel : checkingServer ? 'Checking server' : 'Server connected');
   const totalCartQty = cartItems.reduce((sum, i) => sum + i.quantity, 0);
   const navItems = user.role === 'shareholder'
     ? NAV_ITEMS.map((item) => item.id === 'shareholders' ? { ...item, label: 'Membership' as const } : item.id === 'loans' ? { ...item, label: 'Loans' as const } : item)
@@ -541,13 +546,13 @@ export function AppShell({
           <div
             className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-xs font-medium ${
               offlineMode
-                ? 'border-amber-300/60 bg-amber-400/20 text-amber-100'
+                ? 'border-red-300/70 bg-red-950 text-red-200'
                 : 'border-white/15 bg-white/5 text-emerald-100'
             }`}
           >
-            <span className="flex items-center gap-2">
+            <span role="status" className="flex items-center gap-2">
               {offlineMode ? <WifiOff className="h-3.5 w-3.5" /> : <Wifi className="h-3.5 w-3.5" />}
-              <span>{t(offlineMode ? 'Offline · Cash only' : 'Online')}</span>
+              <span>{connectionLabel}</span>
             </span>
           </div>
         ) : null}
@@ -721,11 +726,11 @@ export function AppShell({
         {!loanPortal && canAccessWorkspace(user.role, 'pos') ? (
           <div
             role="img"
-            aria-label={t(offlineMode ? 'Offline · Cash only' : 'Online')}
-            title={t(offlineMode ? 'Offline · Cash only' : 'Online')}
+            aria-label={connectionLabel}
+            title={connectionLabel}
             className={`flex h-9 w-9 items-center justify-center rounded-lg border ${
               offlineMode
-                ? 'border-amber-300/60 bg-amber-400/20 text-amber-100'
+                ? 'border-red-300/70 bg-red-950 text-red-200'
                 : 'border-white/15 bg-white/5 text-emerald-100'
             }`}
           >

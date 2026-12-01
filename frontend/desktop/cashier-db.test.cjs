@@ -1,5 +1,5 @@
 const assert = require('node:assert/strict');
-const { mkdtempSync, readFileSync, rmSync, rmdirSync } = require('node:fs');
+const { mkdtempSync, readFileSync, rmSync, rmdirSync, writeFileSync } = require('node:fs');
 const { tmpdir } = require('node:os');
 const { join } = require('node:path');
 const test = require('node:test');
@@ -18,7 +18,7 @@ const sale = {
 
 test('cashier store keeps cash sales on restart and clears only acknowledged sale IDs', (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'argivit-offline-'));
-  const path = join(directory, 'register.json');
+  const path = join(directory, 'register.sqlite');
   let register = openCashierDatabase(path);
   t.after(() => {
     register.close();
@@ -45,7 +45,7 @@ test('cashier imports the legacy SQLite store once and retains acknowledged sale
   const { DatabaseSync } = require('node:sqlite');
   const directory = mkdtempSync(join(tmpdir(), 'argivit-register-migration-'));
   const legacyPath = join(directory, 'cashier.sqlite');
-  const newPath = join(directory, 'cashier-store.json');
+  const newPath = join(directory, 'cashier-register.sqlite');
   t.after(() => {
     rmSync(legacyPath, { force: true });
     rmSync(newPath, { force: true });
@@ -64,16 +64,36 @@ test('cashier imports the legacy SQLite store once and retains acknowledged sale
   legacy.close();
   const original = readFileSync(legacyPath);
 
-  const migrated = openCashierDatabase(newPath, legacyPath);
+  const migrated = openCashierDatabase(newPath, null, legacyPath);
   assert.equal(migrated.getApiOrigin(), 'http://192.168.95.128:8081');
   assert.deepEqual(migrated.snapshot(), { catalog: [{ id: 'grain' }], outbox: [sale] });
   migrated.acknowledgeSales([sale.event_id]);
   migrated.close();
 
-  const reopened = openCashierDatabase(newPath, legacyPath);
+  const reopened = openCashierDatabase(newPath, null, legacyPath);
   assert.deepEqual(reopened.snapshot(), { catalog: [{ id: 'grain' }], outbox: [] });
   reopened.close();
   assert.deepEqual(readFileSync(legacyPath), original);
+});
+
+test('cashier imports the current JSON store once and preserves its source file', (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'argivit-register-json-migration-'));
+  t.after(() => rmSync(directory, { recursive: true, force: true }));
+  const jsonPath = join(directory, 'cashier-store.json');
+  const sqlitePath = join(directory, 'cashier-register.sqlite');
+  const original = JSON.stringify({ api_origin: 'https://store.example.com', catalog: [{ id: 'grain' }], outbox: [sale] });
+  writeFileSync(jsonPath, original);
+
+  const register = openCashierDatabase(sqlitePath, jsonPath);
+  assert.equal(register.getApiOrigin(), 'https://store.example.com');
+  assert.deepEqual(register.snapshot(), { catalog: [{ id: 'grain' }], outbox: [sale] });
+  register.acknowledgeSales([id]);
+  register.close();
+
+  const reopened = openCashierDatabase(sqlitePath, jsonPath);
+  assert.deepEqual(reopened.snapshot().outbox, []);
+  reopened.close();
+  assert.equal(readFileSync(jsonPath, 'utf8'), original);
 });
 
 test('cashier accepts HTTP on its private network and requires HTTPS for public hosts', () => {

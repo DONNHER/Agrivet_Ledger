@@ -10,7 +10,7 @@ Agrivit Cashier includes **Cashier POS** and **Admin** portals. Both connect to 
 
 Use **Register → Server connection** to update the server address. The app keeps the existing address while offline sales are pending.
 
-The app stores the server address, product cache, and pending sales in `cashier-store.json` under its Windows application data directory. On first launch with a legacy `cashier.sqlite` file and no JSON store, it imports the settings and sales. Keep the same Windows profile and cashier account until existing sales have synced.
+The desktop app uses embedded SQLite for the server address, cached product catalog, and pending sales. It creates a writable cashier-register.sqlite file in the Windows application data directory. On upgrade it imports cashier-store.json, or the older cashier.sqlite file when the JSON file is absent, once. The original files are retained. Keep the same Windows profile and cashier account until pending sales have synced.
 
 ## Build and test
 

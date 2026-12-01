@@ -1,4 +1,5 @@
-const { existsSync, mkdirSync, readFileSync, renameSync, writeFileSync } = require('node:fs');
+const { DatabaseSync } = require('node:sqlite');
+const { existsSync, mkdirSync, readFileSync } = require('node:fs');
 const { dirname } = require('node:path');
 
 const UUID = /^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$/i;
@@ -10,72 +11,71 @@ function validItem(item) {
     ['unit_price', 'line_total'].every((field) => Number.isFinite(item[field]) && item[field] >= 0);
 }
 
-function openCashierDatabase(filename, legacyFilename) {
+function openCashierDatabase(filename, jsonFilename, legacyFilename) {
   mkdirSync(dirname(filename), { recursive: true });
-
-  function readState() {
-    if (existsSync(filename)) {
-      const parsed = JSON.parse(readFileSync(filename, 'utf8'));
-      if (!parsed || (parsed.api_origin !== null && typeof parsed.api_origin !== 'string') ||
-          (parsed.catalog !== null && !Array.isArray(parsed.catalog)) || !Array.isArray(parsed.outbox)) {
-        throw new Error('The cashier data file is invalid.');
-      }
-      return parsed;
+  const database = new DatabaseSync(filename);
+  const transaction = (operation) => {
+    database.exec('BEGIN IMMEDIATE');
+    try {
+      const result = operation();
+      database.exec('COMMIT');
+      return result;
+    } catch (error) {
+      database.exec('ROLLBACK');
+      throw error;
     }
+  };
 
-    if (legacyFilename && existsSync(legacyFilename)) {
-      const { DatabaseSync } = require('node:sqlite');
-      const legacy = new DatabaseSync(legacyFilename, { readOnly: true });
-      try {
-        const readSetting = legacy.prepare('SELECT value FROM register_settings WHERE setting = ?');
-        const migrated = {
-          api_origin: readSetting.get('api_origin')?.value ?? null,
-          catalog: JSON.parse(readSetting.get('catalog')?.value ?? 'null'),
-          outbox: legacy.prepare('SELECT payload FROM pending_sales ORDER BY rowid')
-            .all().map((row) => JSON.parse(row.payload)),
-        };
-        persist(migrated);
-        return migrated;
-      } finally {
-        legacy.close();
+  try {
+    database.exec('PRAGMA busy_timeout = 5000; PRAGMA synchronous = FULL;');
+    transaction(() => {
+      if (database.prepare('PRAGMA user_version').get().user_version >= 1) return;
+      database.exec(`
+        CREATE TABLE register_settings (setting TEXT PRIMARY KEY, value TEXT NOT NULL);
+        CREATE TABLE pending_sales (event_id TEXT PRIMARY KEY NOT NULL, payload TEXT NOT NULL);
+      `);
+      const state = readPreviousStore(jsonFilename, legacyFilename);
+      if (state) {
+        const saveSetting = database.prepare('INSERT INTO register_settings VALUES (?, ?)');
+        if (state.api_origin !== null) saveSetting.run('api_origin', JSON.stringify(state.api_origin));
+        if (state.catalog !== null) saveSetting.run('catalog', JSON.stringify(state.catalog));
+        const saveSale = database.prepare('INSERT INTO pending_sales VALUES (?, ?)');
+        for (const event of state.outbox) saveSale.run(event.event_id, JSON.stringify(event));
       }
-    }
-
-    return { api_origin: null, catalog: null, outbox: [] };
+      database.exec('PRAGMA user_version = 1');
+    });
+  } catch (error) {
+    database.close();
+    throw error;
   }
 
-  function persist(nextState) {
-    const tempPath = `${filename}.tmp`;
-    writeFileSync(tempPath, JSON.stringify(nextState), { encoding: 'utf8', flush: true });
-    renameSync(tempPath, filename);
-  }
-
-  let state = readState();
-
-  function save(nextState) {
-    persist(nextState);
-    state = nextState;
-  }
+  const setting = database.prepare('SELECT value FROM register_settings WHERE setting = ?');
+  const setSetting = database.prepare('INSERT INTO register_settings VALUES (?, ?) ON CONFLICT(setting) DO UPDATE SET value = excluded.value');
+  const getSetting = (key) => JSON.parse(setting.get(key)?.value ?? 'null');
+  const sales = database.prepare('SELECT payload FROM pending_sales ORDER BY rowid');
+  const readOutbox = () => sales.all().map(({ payload }) => JSON.parse(payload));
+  const insertSale = database.prepare('INSERT INTO pending_sales VALUES (?, ?) ON CONFLICT(event_id) DO NOTHING');
+  const deleteSale = database.prepare('DELETE FROM pending_sales WHERE event_id = ?');
 
   return {
-    getApiOrigin: () => state.api_origin,
+    getApiOrigin: () => getSetting('api_origin'),
     setApiOrigin(origin) {
-      if (state.api_origin === origin) return false;
-      if (state.outbox.length > 0) {
-        throw new Error('Sync the pending cash sales before switching servers.');
-      }
-      save({ ...state, api_origin: origin, catalog: null });
-      return true;
+      return transaction(() => {
+        if (getSetting('api_origin') === origin) return false;
+        if (database.prepare('SELECT 1 FROM pending_sales LIMIT 1').get()) {
+          throw new Error('Sync the pending cash sales before switching servers.');
+        }
+        setSetting.run('api_origin', JSON.stringify(origin));
+        database.prepare("DELETE FROM register_settings WHERE setting = 'catalog'").run();
+        return true;
+      });
     },
-    snapshot: () => ({
-      catalog: state.catalog,
-      outbox: [...state.outbox],
-    }),
+    snapshot: () => ({ catalog: getSetting('catalog'), outbox: readOutbox() }),
     saveCatalog(products) {
       if (!Array.isArray(products) || products.some((product) => typeof product?.id !== 'string')) {
         throw new Error('The product catalog is invalid.');
       }
-      save({ ...state, catalog: products });
+      setSetting.run('catalog', JSON.stringify(products));
     },
     queueSale(event) {
       if (typeof event?.event_id !== 'string' || !UUID.test(event.event_id) ||
@@ -87,21 +87,45 @@ function openCashierDatabase(filename, legacyFilename) {
           !Number.isFinite(event.payload.total) || event.payload.total < 0) {
         throw new Error('Only a valid cash sale can be saved for offline sync.');
       }
-      if (!state.outbox.some((item) => item.event_id === event.event_id)) {
-        save({ ...state, outbox: [...state.outbox, event] });
-      }
-      return [...state.outbox];
+      insertSale.run(event.event_id, JSON.stringify(event));
+      return readOutbox();
     },
     acknowledgeSales(ids) {
       if (!Array.isArray(ids) || ids.length > 50 || ids.some((id) => typeof id !== 'string' || !UUID.test(id))) {
         throw new Error('The sync acknowledgement is invalid.');
       }
-      const ack = new Set(ids);
-      save({ ...state, outbox: state.outbox.filter((item) => !ack.has(item.event_id)) });
-      return [...state.outbox];
+      return transaction(() => {
+        for (const id of ids) deleteSale.run(id);
+        return readOutbox();
+      });
     },
-    close: () => {},
+    close: () => database.close(),
   };
+}
+
+function readPreviousStore(jsonFilename, legacyFilename) {
+  if (jsonFilename && existsSync(jsonFilename)) {
+    const state = JSON.parse(readFileSync(jsonFilename, 'utf8'));
+    if (!state || (state.api_origin !== null && typeof state.api_origin !== 'string') ||
+        (state.catalog !== null && !Array.isArray(state.catalog)) || !Array.isArray(state.outbox)) {
+      throw new Error('The cashier data file is invalid.');
+    }
+    return state;
+  }
+  if (!legacyFilename || !existsSync(legacyFilename)) return null;
+
+  const legacy = new DatabaseSync(legacyFilename, { readOnly: true });
+  try {
+    const settings = legacy.prepare('SELECT value FROM register_settings WHERE setting = ?');
+    return {
+      api_origin: settings.get('api_origin')?.value ?? null,
+      catalog: JSON.parse(settings.get('catalog')?.value ?? 'null'),
+      outbox: legacy.prepare('SELECT payload FROM pending_sales ORDER BY rowid')
+        .all().map(({ payload }) => JSON.parse(payload)),
+    };
+  } finally {
+    legacy.close();
+  }
 }
 
 module.exports = { openCashierDatabase };

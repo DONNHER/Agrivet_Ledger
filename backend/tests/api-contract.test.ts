@@ -1288,6 +1288,7 @@ test('cashiers cannot receive or access loan notifications, including legacy aud
 });
 
 test('member and operator notifications are scoped, deduplicated, configurable and streamable', async () => {
+  db.query("DELETE FROM api_rate_limits WHERE tier = 'auth'");
   const logIn = async (email: string) => {
     const response = await api<{ token: string }>('/auth/login', {
       method: 'POST', body: { email, password: 'Argivit2026!' },
