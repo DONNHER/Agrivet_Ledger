@@ -7,6 +7,7 @@ use App\Support\Sessions;
 use App\Support\Sql;
 use Closure;
 use Illuminate\Http\Request;
+use Illuminate\Support\Facades\DB;
 use Symfony\Component\HttpFoundation\Response;
 
 final class AuthenticateSession
@@ -18,8 +19,24 @@ final class AuthenticateSession
             return Api::fail('Authentication required.', 401);
         }
 
-        $claims = Sessions::internal($token);
-        if ($claims) {
+        if (str_starts_with($token, 'pos-sync-')) {
+            $isBatch = $request->isMethod('POST') && $request->is('api/v1/sync/batches');
+            $isCatalog = $request->isMethod('GET') && $request->is('api/v1/pos/sync/catalog');
+            if (!$isBatch && !$isCatalog) {
+                return Api::fail('This credential can only sync an enrolled register.', 403);
+            }
+            $credential = DB::table('cashier_sync_credentials')->where('token_digest', hash('sha256', $token))
+                ->where('expires_at', '>', Api::now())->first();
+            $actor = $credential ? Sessions::userBy('id', $credential->user_id) : null;
+            $passwordHash = $actor ? DB::table('users')->where('id', $actor['id'])->value('password_hash') : null;
+            if (!$actor || $actor['role'] !== 'cashier' || !is_string($passwordHash)
+                || !hash_equals($credential->password_version, hash('sha256', $passwordHash))) {
+                return Api::fail('Register enrollment is expired or unavailable.', 401);
+            }
+            if ($isBatch && $request->input('terminal_id') !== $credential->terminal_id) {
+                return Api::fail('This credential belongs to another terminal.', 403);
+            }
+        } elseif ($claims = Sessions::internal($token)) {
             $session = Sql::one('SELECT id, expires_at, revoked_at, remembered, last_active_at FROM user_sessions WHERE id = ? AND user_id = ?',
                 [$claims['jti'], $claims['sub']]);
             if (!$session || $session['revoked_at']) {

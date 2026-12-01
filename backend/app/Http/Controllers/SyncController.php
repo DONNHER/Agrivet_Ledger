@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Support\Api;
 use App\Support\OfflineSales;
+use App\Support\LegacyPassword;
 use App\Support\Sales;
 use App\Support\Sql;
 use Illuminate\Http\JsonResponse;
@@ -14,6 +15,34 @@ use Illuminate\Support\Str;
 
 final class SyncController
 {
+    public function enrollCashier(Request $request): JsonResponse
+    {
+        if ($request->attributes->has('argivit.impersonator')) {
+            return Api::fail('Sign in directly to enroll this cashier.', 403);
+        }
+        $input = $request->validate(['password' => 'required|string|max:1024']);
+        $actor = Api::actor($request);
+        $hash = DB::table('users')->where('id', $actor['id'])->value('password_hash');
+        if (!LegacyPassword::verify($input['password'], $hash ?? '')) {
+            return Api::fail('Invalid cashier credentials.', 401);
+        }
+        $token = 'pos-sync-'.bin2hex(random_bytes(32));
+        DB::table('cashier_sync_credentials')->where('user_id', $actor['id'])
+            ->where('expires_at', '<=', Api::now())->delete();
+        DB::table('cashier_sync_credentials')->insert([
+            'token_digest' => hash('sha256', $token),
+            'user_id' => $actor['id'],
+            'password_version' => hash('sha256', $hash),
+            'terminal_id' => 'TERMINAL-001',
+            'expires_at' => \Carbon\CarbonImmutable::now('UTC')->addDays(30)->format('Y-m-d\TH:i:s.v\Z'),
+        ]);
+
+        return Api::ok('Cashier sync credential issued.', [
+            'token' => $token,
+            'user' => array_intersect_key($actor, array_flip(['id', 'auth_user_id', 'name', 'email', 'role', 'account_status', 'created_at'])),
+        ])->header('Cache-Control', 'no-store');
+    }
+
     private const EVENT_RULES = [
         'event_id' => 'required|string',
         'event_type' => 'required|in:pos.sale.completed',

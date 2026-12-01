@@ -1,11 +1,14 @@
 <?php
 
 use App\Http\Controllers\CommerceController;
+use App\Http\Controllers\InventoryController;
 use App\Http\Controllers\ShopAssistanceController;
 use App\Http\Controllers\SyncController;
 use Illuminate\Support\Facades\Route;
 
 Route::middleware('argivit.auth')->group(function (): void {
+    Route::post('/pos/enroll', [SyncController::class, 'enrollCashier'])->middleware('argivit.role:cashier');
+    Route::get('/pos/sync/catalog', [InventoryController::class, 'index'])->middleware('argivit.role:cashier');
     Route::get('/shop/products', [CommerceController::class, 'catalog']);
     Route::post('/shop/assistance', ShopAssistanceController::class)->middleware(['argivit.role:admin,shareholder', 'throttle:15,1']);
     Route::post('/orders', [CommerceController::class, 'createOrder']);
