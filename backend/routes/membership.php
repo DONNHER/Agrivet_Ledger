@@ -12,6 +12,8 @@ Route::middleware('argivit.auth')->group(function () {
         Route::patch('shareholders/me', 'update');
         Route::post('shareholder-documents', 'submitDocument');
         Route::get('shareholders/{id}/documents', 'documents');
+        Route::get('shareholders/{id}/loans', 'accountLoans')->middleware('argivit.role:admin,manager,shareholder');
+        Route::get('shareholders/{id}/activity', 'accountActivity')->middleware('argivit.role:admin');
         Route::get('documents/{id}/download', 'downloadDocument');
         Route::post('documents/{id}/review', 'reviewDocument')->middleware('argivit.role:admin,manager');
         Route::post('shareholders/{id}/verify', 'verify')->middleware('argivit.role:admin,manager');
@@ -25,6 +27,8 @@ Route::middleware('argivit.auth')->group(function () {
     Route::prefix('loans')->controller(LoansController::class)->group(function () {
         Route::get('eligibility', 'eligibility');
         Route::get('dashboard', 'dashboard');
+        Route::get('interest-policy', 'interestPolicy')->middleware('argivit.role:admin,manager');
+        Route::patch('interest-policy', 'updateInterestPolicy')->middleware('argivit.role:admin');
         Route::get('applications/me', 'myApplications');
         Route::post('applications', 'apply');
         Route::post('applications/{id}/review', 'review')->middleware('argivit.role:admin,manager');

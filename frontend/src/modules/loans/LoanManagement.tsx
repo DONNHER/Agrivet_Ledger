@@ -2,10 +2,10 @@ import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
-import { formatPHP, formatShortDate } from '../../lib/productAssets';
+import { formatInterestRate, formatPHP, formatShortDate } from '../../lib/productAssets';
 import { useAppStore } from '../../stores/app-store';
 import { PaginationBar } from '../../components/ui/PaginationBar';
-import { EmptyState, ErrorState, LoadingSkeleton, StatusLabel } from '../../components/ui/StateViews';
+import { EmptyState, StatusLabel } from '../../components/ui/StateViews';
 import type { Loan, LoanApplication } from '../../types/domain';
 
 const CARD = 'rounded-xl border border-[#E2E8E4] bg-white p-5';
@@ -115,57 +115,93 @@ export function LoanManagement({ applications, loans, busy, onReview, onDisburse
     </button>
   );
 
-  if (detailsOpen) {
+  if (tab === 'payments' && loan) {
+    return (
+      <div className="space-y-5">
+        <button type="button" onClick={() => setTab('loans', 'details')}
+          className="inline-flex items-center gap-2 rounded-lg py-2 text-sm font-semibold text-emerald-700 hover:underline">
+          <ArrowLeft aria-hidden="true" className="h-4 w-4" /> Back to Loan Details
+        </button>
+        <section className={CARD}>
+          <h2 className="font-semibold text-slate-950">Payment History</h2>
+          <p className="mb-4 text-sm text-slate-600">{loan.loan_number} · {selected?.shareholder}</p>
+          {loan.payments.length === 0 ? <p className="text-sm text-slate-600">No repayments recorded yet.</p> : <div className="overflow-x-auto">
+            <table className="w-full text-left text-sm" aria-label="Selected loan repayments">
+              <thead className="border-b text-xs text-slate-600"><tr>{['Date', 'Reference', 'Method', 'Amount', 'Recorded by'].map((label) => <th key={label} scope="col" className="px-3 py-2">{label}</th>)}</tr></thead>
+              <tbody className="divide-y divide-[#E2E8E4]">{loan.payments.map((payment) => <tr key={payment.id}>
+                <td className="px-3 py-3">{formatShortDate(payment.payment_date)}</td><td className="break-all px-3 py-3">{payment.reference}</td>
+                <td className="px-3 py-3">{payment.payment_method.replace('_', ' ')}</td><td className="px-3 py-3 tabular-nums">{formatPHP(payment.amount)}</td><td className="px-3 py-3">{payment.recorded_by}</td>
+              </tr>)}</tbody>
+            </table>
+          </div>}
+        </section>
+      </div>
+    );
+  }
+
+  if (detailsOpen || tab === 'payments') {
     if (!selected) return <div className="space-y-4">{back}<EmptyState title="Loan unavailable" description="Return to Loan Management and select an application or loan account." /></div>;
     const nextDue = loan?.installments.find((installment) => installment.status !== 'paid');
     const defaultPayment = nextDue ? String(Math.max(0, nextDue.amount_due - nextDue.amount_paid)) : '';
     const paymentValue = paymentDraft?.loanId === loan?.id ? paymentDraft?.value || '' : defaultPayment;
     const paymentAmount = Number(paymentValue);
     const validPayment = Boolean(loan) && Number.isFinite(paymentAmount) && paymentAmount > 0 && paymentAmount <= loan!.computed_balance;
-    const applicationDetails = application ? [
-      ['Application ID', application.id], ['Shareholder ID', application.shareholder_id],
-      ['Requested amount', formatPHP(application.requested_amount)], ['Term', `${application.term_months} months`],
-      ['Purpose', application.purpose], ['Submitted', formatShortDate(application.created_at)],
-      ['Application status', application.status.replace('_', ' ')],
-      ['Reviewed', application.reviewed_at ? formatShortDate(application.reviewed_at) : 'Awaiting review'],
-      ['Reviewer ID', application.reviewer_id || 'Unassigned'],
-      ['Reviewer remarks', application.reviewer_remarks || 'No remarks recorded'],
-    ] : [];
+    const review = history.data?.reviews[0];
+    const disbursement = history.data?.disbursements[0];
+    const disbursedAt = disbursement?.disbursed_at ?? loan?.disbursed_at;
+    const rate = loan?.interest_rate ?? application?.interest_rate;
+    const term = application?.term_months ?? loan?.term_months;
+    const reviewedAt = review?.created_at ?? application?.reviewed_at;
+    const applicationDetails = [
+      ['Application ID', application?.id ?? loan?.application_id],
+      ['Shareholder', selected.shareholder],
+      ['Membership number', selected.membership],
+      ['Requested amount', application ? formatPHP(application.requested_amount) : null],
+      ['Term', term == null ? null : term + ' months'],
+      ['Fixed interest rate', rate == null ? null : formatInterestRate(rate)],
+      ['Purpose', application?.purpose],
+      ['Submitted', application?.created_at ? formatShortDate(application.created_at) : null],
+      ['Reviewed', reviewedAt ? formatShortDate(reviewedAt) : null],
+      ['Reviewed by', review?.manager_name ?? application?.reviewer_id],
+      ['Reviewer remarks', review?.remarks ?? application?.reviewer_remarks],
+      ['Disbursed', disbursedAt ? formatShortDate(disbursedAt) : null],
+      ['Disbursement reference', disbursement?.reference ?? loan?.disbursement_reference],
+    ].filter(([, value]) => value != null && value !== '');
     const totals = loan ? [
-      ['Principal', formatPHP(loan.principal)], ['Interest rate', `${(loan.interest_rate * 100).toFixed(2)}%`],
+      ['Principal', formatPHP(loan.principal)],
       ['Interest', formatPHP(loan.interest_amount)], ['Total payable', formatPHP(loan.computed_total_payable)],
       ['Total paid', formatPHP(loan.computed_total_paid)], ['Balance', formatPHP(loan.computed_balance)],
-      ['Term', `${loan.term_months} months`], ['Created', formatShortDate(loan.created_at)],
-      ['Disbursed', loan.disbursed_at ? formatShortDate(loan.disbursed_at) : 'Awaiting disbursement'],
-      ['Disbursement reference', loan.disbursement_reference || 'Not yet recorded'],
+      ['Created', formatShortDate(loan.created_at)],
       ['Completed', loan.completed_at ? formatShortDate(loan.completed_at) : 'In progress'],
     ] : [];
     return (
       <div className="space-y-5">
         {back}
-        <header className={CARD}>
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div><h2 className="text-xl font-semibold text-slate-950">Loan details</h2>
-              <p className="mt-1 break-all font-mono text-sm text-[#15803D]">{selected.label}</p>
-              <p className="mt-2 font-medium text-slate-900">{selected.shareholder}</p>
-              <p className="text-sm text-slate-600">{selected.membership}</p>
+        <section className={CARD} aria-label="Application details">
+          <div className="mb-4 flex flex-wrap items-start justify-between gap-3">
+            <div>
+              <h2 className="text-xl font-semibold text-slate-950">Application details</h2>
+              {loan && <p className="mt-1 break-all font-mono text-sm text-emerald-700">{loan.loan_number}</p>}
             </div>
             <EntryStatus status={selected.status} />
           </div>
-        </header>
-        {application && <section className={CARD} aria-label="Application details">
-          <h3 className="mb-4 font-semibold text-slate-950">Application details</h3>
           <dl className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{applicationDetails.map(([label, value]) => (
             <div key={label}><dt className="text-xs text-slate-600">{label}</dt><dd className="mt-1 break-words text-sm font-medium text-slate-950">{value}</dd></div>
           ))}</dl>
-          {(application.status === 'submitted' || application.status === 'under_review') && <div className="mt-5 flex gap-2">
+          {application && (application.status === 'submitted' || application.status === 'under_review') && <div className="mt-5 flex gap-2">
             <button type="button" disabled={busy} onClick={() => onReview(application, 'approved')} className={PRIMARY}>Approve application</button>
             <button type="button" disabled={busy} onClick={() => onReview(application, 'rejected')} className="rounded-lg border border-red-300 px-4 py-2 text-sm font-medium text-red-700 disabled:opacity-50">Reject application</button>
           </div>}
-        </section>}
+        </section>
         {loan && <>
           <section className={CARD} aria-label="Selected loan account">
-            <h3 className="mb-4 font-semibold text-slate-950">Account & repayment schedule</h3>
+            <div className="mb-4 flex flex-wrap items-center justify-between gap-3">
+              <h3 className="font-semibold text-slate-950">Account & repayment schedule</h3>
+              <button type="button" onClick={() => setTab('loans', 'payments')}
+                className="rounded-lg border border-emerald-200 px-3 py-2 text-sm font-semibold text-emerald-700 hover:bg-emerald-50">
+                View Payment History
+              </button>
+            </div>
             <dl className="grid gap-4 sm:grid-cols-2 xl:grid-cols-3">{totals.map(([label, value]) => (
               <div key={label}><dt className="text-xs text-slate-600">{label}</dt><dd className="mt-1 break-words text-sm font-semibold tabular-nums text-slate-950">{value}</dd></div>
             ))}</dl>
@@ -196,32 +232,6 @@ export function LoanManagement({ applications, loans, busy, onReview, onDisburse
               </label>
               <button type="submit" disabled={busy || !validPayment} className={PRIMARY}>Record repayment</button>
             </form>}
-          </section>
-          <section className={CARD}>
-            <h3 className="mb-3 font-semibold text-slate-950">Recorded repayments</h3>
-            {loan.payments.length === 0 ? <p className="text-sm text-slate-600">No repayments recorded yet.</p> : <div className="overflow-x-auto">
-              <table className="w-full text-left text-sm" aria-label="Selected loan repayments">
-                <thead className="border-b text-xs text-slate-600"><tr>{['Date', 'Reference', 'Method', 'Amount', 'Recorded by'].map((label) => <th key={label} scope="col" className="px-3 py-2">{label}</th>)}</tr></thead>
-                <tbody className="divide-y divide-[#E2E8E4]">{loan.payments.map((payment) => <tr key={payment.id}>
-                  <td className="px-3 py-3">{formatShortDate(payment.payment_date)}</td><td className="break-all px-3 py-3">{payment.reference}</td>
-                  <td className="px-3 py-3">{payment.payment_method.replace('_', ' ')}</td><td className="px-3 py-3 tabular-nums">{formatPHP(payment.amount)}</td><td className="px-3 py-3">{payment.recorded_by}</td>
-                </tr>)}</tbody>
-              </table>
-            </div>}
-          </section>
-          <section className={CARD}>
-            <h3 className="mb-3 font-semibold text-slate-950">Review & disbursement history</h3>
-            {history.isLoading ? <LoadingSkeleton rows={2} /> : history.isError ? <ErrorState message={(history.error as Error).message} onRetry={() => history.refetch()} /> : <div className="space-y-3 text-sm">
-              {history.data?.reviews.map((review) => <div key={review.id} className="border-b border-[#E2E8E4] pb-3">
-                <p className="font-medium text-slate-900">{review.decision} · {review.manager_name}</p>
-                <p className="text-slate-600">{formatShortDate(review.created_at)}</p>{review.remarks && <p className="mt-1 text-slate-700">{review.remarks}</p>}
-              </div>)}
-              {history.data?.disbursements.map((disbursement) => <div key={disbursement.id}>
-                <p className="font-medium text-slate-900">Disbursed {formatPHP(disbursement.amount)}</p>
-                <p className="break-words text-slate-600">{disbursement.reference} · {formatShortDate(disbursement.disbursed_at)}</p>
-              </div>)}
-              {history.data && history.data.reviews.length === 0 && history.data.disbursements.length === 0 && <p className="text-slate-600">No history recorded yet.</p>}
-            </div>}
           </section>
         </>}
       </div>

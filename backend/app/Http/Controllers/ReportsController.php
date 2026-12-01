@@ -277,7 +277,7 @@ final class ReportsController
                 }
 
                 return $q->orderByDesc('l.created_at')->limit(500)->get([
-                    'l.loan_number', 'sp.membership_number', 'l.principal', 'l.interest_amount', 'l.term_months', 'l.status', 'l.created_at',
+                    'l.loan_number', 'sp.membership_number', 'l.principal', 'l.interest_rate', 'l.interest_amount', 'l.term_months', 'l.status', 'l.created_at',
                 ])->all();
             })(),
             'inventory' => (function () use ($input) {
@@ -471,7 +471,7 @@ final class ReportsController
         $loanDateRange = Sql::dateRange('COALESCE(l.disbursed_at, l.created_at)');
         $rows = Sql::all(<<<SQL
             SELECT l.id, l.loan_number, sp.first_name || ' ' || sp.last_name AS shareholder_name,
-                   sp.membership_number, l.principal, l.interest_amount, l.term_months, l.status, l.created_at,
+                   sp.membership_number, l.principal, l.interest_rate, l.interest_amount, l.term_months, l.status, l.created_at,
                    COALESCE(SUM(i.fees_due), 0) AS total_fees, COALESCE(SUM(i.amount_paid), 0) AS amount_paid
             FROM loans l JOIN shareholder_profiles sp ON sp.id = l.shareholder_id
             LEFT JOIN loan_installments i ON i.loan_id = l.id

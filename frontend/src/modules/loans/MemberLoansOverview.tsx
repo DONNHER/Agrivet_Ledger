@@ -3,7 +3,7 @@ import { ArrowRight, CalendarClock, ChevronDown, ChevronLeft, ChevronRight, File
 import { EmptyState, StatusLabel } from '../../components/ui/StateViews';
 import { roundCurrency } from '../../lib/domainRules';
 import { getLoanHistoryDateString, queryShareholderLoanHistory, type LoanHistorySortOrder, type LoanHistoryStatusFilter } from '../../lib/loanHistory';
-import { formatPHP, formatShortDate } from '../../lib/productAssets';
+import { formatInterestRate, formatPHP, formatShortDate } from '../../lib/productAssets';
 import { useAppStore } from '../../stores/app-store';
 import type { Loan, LoanApplication, LoanEligibilityEvaluation } from '../../types/domain';
 
@@ -34,7 +34,8 @@ function LoanAccount({ loan, expanded, history, onToggle }: {
 }) {
   const panelId = `member-loan-details-${loan.id}`;
   const totals = [
-    ['Principal', formatPHP(loan.principal)], ['Interest', formatPHP(loan.interest_amount)],
+    ['Principal', formatPHP(loan.principal)], ['Fixed interest rate', formatInterestRate(loan.interest_rate)],
+    ['Interest', formatPHP(loan.interest_amount)],
     ['Term', `${loan.term_months} months`], ['Total to repay', formatPHP(loan.computed_total_payable)],
     ['Paid to date', formatPHP(loan.computed_total_paid)],
   ];
@@ -223,6 +224,7 @@ export function MemberLoansOverview({ evaluation, loans, applications, section, 
                 <div className="min-w-0 flex-1">
                   <h3 className="break-words font-semibold text-slate-950">{application.purpose}</h3>
                   <p className="mt-1 text-sm text-slate-600">{application.term_months} months · {formatShortDate(application.created_at)}</p>
+                  {application.interest_rate != null && <p className="mt-1 text-sm text-slate-600">Fixed interest rate: {formatInterestRate(application.interest_rate)}</p>}
                   {application.reviewer_remarks && <p className="mt-2 break-words text-sm text-slate-600">{application.reviewer_remarks}</p>}
                 </div>
                 <div className="text-right">

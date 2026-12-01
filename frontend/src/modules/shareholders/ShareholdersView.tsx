@@ -17,6 +17,7 @@ import { ConfirmDialog, type ConfirmDetailRow } from '../../components/ui/Confir
 import { PaginationBar, type PaginationMeta } from '../../components/ui/PaginationBar';
 import { EmptyState, ErrorState, LoadingSkeleton, StatusLabel } from '../../components/ui/StateViews';
 import { membershipQuery } from './membershipQuery';
+import { ShareholderAccountActivity, ShareholderLoanRecords } from './ShareholderAccountRecords';
 
 const LAND_PAPERS: Record<LandPaperType, string> = {
   original_land_paper: 'Original land paper',
@@ -662,6 +663,8 @@ export function ShareholdersView() {
                 ))}
               </div>
             </div>
+            <ShareholderLoanRecords shareholderId={activeMember.id} />
+            {role === 'admin' && <ShareholderAccountActivity shareholderId={activeMember.id} />}
           </>
         )}
         <ConfirmDialog
@@ -855,6 +858,8 @@ export function ShareholdersView() {
           </div>
         </div>
       </div>
+
+      <ShareholderLoanRecords shareholderId={profile.id} />
 
       <ConfirmDialog
         open={Boolean(confirmConfig)}

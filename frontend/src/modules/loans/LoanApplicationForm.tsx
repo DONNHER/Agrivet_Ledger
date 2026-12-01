@@ -1,10 +1,11 @@
 import { useState, type FormEvent } from 'react';
 import { ArrowLeft, ArrowRight } from 'lucide-react';
 import { roundCurrency } from '../../lib/domainRules';
-import { formatPHP } from '../../lib/productAssets';
+import { formatInterestRate, formatPHP } from '../../lib/productAssets';
 
 export interface LoanApplicationDraft {
   requested_amount: number;
+  quoted_interest_rate: number;
   term_months: number;
   purpose: string;
 }
@@ -45,7 +46,7 @@ export function LoanApplicationForm({ availableCredit, interestRate, isPending, 
     } else if (validPurpose && step === 'plan') {
       setStep('review');
     } else if (validPurpose) {
-      onSubmit({ requested_amount: principal, term_months: term, purpose: purpose.trim() });
+      onSubmit({ requested_amount: principal, term_months: term, purpose: purpose.trim(), quoted_interest_rate: interestRate });
     }
   }
 
@@ -62,6 +63,7 @@ export function LoanApplicationForm({ availableCredit, interestRate, isPending, 
           <ArrowLeft aria-hidden="true" className="h-4 w-4" /> {step === 'amount' ? 'Loan overview' : 'Previous step'}
         </button>
         <h1 id="loan-application-title" className="text-2xl font-bold tracking-tight text-slate-950 sm:text-3xl">Loan application</h1>
+        <p className="mt-2 text-sm text-slate-600">{formatInterestRate(interestRate)} fixed interest for the full term</p>
       </header>
 
       <ol aria-label="Application progress" className="grid grid-cols-3 gap-3 rounded-xl border border-[#E2E8E4] bg-white p-3 sm:p-4">
@@ -116,7 +118,7 @@ export function LoanApplicationForm({ availableCredit, interestRate, isPending, 
             <dl className="space-y-3 rounded-xl bg-slate-50 p-4 text-sm">
               {[
                 ['Loan amount', formatPHP(principal)],
-                [`Flat interest for the full term (${(interestRate * 100).toFixed(1)}%)`, formatPHP(interest)],
+                [`Flat interest for the full term (${formatInterestRate(interestRate)})`, formatPHP(interest)],
                 ['Repayment plan', `${term} monthly installments`],
                 ['Estimated monthly payment', formatPHP(total / term)],
                 ['Purpose', purpose.trim()],

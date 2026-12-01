@@ -1,3 +1,4 @@
+import { formatInterestRate } from './productAssets';
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -66,6 +67,7 @@ export interface CooperativeReportData {
       shareholder_name: string;
       membership_number: string;
       principal: number;
+      interest_rate: number;
       interest_amount: number;
       term_months: number;
       status: string;
@@ -231,6 +233,7 @@ export function exportCooperativeReportExcel(
     MembershipNo: l.membership_number,
     Status: l.status,
     PrincipalPHP: l.principal,
+    FixedRatePercent: Number((l.interest_rate * 100).toFixed(4)),
     InterestPHP: l.interest_amount,
     TermMonths: l.term_months,
     TotalPaidPHP: l.total_paid,
@@ -332,12 +335,14 @@ export function exportCooperativeReportPdf(
       autoTable(doc, {
         margin: PDF_MARGIN,
         startY: nextY,
-        head: [['Loan #', 'Member', 'Status', 'Principal', 'Paid', 'Balance']],
+        head: [['Loan #', 'Member', 'Status', 'Principal', 'Fixed Rate', 'Interest', 'Paid', 'Balance']],
         body: data.loans_report.loans.map((l) => [
           l.loan_number,
           l.shareholder_name,
           l.status.replace('_', ' '),
           pdfCurrency(l.principal),
+          formatInterestRate(l.interest_rate),
+          pdfCurrency(l.interest_amount),
           pdfCurrency(l.total_paid),
           pdfCurrency(l.outstanding_balance),
         ]),

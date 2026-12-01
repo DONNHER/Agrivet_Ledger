@@ -92,7 +92,10 @@ const NAV_ITEMS: NavItem[] = [
     ],
   },
   { id: 'shareholders', label: 'Shareholders', icon: Users },
-  { id: 'loans', label: 'Loan Management', icon: Landmark },
+  {
+    id: 'loans', label: 'Loan Management', icon: Landmark,
+    subItems: [{ id: 'interest', label: 'Interest Rates', roles: ['admin', 'manager'] }],
+  },
   { id: 'reports', label: 'Reports', icon: BarChart3 },
   {
     id: 'settings',

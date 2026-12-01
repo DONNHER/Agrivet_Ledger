@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Support\Api;
+use App\Support\LoanInterest;
 use App\Support\LoanLedger;
 use App\Support\Membership;
 use App\Support\Sql;
@@ -92,6 +93,28 @@ class LoansController extends Controller
         return Api::ok('Shareholder loan applications retrieved.', $applications);
     }
 
+    public function interestPolicy(): JsonResponse
+    {
+        return Api::ok('Fixed loan interest policy retrieved.', [
+            'fixed_rate' => LoanInterest::current(),
+            'history' => LoanInterest::history(),
+        ]);
+    }
+
+    public function updateInterestPolicy(Request $request): JsonResponse
+    {
+        if ($request->attributes->has('argivit.impersonator')) {
+            return Api::fail('Sign in directly as an administrator to change the rate.', 403);
+        }
+        $fields = $request->validate(['fixed_rate' => 'required|numeric|between:0,0.5']);
+
+        return Sql::serialized(Sql::LOAN_WRITES, function () use ($request, $fields): JsonResponse {
+            LoanInterest::change((float) $fields['fixed_rate'], Api::actor($request));
+
+            return $this->interestPolicy();
+        });
+    }
+
     public function apply(Request $request): JsonResponse
     {
         $actor = Api::actor($request);
@@ -103,6 +126,7 @@ class LoansController extends Controller
             'requested_amount' => ['required', 'numeric', 'gt:0'],
             'term_months' => ['required', 'integer', 'between:1,24'],
             'purpose' => ['required', 'string', 'min:5'],
+            'quoted_interest_rate' => ['sometimes', 'numeric', 'between:0,0.5'],
         ]);
         $amount = (float) $fields['requested_amount'];
 
@@ -123,19 +147,25 @@ class LoansController extends Controller
                 ]);
             }
 
+            $rate = $portfolio['loanSettings']['interest_rate'];
+            if (isset($fields['quoted_interest_rate']) && abs((float) $fields['quoted_interest_rate'] - $rate) > 0.0000001) {
+                return Api::fail('The advertised interest rate changed. Review the updated terms and submit again.', 409);
+            }
+
             $id = Api::id('app');
             DB::table('loan_applications')->insert([
                 'id' => $id,
                 'shareholder_id' => $shareholder['id'],
                 'requested_amount' => $amount,
+                'interest_rate' => $rate,
                 'term_months' => (int) $fields['term_months'],
                 'purpose' => trim($fields['purpose']),
                 'status' => 'submitted',
                 'created_at' => Api::now(),
             ]);
-            Api::audit($actor, 'loan_application.submitted', 'loan_application', $id, ['amount' => $amount]);
+            Api::audit($actor, 'loan_application.submitted', 'loan_application', $id, ['amount' => $amount, 'interest_rate' => $rate]);
 
-            return Api::ok('Loan application submitted for manager review.', ['id' => $id], null, 201);
+            return Api::ok('Loan application submitted for manager review.', ['id' => $id, 'interest_rate' => $rate], null, 201);
         }, 3);
     }
 
@@ -190,8 +220,8 @@ class LoansController extends Controller
 
             $loanId = null;
             if ($decision === 'approved') {
-                $settings = Sql::one('SELECT interest_rate FROM loan_settings LIMIT 1');
-                $rate = (float) ($settings['interest_rate'] ?? 0.06);
+                $rate = (float) ($application['interest_rate'] ?? LoanInterest::current());
+                DB::table('loan_applications')->where('id', $id)->whereNull('interest_rate')->update(['interest_rate' => $rate]);
                 $loanId = Api::id('loan');
                 DB::table('loans')->insert([
                     'id' => $loanId,

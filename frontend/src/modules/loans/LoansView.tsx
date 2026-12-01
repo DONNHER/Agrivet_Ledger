@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { apiRequest, ApiError } from '../../lib/api';
 import { formatPHP } from '../../lib/productAssets';
+import { LoanInterestView } from './LoanInterestView';
 import { LoanManagement } from './LoanManagement';
 import { LoanApplicationForm, type LoanApplicationDraft } from './LoanApplicationForm';
 import { MemberLoansOverview, type MemberLoanSection } from './MemberLoansOverview';
@@ -63,8 +64,8 @@ export function LoansView() {
   const dashboardQuery = useQuery({
     queryKey: ['loans-dashboard', user?.id],
     refetchInterval: 60_000,
-    queryFn: async () =>
-      (await apiRequest<ShareholderLoansDashboard | ManagerLoansDashboard>('/loans/dashboard')).data,
+    queryFn: async ({ signal }) =>
+      (await apiRequest<ShareholderLoansDashboard | ManagerLoansDashboard>('/loans/dashboard', { signal })).data,
   });
   const applyMutation = useMutation({
     mutationFn: async (params: LoanApplicationDraft) =>
@@ -84,6 +85,7 @@ export function LoansView() {
     },
     onError: (err) => {
       setPendingConfirm(null);
+      if (err instanceof ApiError && err.status === 409) void dashboardQuery.refetch();
       setFeedback({ tone: 'red', text: err instanceof ApiError ? err.message : 'Loan request failed.' });
     },
   });
@@ -147,6 +149,7 @@ export function LoansView() {
     },
   });
 
+  if (isManager && loanTab === 'interest') return <LoanInterestView />;
   if (dashboardQuery.isLoading) return <LoadingSkeleton rows={6} />;
   if (dashboardQuery.isError) {
     return (

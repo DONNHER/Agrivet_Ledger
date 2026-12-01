@@ -11,7 +11,7 @@ import {
   YAxis,
 } from 'recharts';
 import { apiRequest } from '../../lib/api';
-import { formatDateTime, formatPHP } from '../../lib/productAssets';
+import { formatDateTime, formatInterestRate, formatPHP } from '../../lib/productAssets';
 import {
   exportCooperativeReportExcel,
   exportCooperativeReportPdf,
@@ -69,6 +69,8 @@ const loanColumns: LedgerColumn<LoanRow>[] = [
   { key: 'term', label: 'Term (months)', value: (loan) => loan.term_months, numeric: true },
   { key: 'status', label: 'Status', value: (loan) => describeSegment(loan.status) },
   { key: 'principal', label: 'Principal', value: (loan) => loan.principal, render: (loan) => formatPHP(loan.principal), numeric: true },
+  { key: 'interest_rate', label: 'Fixed Rate', value: (loan) => loan.interest_rate * 100, render: (loan) => formatInterestRate(loan.interest_rate), numeric: true },
+  { key: 'interest_amount', label: 'Contract Interest', value: (loan) => loan.interest_amount, render: (loan) => formatPHP(loan.interest_amount), numeric: true },
   { key: 'paid', label: 'Paid', value: (loan) => loan.total_paid, render: (loan) => formatPHP(loan.total_paid), numeric: true },
   { key: 'balance', label: 'Balance', value: (loan) => loan.outstanding_balance, render: (loan) => formatPHP(loan.outstanding_balance), numeric: true },
 ];
@@ -251,6 +253,8 @@ function ReportWorkspace({
         { label: 'Term', value: `${loan.term_months} month(s)`, mono: true },
         { label: 'Status', value: describeSegment(loan.status) },
         { label: 'Principal', value: formatPHP(loan.principal), mono: true },
+        { label: 'Fixed Rate', value: formatInterestRate(loan.interest_rate), mono: true },
+        { label: 'Contract Interest', value: formatPHP(loan.interest_amount), mono: true },
         { label: 'Total Paid', value: formatPHP(loan.total_paid), mono: true },
         { label: 'Outstanding Balance', value: formatPHP(loan.outstanding_balance), mono: true, fullWidth: true },
       ],

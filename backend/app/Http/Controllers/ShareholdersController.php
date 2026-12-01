@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Support\Api;
+use App\Support\LoanLedger;
 use App\Support\Membership;
 use App\Support\Sql;
 use App\Support\VerificationDocuments;
@@ -236,6 +237,46 @@ class ShareholdersController extends Controller
             'Cache-Control' => 'private, no-store',
             'X-Content-Type-Options' => 'nosniff',
         ]);
+    }
+
+    public function accountLoans(Request $request, string $id): JsonResponse
+    {
+        $actor = Api::actor($request);
+        $profile = Sql::one('SELECT user_id FROM shareholder_profiles WHERE id = ?', [$id]);
+        if ($profile === null) {
+            return Api::fail('Shareholder not found.', 404);
+        }
+        if ($actor['role'] === 'shareholder' && $profile['user_id'] !== $actor['id']) {
+            return Api::fail('You do not have permission to view this loan history.', 403);
+        }
+
+        $portfolio = LoanLedger::portfolio($id);
+        $fields = array_flip(['id', 'loan_number', 'principal', 'interest_rate', 'status',
+            'created_at', 'disbursed_at', 'completed_at', 'computed_balance']);
+        $loans = array_map(static fn (array $loan): array => array_intersect_key($loan, $fields), $portfolio['loans'] ?? []);
+
+        return Api::ok('Shareholder loan accounts retrieved.', $loans)->header('Cache-Control', 'no-store');
+    }
+
+    public function accountActivity(string $id): JsonResponse
+    {
+        $userId = DB::table('shareholder_profiles')->where('id', $id)->value('user_id');
+        if ($userId === null) {
+            return Api::fail('Shareholder not found.', 404);
+        }
+
+        $audit = DB::table('audit_logs')->where(function ($query) use ($userId): void {
+            $query->where('actor_id', $userId)->orWhere(function ($target) use ($userId): void {
+                $target->where('entity_type', 'user')->where('entity_id', $userId);
+            });
+        })->select(['id', 'created_at', 'action', 'actor_name'])->selectRaw("'audit' AS source");
+        $access = DB::table('access_logs')->where('user_id', $userId)
+            ->select(['id', 'created_at', 'feature AS action', 'user_name AS actor_name'])->selectRaw("'access' AS source");
+
+        $entries = DB::query()->fromSub($audit->unionAll($access), 'account_activity')
+            ->orderByDesc('created_at')->orderByDesc('id')->limit(30)->get();
+
+        return Api::ok('Shareholder account activity retrieved.', $entries)->header('Cache-Control', 'no-store');
     }
 
     public function documents(Request $request, string $id): JsonResponse

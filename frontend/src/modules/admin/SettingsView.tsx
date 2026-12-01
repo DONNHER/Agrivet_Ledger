@@ -94,7 +94,6 @@ export function SettingsView() {
 
   const [reqCapital, setReqCapital] = useState('5000');
   const [multiplier, setMultiplier] = useState('6');
-  const [interestRate, setInterestRate] = useState('0.06');
   const [waitingDays, setWaitingDays] = useState('7');
 
   const settingsQuery = useQuery({
@@ -104,7 +103,7 @@ export function SettingsView() {
       (
         await apiRequest<{
           share_capital: { required_initial_capital: number };
-          loan: { capital_multiplier: number; interest_rate: number; waiting_period_days: number };
+          loan: { capital_multiplier: number; waiting_period_days: number };
         }>('/admin/settings')
       ).data,
   });
@@ -113,7 +112,6 @@ export function SettingsView() {
     if (settingsQuery.data) {
       setReqCapital(String(settingsQuery.data.share_capital.required_initial_capital));
       setMultiplier(String(settingsQuery.data.loan.capital_multiplier));
-      setInterestRate(String(settingsQuery.data.loan.interest_rate));
       setWaitingDays(String(settingsQuery.data.loan.waiting_period_days));
     }
   }, [settingsQuery.data]);
@@ -180,7 +178,6 @@ export function SettingsView() {
         body: JSON.stringify({
           required_initial_capital: Number(reqCapital),
           capital_multiplier: Number(multiplier),
-          interest_rate: Number(interestRate),
           waiting_period_days: Number(waitingDays),
         }),
       }),
@@ -284,7 +281,6 @@ export function SettingsView() {
       details: [
         { label: 'Required Share Capital', value: `PHP ${Number(reqCapital).toLocaleString()}` },
         { label: 'Loan Multiplier', value: `${multiplier}×` },
-        { label: 'Interest Rate', value: `${(Number(interestRate) * 100).toFixed(2)}%` },
         { label: 'Waiting Period', value: `${waitingDays} days` },
       ],
       confirmLabel: 'Confirm & Save Policy',
@@ -405,22 +401,6 @@ export function SettingsView() {
                 required
                 value={multiplier}
                 onChange={(e) => setMultiplier(e.target.value)}
-                className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-sm"
-              />
-            </div>
-            <div>
-              <label htmlFor="pol-rate" className="block text-xs font-medium text-[#334155]">
-                Interest Rate (Decimal, e.g. 0.06 = 6%)
-              </label>
-              <input
-                id="pol-rate"
-                type="number"
-                min="0"
-                max="0.5"
-                step="0.01"
-                required
-                value={interestRate}
-                onChange={(e) => setInterestRate(e.target.value)}
                 className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-sm"
               />
             </div>

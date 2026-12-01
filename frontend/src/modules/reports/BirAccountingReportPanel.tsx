@@ -8,7 +8,7 @@ import {
   taxClassLabel,
   type BirAccountingData,
 } from '../../lib/birExport';
-import { formatPHP } from '../../lib/productAssets';
+import { formatInterestRate, formatPHP } from '../../lib/productAssets';
 import { canAccessWorkspace, useAppStore } from '../../stores/app-store';
 import { toast } from '../../stores/toast-store';
 import { AdvancedDataTable, type TableColumn } from '../../components/ui/AdvancedDataTable';
@@ -269,6 +269,7 @@ export function BirAccountingReportPanel() {
     },
     { key: 'disbursed_date', label: 'Disbursed', render: (r) => <span className="font-mono">{r.disbursed_date}</span> },
     { key: 'principal', label: 'Principal', align: 'right', render: (r) => <span className="font-mono">{formatPHP(r.principal)}</span> },
+    { key: 'interest_rate', label: 'Fixed Rate', align: 'right', render: (r) => formatInterestRate(r.interest_rate) },
     { key: 'interest_amount', label: 'Flat Interest', align: 'right', render: (r) => <span className="font-mono">{formatPHP(r.interest_amount)}</span> },
     { key: 'total_collected', label: 'Collected', align: 'right', render: (r) => <span className="font-mono text-[#15803D]">{formatPHP(r.total_collected)}</span> },
     { key: 'outstanding_balance', label: 'Receivable', align: 'right', render: (r) => <span className="font-mono font-semibold">{formatPHP(r.outstanding_balance)}</span> },
@@ -436,6 +437,7 @@ export function BirAccountingReportPanel() {
         { label: 'Member', value: `${r.member_name} (${r.membership_number})` },
         { label: 'Tax Treatment', value: r.tax_treatment },
         { label: 'Principal', value: formatPHP(r.principal), mono: true },
+        { label: 'Fixed Rate', value: formatInterestRate(r.interest_rate), mono: true },
         { label: 'Flat Interest', value: formatPHP(r.interest_amount), mono: true },
         { label: 'Total Collected', value: formatPHP(r.total_collected), mono: true },
         { label: 'Outstanding Receivable', value: formatPHP(r.outstanding_balance), mono: true },

@@ -1,3 +1,4 @@
+import { formatInterestRate } from './productAssets';
 import * as XLSX from 'xlsx';
 import { jsPDF } from 'jspdf';
 import autoTable from 'jspdf-autotable';
@@ -136,6 +137,7 @@ export interface BirAccountingData {
       disbursed_date: string;
       term_months: number;
       principal: number;
+      interest_rate: number;
       interest_amount: number;
       total_payable: number;
       total_collected: number;
@@ -330,6 +332,7 @@ export function exportBirExcelWorkbook(data: BirAccountingData): string {
     DisbursedDate: r.disbursed_date,
     TermMonths: r.term_months,
     PrincipalPHP: r.principal,
+    FixedRatePercent: Number((r.interest_rate * 100).toFixed(4)),
     InterestPHP: r.interest_amount,
     TotalPayablePHP: r.total_payable,
     TotalCollectedPHP: r.total_collected,
@@ -451,11 +454,12 @@ export function exportBirOfficialPdf(data: BirAccountingData): string {
     autoTable(doc, {
       margin,
       startY: y,
-      head: [['Loan #', 'Member', 'Principal', 'Interest', 'Collected', 'Receivable', 'Status']],
+      head: [['Loan #', 'Member', 'Principal', 'Fixed Rate', 'Interest', 'Collected', 'Receivable', 'Status']],
       body: data.loans_subsidiary_ledger.rows.slice(0, 30).map((l) => [
         l.loan_number,
         l.member_name,
         php(l.principal),
+        formatInterestRate(l.interest_rate),
         php(l.interest_amount),
         php(l.total_collected),
         php(l.outstanding_balance),

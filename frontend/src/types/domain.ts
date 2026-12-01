@@ -312,6 +312,7 @@ export interface LoanApplication {
   shareholder_name?: string;
   membership_number?: string;
   requested_amount: number;
+  interest_rate?: number | null;
   term_months: number;
   purpose: string;
   status: LoanApplicationStatus;

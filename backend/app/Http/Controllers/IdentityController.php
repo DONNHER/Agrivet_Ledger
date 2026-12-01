@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use App\Support\Api;
 use App\Support\EmailMfa;
 use App\Support\EmailMfaPolicy;
+use App\Support\LoanInterest;
 use App\Support\LegacyPassword;
 use App\Support\Membership;
 use App\Support\PasswordSignIn;
@@ -425,13 +426,20 @@ final class IdentityController extends Controller
     public function updateSettings(Request $request): JsonResponse
     {
         $input = $request->validate(['required_initial_capital' => 'required|numeric|gt:0',
-            'capital_multiplier' => 'required|numeric|between:1,20', 'interest_rate' => 'required|numeric|between:0,0.5',
+            'capital_multiplier' => 'required|numeric|between:1,20', 'interest_rate' => 'sometimes|required|numeric|between:0,0.5',
             'waiting_period_days' => 'required|integer|between:1,60']);
 
-        return DB::transaction(function () use ($request, $input): JsonResponse {
+        if (isset($input['interest_rate']) && $request->attributes->has('argivit.impersonator')) {
+            return Api::fail('Sign in directly as an administrator to change the rate.', 403);
+        }
+
+        return Sql::serialized(Sql::LOAN_WRITES, function () use ($request, $input): JsonResponse {
             Sql::run('UPDATE share_capital_settings SET required_initial_capital = ?', [$input['required_initial_capital']]);
-            Sql::run('UPDATE loan_settings SET capital_multiplier = ?, interest_rate = ?, waiting_period_days = ?',
-                [$input['capital_multiplier'], $input['interest_rate'], $input['waiting_period_days']]);
+            Sql::run('UPDATE loan_settings SET capital_multiplier = ?, waiting_period_days = ?',
+                [$input['capital_multiplier'], $input['waiting_period_days']]);
+            if (isset($input['interest_rate'])) {
+                LoanInterest::change((float) $input['interest_rate'], Api::actor($request));
+            }
             Api::audit(Api::actor($request), 'settings.updated', 'system_settings', 'global', $input);
 
             return Api::ok('System policy settings updated.', $input);

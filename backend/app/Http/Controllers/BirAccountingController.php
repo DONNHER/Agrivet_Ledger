@@ -360,7 +360,7 @@ final class BirAccountingController extends Controller
 
         // 5. LOANS RECEIVABLE SUBSIDIARY LEDGER (All Active/Period Loans Snapshot)
         $loanLedgerRows = Sql::all(<<<'SQL'
-            SELECT l.id, l.loan_number, l.principal, l.interest_amount, l.term_months, l.status,
+            SELECT l.id, l.loan_number, l.principal, l.interest_rate, l.interest_amount, l.term_months, l.status,
                    COALESCE(l.disbursed_at, l.created_at) AS disbursed_at,
                    sp.first_name || ' ' || sp.last_name AS member_name, sp.membership_number,
                    COALESCE(SUM(i.fees_due), 0) AS total_fees,
@@ -392,6 +392,7 @@ final class BirAccountingController extends Controller
                 'disbursed_date' => substr((string) $lr['disbursed_at'], 0, 10),
                 'term_months' => (int) $lr['term_months'],
                 'principal' => $principal,
+                'interest_rate' => (float) $lr['interest_rate'],
                 'interest_amount' => $interest,
                 'total_payable' => $payable,
                 'total_collected' => $paid,

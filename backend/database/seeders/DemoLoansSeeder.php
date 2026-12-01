@@ -31,14 +31,14 @@ final class DemoLoansSeeder extends Seeder
             $applicant = $this->addBorrower('101', 'Applicant', $now);
             $borrower = $this->addBorrower('102', 'Borrower', $now);
 
-            $this->addApplication('submitted', $applicant, 7500, $term, 'Purchase rice seed and fertilizer', 'submitted', $now);
-            $this->addApplication('under-review', $applicant, 5000, $term, 'Purchase poultry feed', 'under_review', $now);
+            $this->addApplication('submitted', $applicant, 7500, $rate, $term, 'Purchase rice seed and fertilizer', 'submitted', $now);
+            $this->addApplication('under-review', $applicant, 5000, $rate, $term, 'Purchase poultry feed', 'under_review', $now);
 
             foreach ([
                 ['approval', 'DEMO-LN-001', 10000, 'Repair farm irrigation', 'approved'],
                 ['active', 'DEMO-LN-002', 12000, 'Buy supplies for the next planting season', 'active'],
             ] as [$key, $number, $principal, $purpose, $status]) {
-                $applicationId = $this->addApplication($key, $borrower, $principal, $term, $purpose, 'approved', $now, $reviewer);
+                $applicationId = $this->addApplication($key, $borrower, $principal, $rate, $term, $purpose, 'approved', $now, $reviewer);
                 $loan = [
                     'id' => 'demo-loan-'.$key,
                     'loan_number' => $number,
@@ -109,6 +109,7 @@ final class DemoLoansSeeder extends Seeder
         string $key,
         string $shareholderId,
         int $amount,
+        float $rate,
         int $term,
         string $purpose,
         string $status,
@@ -121,6 +122,7 @@ final class DemoLoansSeeder extends Seeder
             'id' => $id,
             'shareholder_id' => $shareholderId,
             'requested_amount' => $amount,
+            'interest_rate' => $rate,
             'term_months' => $term,
             'purpose' => 'Demo: '.$purpose,
             'status' => $status,

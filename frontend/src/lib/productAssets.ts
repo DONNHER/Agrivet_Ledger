@@ -23,6 +23,10 @@ export function formatPHP(amount: number): string {
   })}`;
 }
 
+export function formatInterestRate(rate: number): string {
+  return new Intl.NumberFormat('en-PH', { style: 'percent', maximumFractionDigits: 4 }).format(rate);
+}
+
 export function formatShortDate(iso?: string | null): string {
   if (!iso) return '—';
   const d = new Date(iso);

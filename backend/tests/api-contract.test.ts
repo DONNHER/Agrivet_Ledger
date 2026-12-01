@@ -549,7 +549,7 @@ test('loan applications/me, review, disbursement, schedule, payment allocation, 
   });
   const mgrToken = mgrLogin.json.data.token;
 
-  const applyRes = await api<{ id: string }>('/loans/applications', {
+  const applyRes = await api<{ id: string; interest_rate: number }>('/loans/applications', {
     method: 'POST',
     token: mateoToken,
     body: {
@@ -559,6 +559,7 @@ test('loan applications/me, review, disbursement, schedule, payment allocation, 
     },
   });
   assert.equal(applyRes.status, 201);
+  assert.equal(applyRes.json.data.interest_rate, 0.06);
 
   const myApps = await api<Array<{ id: string }>>('/loans/applications/me', { token: mateoToken });
   assert.equal(myApps.status, 200);
@@ -571,6 +572,23 @@ test('loan applications/me, review, disbursement, schedule, payment allocation, 
   assert.equal(dashRes.status, 200);
   assert.equal(dashRes.json.data.evaluation.capital_multiplier, 6);
   assert.equal(dashRes.json.data.evaluation.maximum_loan, 30000);
+
+  const adminLogin = await api<{ token: string }>('/auth/login', {
+    method: 'POST', body: { email: 'admin@argivitstore.com', password: 'Argivit2026!' },
+  });
+  const changeRate = (token: string, fixed_rate: number) => api<{ fixed_rate: number; history: Array<{ previous_rate: number; fixed_rate: number }> }>('/loans/interest-policy', {
+    method: 'PATCH', token, body: { fixed_rate },
+  });
+  assert.equal((await changeRate(mgrToken, 0.08)).status, 403);
+  const newPolicy = await changeRate(adminLogin.json.data.token, 0.08);
+  assert.equal(newPolicy.status, 200);
+  assert.equal(newPolicy.json.data.fixed_rate, 0.08);
+  assert.equal(newPolicy.json.data.history[0].previous_rate, 0.06);
+  const staleQuote = await api('/loans/applications', {
+    method: 'POST', token: mateoToken,
+    body: { requested_amount: 5000, term_months: 3, purpose: 'Additional crop inputs', quoted_interest_rate: 0.06 },
+  });
+  assert.equal(staleQuote.status, 409);
 
   const reviewRes = await api<{ loan_id: string }>(`/loans/applications/${applyRes.json.data.id}/review`, {
     method: 'POST',
@@ -587,16 +605,24 @@ test('loan applications/me, review, disbursement, schedule, payment allocation, 
   assert.equal(disbRes.status, 200);
 
   // Even before paying the first installment, shareholder can still withdraw/apply until available credit runs out
-  const secondWithdrawRes = await api<{ id: string }>('/loans/applications', {
+  const secondWithdrawRes = await api<{ id: string; interest_rate: number }>('/loans/applications', {
     method: 'POST',
     token: mateoToken,
     body: {
       requested_amount: 5000,
       term_months: 3,
       purpose: 'Additional crop protection inputs',
+      quoted_interest_rate: 0.08,
     },
   });
   assert.equal(secondWithdrawRes.status, 201);
+  assert.equal(secondWithdrawRes.json.data.interest_rate, 0.08);
+  const rateReport = await api<{ loans_report: { loans: Array<{ id: string; interest_rate: number; interest_amount: number }> } }>('/reports/overview?period=annually', { token: adminLogin.json.data.token });
+  assert.equal(rateReport.status, 200);
+  const originalContract = rateReport.json.data.loans_report.loans.find((loan) => loan.id === loanId);
+  assert.equal(originalContract?.interest_rate, 0.06);
+  assert.equal(originalContract?.interest_amount, 600);
+  assert.equal((await changeRate(adminLogin.json.data.token, 0.06)).status, 200);
 
   const eligAfterSecond = await api<{ available_credit: number; eligible: boolean }>('/loans/eligibility', {
     token: mateoToken,
@@ -612,6 +638,23 @@ test('loan applications/me, review, disbursement, schedule, payment allocation, 
   assert.equal(schedRes.status, 200);
   assert.equal(schedRes.json.data.computed_total_payable, 10600);
   assert.equal(schedRes.json.data.installments.length, 3);
+
+  const memberAccount = await api<{ profile: { id: string } }>('/shareholders/me', { token: mateoToken });
+  assert.equal(memberAccount.status, 200);
+  const profileId = memberAccount.json.data.profile.id;
+  const accountPath = '/shareholders/' + profileId;
+  const ownLoans = await api<Array<{ id: string; status: string; interest_rate: number }>>(accountPath + '/loans', { token: mateoToken });
+  assert.equal(ownLoans.status, 200);
+  assert.deepEqual(ownLoans.json.data.filter((loan) => loan.id === loanId).map((loan) => [loan.status, loan.interest_rate]), [['active', 0.06]]);
+  assert.equal((await api(accountPath + '/loans', { token: mgrToken })).status, 200);
+  const anotherProfile = db.query('SELECT id FROM shareholder_profiles WHERE id <> ? LIMIT 1', profileId)[0];
+  assert.ok(anotherProfile);
+  assert.equal((await api('/shareholders/' + anotherProfile.id + '/loans', { token: mateoToken })).status, 403);
+  assert.equal((await api(accountPath + '/activity', { token: mateoToken })).status, 403);
+  assert.equal((await api(accountPath + '/activity', { token: mgrToken })).status, 403);
+  const activity = await api<Array<{ action: string; source: string }>>(accountPath + '/activity', { token: adminLogin.json.data.token });
+  assert.equal(activity.status, 200);
+  assert.ok(activity.json.data.some((entry) => entry.source === 'audit' && entry.action === 'loan_application.submitted'));
 
   // Only the manager can record a repayment.
   const shareholderPayDenied = await api(`/loans/${loanId}/payments`, {
@@ -656,9 +699,11 @@ test('loan applications/me, review, disbursement, schedule, payment allocation, 
     reviews: Array<unknown>;
     disbursements: Array<unknown>;
     payments: Array<unknown>;
-    loan: { computed_balance: number };
+    loan: { computed_balance: number; interest_rate: number; interest_amount: number };
   }>(`/loans/${loanId}/history`, { token: mateoToken });
   assert.equal(histRes.status, 200);
+  assert.equal(histRes.json.data.loan.interest_rate, 0.06);
+  assert.equal(histRes.json.data.loan.interest_amount, 600);
   assert.equal(histRes.json.data.reviews.length, 1);
   assert.equal(histRes.json.data.disbursements.length, 1);
   assert.equal(histRes.json.data.payments.length, 1);
