@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useIsFetching, useQuery } from '@tanstack/react-query';
 import { AppShell } from './components/layout/AppShell';
 import { EmptyState, LoadingSkeleton } from './components/ui/StateViews';
 import { ToastViewport } from './components/ui/ToastViewport';
@@ -77,6 +77,7 @@ function ArgivitRouter() {
     setResetToken(null);
   }
   const sync = usePosSync();
+  const catalogSyncing = useIsFetching({ queryKey: ['pos-catalog-cache'], exact: true }) > 0;
   const membership = useQuery({
     ...membershipQuery(session?.user.role === 'shareholder' ? session.user.id : undefined),
     refetchInterval: 15_000,
@@ -250,26 +251,22 @@ function ArgivitRouter() {
     );
   }
 
-  const desktopPosPaused = desktop && (offlineMode || sync.isCheckingServer) && workspace === 'pos';
+  if (session.local_cashier) workspace = 'pos';
+  const desktopPosPaused = desktop && !session.local_cashier && (offlineMode || sync.isCheckingServer) && workspace === 'pos';
 
   return (
     <AppShell activeWorkspace={workspace} loanAccess={loanAccess} membershipPending={membershipPending}
-      checkingServer={sync.isCheckingConnection} internetOffline={sync.internetOffline}>
+      checkingServer={sync.isCheckingConnection} internetOffline={sync.internetOffline}
+      syncing={workspace === 'pos' && (sync.isSyncing || catalogSyncing)}>
       {session.session && (
         <SessionGuard key={session.session.id} token={session.token} initial={session.session}
           offline={offlineMode} onExpired={expireSession} />
       )}
       {workspace === 'dashboard' && <DashboardView />}
       {workspace === 'pos' && (
-        <>
-          {desktopPosPaused && (
-            <div role="status">
-              <EmptyState title={offlineMode ? 'Cashier paused' : 'Checking server'}
-                description={offlineMode ? 'Waiting for the Kali server. The register will reopen when the LAN connection returns.' : 'The register opens once the server responds.'} />
-            </div>
-          )}
-          <div hidden={desktopPosPaused} inert={desktopPosPaused}><PosTerminalView {...sync} paused={desktopPosPaused} /></div>
-        </>
+        <div inert={desktopPosPaused} className={desktopPosPaused ? 'opacity-60' : undefined}>
+          <PosTerminalView {...sync} paused={desktopPosPaused} />
+        </div>
       )}
       {workspace === 'shop' && <OnlineShopView />}
       {workspace === 'orders' && <OrdersView />}

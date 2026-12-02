@@ -13,14 +13,16 @@ function openLocalCashier(database, safeStorage) {
     });
     const result = await response.json();
     if (!response.ok || result.success !== true) {
-      const error = new Error(result.message || 'Cashier service unavailable.');
-      error.status = response.status;
-      throw error;
+      if (response.status === 401 && token.startsWith('pos-sync-')) {
+        throw new Error('Sync enrollment expired. Renew the register on the local network.');
+      }
+      throw new Error(result.message || 'Cashier service unavailable.');
     }
     return result.data;
   }
 
   return {
+    getActiveUser: () => activeUser,
     async enroll(sessionToken, password) {
       if (typeof sessionToken !== 'string' || typeof password !== 'string' || password.length > 1024) {
         throw new Error('Enter valid cashier credentials.');

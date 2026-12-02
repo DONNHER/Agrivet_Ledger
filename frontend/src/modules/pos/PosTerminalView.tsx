@@ -1,7 +1,6 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent } from 'react';
+import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
-  AlertTriangle,
   CheckCircle2,
   Minus,
   Plus,
@@ -91,13 +90,15 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
   const queryClient = useQueryClient();
   const t = useTranslate();
   const {
-    offlineMode,
+    offlineMode: serverOffline,
     setOfflineMode,
     terminalId,
     offlineOutbox,
     enqueueOfflineEvent,
     session,
   } = useAppStore();
+  const localCashier = Boolean(session?.local_cashier);
+  const offlineMode = localCashier || serverOffline;
 
   const {
     cart,
@@ -159,23 +160,31 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
     );
   }, []);
 
-  const scannerConnected = Boolean(serialScannerHandle) || hidScannerDetected;
+  const scannerDetected = Boolean(serialScannerHandle) || hidScannerDetected;
+  const barcodeEntered = barcodeInput.trim().length >= 3 || tokenInput.trim().length >= 3;
+  const scannerStatus =
+    (serialScannerHandle && 'Serial scanner connected') ||
+    (hidScannerDetected && 'Keyboard scan detected') ||
+    (barcodeEntered && 'Barcode entered') ||
+    'Ready to scan';
 
-  const trackInputScannerBurst = useCallback((key: string) => {
+  const trackInputScannerBurst = useCallback((event: ReactKeyboardEvent<HTMLInputElement>) => {
+    const { key, repeat, ctrlKey, metaKey, altKey } = event;
+    if (key === 'Shift') return;
+    if (key.length !== 1 || repeat || ctrlKey || metaKey || altKey) {
+      inputBurstRef.current = { times: [], lastAt: 0 };
+      return;
+    }
+
     const now = performance.now();
     if (now - inputBurstRef.current.lastAt > 90) {
       inputBurstRef.current = { times: [], lastAt: now };
     }
-    if (key === 'Enter') {
-      if (inputBurstRef.current.times.length >= 4 && isRapidScannerBurst(inputBurstRef.current.times)) {
-        setHidScannerDetected(true);
-      }
-      inputBurstRef.current = { times: [], lastAt: 0 };
-      return;
-    }
-    if (key.length === 1) {
-      inputBurstRef.current.times.push(now);
-      inputBurstRef.current.lastAt = now;
+    const burst = inputBurstRef.current;
+    burst.times.push(now);
+    burst.lastAt = now;
+    if (burst.times.length >= 4 && isRapidScannerBurst(burst.times)) {
+      setHidScannerDetected(true);
     }
   }, []);
 
@@ -204,13 +213,14 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
   // Cached active catalog for instant 1D barcode resolution (online + offline POS mode)
   const catalogCacheQuery = useQuery({
     queryKey: ['pos-catalog-cache'],
-    enabled: !offlineMode,
+    enabled: !serverOffline,
     initialData: loadPosCatalog,
     initialDataUpdatedAt: 0,
     staleTime: 60_000,
     refetchInterval: 60_000,
     queryFn: async ({ signal }) => {
-      const products = await fetchOnlinePosCatalog(signal);
+      const desktop = getDesktopPosBridge();
+      const products = localCashier && desktop ? await desktop.syncCatalog() : await fetchOnlinePosCatalog(signal);
       await savePosCatalog(products);
       return products;
     },
@@ -314,7 +324,7 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
         }
       }
 
-      if (getDesktopPosBridge()) throw new Error('Reconnect to the Kali server to complete this sale.');
+      if (getDesktopPosBridge() && !localCashier) throw new Error('Reconnect to the Kali server to complete this sale.');
       const requested = new Map(queuedStock);
       for (const item of event.payload.items) {
         const product = catalog.find((p) => p.id === item.product_id && p.status === 'active');
@@ -564,7 +574,8 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
 
   const processScannedBarcode = useCallback(
     async (rawCode: string) => {
-      if (getDesktopPosBridge() && useAppStore.getState().offlineMode) return;
+      const state = useAppStore.getState();
+      if (getDesktopPosBridge() && state.offlineMode && !state.session?.local_cashier) return;
       const classified = classifyScannedCode(rawCode);
       if (!classified) return;
 
@@ -897,26 +908,19 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
                     <Sliders className="h-3 w-3" />
                     {t(hardwareSettings.hidWedgeArmed ? 'USB HID Wedge: Armed' : 'Input Focus Only')}
                   </button>
-                  {scannerConnected ? (
-                    <span
-                      role="status"
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-emerald-50 px-2.5 py-1 text-xs font-medium text-[#15803D] whitespace-nowrap"
-                    >
-                      <CheckCircle2 className="h-3.5 w-3.5 shrink-0" />
-                      <span>{t('Scanner Connected')}</span>
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      role="status"
-                      title={t('No wired 1D scanner detected. Plug in a USB scanner or click to pair a Serial COM scanner.')}
-                      onClick={() => setHardwareModalOpen(true)}
-                      className="inline-flex items-center gap-1.5 rounded-lg border border-orange-300 bg-orange-50 px-2.5 py-1 text-xs font-semibold text-orange-800 transition-colors hover:bg-orange-100 whitespace-nowrap"
-                    >
-                      <AlertTriangle className="h-3.5 w-3.5 shrink-0 text-orange-600" />
-                      <span>{t('No Scanner Connected')}</span>
-                    </button>
-                  )}
+                  <span
+                    role="status"
+                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium whitespace-nowrap ${
+                      scannerDetected
+                        ? 'border-emerald-200 bg-emerald-50 text-[#15803D]'
+                        : 'border-[#CBD5E1] bg-[#F7F9F8] text-[#475569]'
+                    }`}
+                  >
+                    {scannerDetected
+                      ? <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
+                      : <ScanBarcode aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />}
+                    {t(scannerStatus)}
+                  </span>
                 </div>
               </div>
 
@@ -928,7 +932,7 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
                     type="text"
                     aria-label={t('Wired 1D barcode scanner input')}
                     value={barcodeInput}
-                    onKeyDown={(e) => trackInputScannerBurst(e.key)}
+                    onKeyDown={trackInputScannerBurst}
                     onChange={(e) => {
                       setBarcodeInput(e.target.value);
                       if (highlightedInput === 'barcode') setHighlightedInput(null);
@@ -1087,7 +1091,7 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
                     type="text"
                     aria-label={t('Pre-order fulfillment token')}
                     value={tokenInput}
-                    onKeyDown={(e) => trackInputScannerBurst(e.key)}
+                    onKeyDown={trackInputScannerBurst}
                     onChange={(e) => {
                       setTokenInput(e.target.value);
                       if (highlightedInput === 'token') setHighlightedInput(null);

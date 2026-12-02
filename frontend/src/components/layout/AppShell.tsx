@@ -135,6 +135,7 @@ export function AppShell({
   membershipPending = false,
   checkingServer = false,
   internetOffline = false,
+  syncing = false,
 }: {
   children: ReactNode;
   activeWorkspace: WorkspaceId;
@@ -142,6 +143,7 @@ export function AppShell({
   membershipPending?: boolean;
   checkingServer?: boolean;
   internetOffline?: boolean;
+  syncing?: boolean;
 }) {
   const t = useTranslate();
   const { language, setLanguage } = useLanguage();
@@ -205,6 +207,7 @@ export function AppShell({
     ? NAV_ITEMS.map((item) => item.id === 'shareholders' ? { ...item, label: 'Membership' as const } : item.id === 'loans' ? { ...item, label: 'Loans' as const } : item)
     : NAV_ITEMS;
   const baseAllowedItems = navItems.filter((item) => canAccessWorkspace(user.role, item.id) &&
+    (!session.local_cashier || item.id === 'pos') &&
     (item.id !== 'loans' || loanAccess) &&
     (!offlineMode || user.role !== 'cashier' || item.id === 'pos')
   );
@@ -938,6 +941,10 @@ export function AppShell({
         ) : null}
 
         <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-4 border-b border-[#E2E8E4] bg-white px-4 sm:px-6">
+          {syncing && (
+            <div role="progressbar" aria-label={t('Syncing register')}
+              className="pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-blue-500 motion-safe:animate-pulse" />
+          )}
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"

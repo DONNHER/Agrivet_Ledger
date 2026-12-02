@@ -1,4 +1,4 @@
-import { useEffect, useState, type FormEvent } from 'react';
+import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { ArrowLeft, ArrowRight, ShieldCheck } from 'lucide-react';
 import { apiRequest, ApiError } from '../../lib/api';
 import { useAppStore } from '../../stores/app-store';
@@ -79,6 +79,7 @@ export function AuthScreen({
   const desktopRegister = Boolean(getDesktopPosBridge());
   const desktopPortalRole = desktopRegister && (portal === 'cashier' || portal === 'admin') ? portal : undefined;
   const rememberCashier = desktopPortalRole === 'cashier';
+  const enrollmentPassword = useRef('');
   const [remember, setRemember] = useState(false);
   const [recoveryAvailable, setRecoveryAvailable] = useState(false);
   const [recovering, setRecovering] = useState(false);
@@ -166,7 +167,21 @@ export function AuthScreen({
     }
   }
 
-  function completePasswordStep(result: AuthSession | EmailChallenge, targetEmail: string) {
+  async function finishSignIn(result: AuthSession) {
+    const desktop = getDesktopPosBridge();
+    if (rememberCashier && desktop) {
+      try {
+        const user = await desktop.localEnroll(result.token, enrollmentPassword.current);
+        setSession({ user, token: '', local_cashier: true });
+      } finally {
+        enrollmentPassword.current = '';
+      }
+      return;
+    }
+    setSession(result);
+  }
+
+  async function completePasswordStep(result: AuthSession | EmailChallenge, targetEmail: string) {
     if ('mfa_required' in result) {
       setEmail(targetEmail);
       setPassword('');
@@ -174,7 +189,7 @@ export function AuthScreen({
       setChallenge(result);
       return;
     }
-    setSession(result);
+    await finishSignIn(result);
   }
 
   async function verifyCode(event: FormEvent<HTMLFormElement>) {
@@ -186,7 +201,7 @@ export function AuthScreen({
       const response = await apiRequest<AuthSession>('/auth/mfa/verify', {
         method: 'POST', body: JSON.stringify({ challenge_id: challenge.challenge_id, code }),
       });
-      setSession(response.data);
+      await finishSignIn(response.data);
     } catch (error) {
       showError(error);
     } finally {
@@ -194,11 +209,20 @@ export function AuthScreen({
     }
   }
 
-  async function handleLogin(targetEmail: string, targetPassword: string) {
+  async function handleLogin(targetEmail: string, targetPassword: string, renew = false) {
     setLoading(true);
     setErrorMsg(null);
     setFieldErrors({});
     try {
+      const desktop = getDesktopPosBridge();
+      if (rememberCashier && desktop && !renew) {
+        const user = await desktop.localSignIn(targetEmail, targetPassword);
+        if (user) {
+          setSession({ user, token: '', local_cashier: true });
+          return;
+        }
+      }
+      if (rememberCashier) enrollmentPassword.current = targetPassword;
       const res = await apiRequest<AuthSession | EmailChallenge>('/auth/login', {
         method: 'POST',
         body: JSON.stringify({
@@ -211,8 +235,9 @@ export function AuthScreen({
       });
       setCaptcha(null);
       setCaptchaAnswer('');
-      completePasswordStep(res.data, targetEmail);
+      await completePasswordStep(res.data, targetEmail);
     } catch (err) {
+      enrollmentPassword.current = '';
       showError(err);
     } finally {
       setLoading(false);
@@ -571,6 +596,13 @@ export function AuthScreen({
               <span>{loading ? 'Authenticating...' : mode === 'login' ? 'Sign In' : 'Create Shareholder Account'}</span>
               <ArrowRight className="h-4 w-4" />
             </button>
+            {rememberCashier && (
+              <button type="button" disabled={loading || !email.trim() || !password}
+                onClick={() => void handleLogin(email.trim(), password, true)}
+                className="text-sm font-medium text-emerald-800 underline">
+                Enroll or renew on the local network
+              </button>
+            )}
           </form>
 
           {mode === 'login' ? (

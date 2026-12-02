@@ -270,6 +270,7 @@ export const useAppStore = create<AppState>((set) => ({
   },
 
   logout: () => {
+    void getDesktopPosBridge()?.localSignOut().catch(() => {});
     setStoredToken(null);
     saveOfflineCashier(null);
     set({ session: null, activeWorkspace: 'dashboard' });

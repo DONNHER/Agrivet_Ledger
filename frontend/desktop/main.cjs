@@ -34,7 +34,13 @@ async function launch() {
   }
   handle('snapshot', database.snapshot);
   handle('save-catalog', database.saveCatalog);
-  handle('queue-sale', database.queueSale);
+  handle('queue-sale', (sale) => {
+    const enrolled = database.getCashier();
+    if (enrolled && cashier.getActiveUser()?.id !== sale?.cashier_id) {
+      throw new Error('Sign in with this register’s enrolled cashier before saving sales.');
+    }
+    return database.queueSale(sale);
+  });
   handle('acknowledge-sales', database.acknowledgeSales);
   handle('server-origin', database.getApiOrigin);
   handle('local-sign-in', cashier.signIn);
@@ -79,6 +85,7 @@ async function launch() {
     mainWindow.show();
     mainWindow.focus();
   });
+  mainWindow.webContents.on('dom-ready', cashier.signOut);
   mainWindow.webContents.on('will-navigate', (event, url) => {
     if (new URL(url).origin !== ORIGIN) event.preventDefault();
   });

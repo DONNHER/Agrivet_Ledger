@@ -37,7 +37,7 @@ From the other laptop, open `https://pos-api.example.com/api/v1/health` using yo
 
 ### Windows POS on workers.dev
 
-The separate `agrivet-pos-api` Worker forwards the health check and sales batch uploads to the POS sync gateway through a Quick Tunnel. The gateway allows those same two routes. Batch uploads require a valid Laravel cashier authorization.
+The separate `agrivet-pos-api` Worker forwards health checks, catalog downloads, and sales batch uploads to the POS sync gateway through a Quick Tunnel. The gateway allows the same routes. Sync requires a cashier credential issued during enrollment.
 
 From the deployed checkout on Kali, start the POS Quick Tunnel and find its current URL.
 
@@ -55,7 +55,9 @@ npx.cmd wrangler deploy --config backend/deploy/pos-worker/wrangler.toml
 npx.cmd wrangler secret put POS_TUNNEL_ORIGIN --config backend/deploy/pos-worker/wrangler.toml
 ```
 
-Open `/api/v1/health` on the `workers.dev` URL printed by Wrangler. Once it reports `"status":"online"`, the Worker is ready to receive authorized sales batches. The desktop register needs a separate sync setting before this URL can be used in the app. If the POS Quick Tunnel URL changes, repeat the secret update with the new origin. The Worker URL stays the same.
+Open `/api/v1/health` on the `workers.dev` URL printed by Wrangler. In **Register → Server connection**, enter the Kali LAN address for enrollment and the Worker origin in **Online sync URL**. While connected to Kali's LAN, sign in on the cashier portal once to enroll and download the catalog. Subsequent sign-ins and cash sales use local SQLite. The register uploads queued sales and downloads catalog updates when the Worker is reachable.
+
+Sync authorization expires after 30 days. Use **Enroll or renew on the local network** to renew it. If the POS Quick Tunnel URL changes, repeat the secret update with the new origin. The Worker URL stays the same.
 
 To start the demo tunnel:
 

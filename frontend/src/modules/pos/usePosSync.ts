@@ -2,7 +2,7 @@ import { useEffect, useRef } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import { ApiError, apiRequest } from '../../lib/api';
 import { useTranslate } from '../../lib/language';
-import { getDesktopPosBridge, isPosConnectionError } from '../../lib/posOffline';
+import { getDesktopPosBridge, isPosConnectionError, savePosCatalog } from '../../lib/posOffline';
 import { canAccessWorkspace, useAppStore } from '../../stores/app-store';
 import { toast } from '../../stores/toast-store';
 
@@ -14,7 +14,7 @@ export function usePosSync() {
   const enabled = Boolean(user && canAccessWorkspace(user.role, 'pos') && !session?.impersonated_by);
   const attempted = useRef('');
   const health = useQuery({
-    queryKey: ['api-connectivity', user?.id],
+    queryKey: ['api-connectivity', user?.id, Boolean(session?.local_cashier)],
     enabled: Boolean(user),
     networkMode: 'always',
     retry: false,
@@ -22,6 +22,11 @@ export function usePosSync() {
     refetchIntervalInBackground: true,
     queryFn: async ({ signal }) => {
       try {
+        if (session?.local_cashier) {
+          if (!await getDesktopPosBridge()?.syncHealth()) throw new Error('POS sync service is unavailable.');
+          if (!signal.aborted) setOfflineMode(false);
+          return true;
+        }
         const response = await fetch('/api/v1/health', {
           cache: 'no-store',
           signal: AbortSignal.any([signal, AbortSignal.timeout(3500)]),
@@ -72,13 +77,17 @@ export function usePosSync() {
 
   const { mutate: sync, isPending } = useMutation({
     networkMode: 'always',
-    mutationFn: (events: typeof pendingEvents) => apiRequest<{
-      results: Array<{ event_id: string; status: string; reason?: string }>;
-    }>('/sync/batches', {
-      method: 'POST',
-      signal: AbortSignal.timeout(8000),
-      body: JSON.stringify({ terminal_id: terminalId, events }),
-    }),
+    mutationFn: async (events: typeof pendingEvents) => {
+      const desktop = getDesktopPosBridge();
+      if (session?.local_cashier && desktop) return { data: await desktop.syncSales() };
+      return apiRequest<{
+        results: Array<{ event_id: string; status: string; reason?: string }>;
+      }>('/sync/batches', {
+        method: 'POST',
+        signal: AbortSignal.timeout(8000),
+        body: JSON.stringify({ terminal_id: terminalId, events }),
+      });
+    },
     onSuccess: async ({ data }) => {
       const conflicts = data.results.filter((result) => result.status === 'conflict');
       const completed = data.results.filter((result) =>
@@ -94,6 +103,12 @@ export function usePosSync() {
         toast.success(t('{count} offline sale(s) synced.', { count: completed.length }));
       }
       try {
+        const desktop = getDesktopPosBridge();
+        if (session?.local_cashier && desktop) {
+          const catalog = await desktop.syncCatalog();
+          await savePosCatalog(catalog);
+          queryClient.setQueryData(['pos-catalog-cache'], catalog);
+        }
         await removeSyncedEvents(completed.map((result) => result.event_id));
       } catch {
         toast.error(t('Sales reached the server, but the register could not update its queue.'));
@@ -104,11 +119,13 @@ export function usePosSync() {
     onError: (error) => {
       if (isPosConnectionError(error)) setOfflineMode(true);
       toast.error(
-        t(
+        session?.local_cashier && error instanceof Error && error.message.includes('Sync enrollment expired')
+          ? 'Sync enrollment expired. Renew the register on the local network.'
+          : t(
           error instanceof ApiError && error.status === 401
             ? 'Sign in again to sync saved sales.'
             : 'Sales are still saved on this computer. Sync will retry when the server responds.'
-        )
+          )
       );
     },
   });

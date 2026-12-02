@@ -12,8 +12,9 @@ export default {
   async fetch(request, env) {
     const url = new URL(request.url);
     const allowsHealth = request.method === 'GET' && url.pathname === '/api/v1/health';
+    const allowsCatalog = request.method === 'GET' && url.pathname === '/api/v1/pos/sync/catalog';
     const allowsSaleSync = request.method === 'POST' && url.pathname === '/api/v1/sync/batches';
-    if (!allowsHealth && !allowsSaleSync) {
+    if (!allowsHealth && !allowsCatalog && !allowsSaleSync) {
       return errorResponse(404, 'POS sync route not found.');
     }
 

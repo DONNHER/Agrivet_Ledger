@@ -103,3 +103,34 @@ test('cashier accepts HTTP on its private network and requires HTTPS for public 
   assert.throws(() => normalizeApiOrigin('http://203.0.113.1:8081'));
   assert.equal(normalizeApiOrigin('https://pos.example.test'), 'https://pos.example.test');
 });
+
+test('an enrolled cashier can sign in locally after the register is reopened', async (t) => {
+  const { openLocalCashier } = require('./local-cashier.cjs');
+  const directory = mkdtempSync(join(tmpdir(), 'argivit-local-cashier-'));
+  const filename = join(directory, 'register.sqlite');
+  let database = openCashierDatabase(filename);
+  t.after(() => {
+    database.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+  const user = { id: 'cashier', email: 'cashier@example.test', role: 'cashier' };
+  const password = 'test-only-password';
+  const secureStorage = {
+    isEncryptionAvailable: () => true,
+    encryptString: (value) => Buffer.from(value),
+  };
+  database.setApiOrigin('http://192.168.95.128:8081');
+  const network = t.mock.method(globalThis, 'fetch', async () =>
+    Response.json({ success: true, data: { token: 'pos-sync-test-token', user } }));
+  const cashier = openLocalCashier(database, secureStorage);
+  assert.equal(cashier.signIn(user.email, password), null);
+  await cashier.enroll('test-lan-session', password);
+  assert.ok(!JSON.stringify(database.getCashier()).includes(password));
+  database.close();
+
+  database = openCashierDatabase(filename);
+  const reopened = openLocalCashier(database, secureStorage);
+  assert.throws(() => reopened.signIn(user.email, 'wrong password'), /Invalid local cashier credentials/);
+  assert.deepEqual(reopened.signIn(user.email, password), user);
+  assert.equal(network.mock.callCount(), 1);
+});
