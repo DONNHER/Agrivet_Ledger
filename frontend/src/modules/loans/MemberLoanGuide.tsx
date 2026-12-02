@@ -1,16 +1,13 @@
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { ArrowDown, ArrowLeft, ArrowRight, ArrowUp, CircleHelp, X } from 'lucide-react';
+import { MemberLoanGuidePreview, type LoanGuidePreviewTarget } from './MemberLoanGuidePreview';
 
 export type LoanGuideWorkspace = 'shareholders' | 'loans';
 
-interface GuideStep {
-  workspace: LoanGuideWorkspace;
-  target: string;
-  title: string;
-  description: string;
-  unavailable?: string;
-  fallbackTarget?: string;
-}
+type GuideStep = { title: string; description: string } & (
+  | { workspace: 'shareholders'; target: string; fallbackTarget?: string }
+  | { workspace: 'loans'; target: LoanGuidePreviewTarget }
+);
 
 const STEPS: GuideStep[] = [
   {
@@ -32,7 +29,6 @@ const STEPS: GuideStep[] = [
     workspace: 'loans', target: 'apply',
     title: 'Apply for a loan',
     description: 'Open the application, choose an amount and term, and review the fixed interest rate, installments, and total repayment before submitting.',
-    unavailable: 'Once Loans unlocks and you’re eligible, select Apply for a loan. Review the amount, term, fixed interest rate, and total repayment before submitting.',
   },
   {
     workspace: 'loans', target: 'applications',
@@ -66,9 +62,8 @@ export function MemberLoanGuide({ workspace, loanAccess, onNavigate, onClose }: 
   const cardRef = useRef<HTMLDivElement>(null);
   const headingRef = useRef<HTMLHeadingElement>(null);
   const step = STEPS[stepIndex];
-  const locked = step.workspace === 'loans' && !loanAccess;
-  const page = locked ? 'shareholders' : step.workspace;
-  const pictured = workspace === page ? targetRect : null;
+  const showPreview = step.workspace === 'loans';
+  const pictured = !showPreview && workspace === 'shareholders' ? targetRect : null;
 
   useEffect(() => {
     const dialog = dialogRef.current;
@@ -77,8 +72,8 @@ export function MemberLoanGuide({ workspace, loanAccess, onNavigate, onClose }: 
   }, []);
 
   useEffect(() => {
-    if (workspace !== page) onNavigate(page);
-  }, [workspace, page, onNavigate]);
+    if (!showPreview && workspace !== 'shareholders') onNavigate('shareholders');
+  }, [workspace, showPreview, onNavigate]);
 
   useLayoutEffect(() => {
     const card = cardRef.current;
@@ -96,7 +91,7 @@ export function MemberLoanGuide({ workspace, loanAccess, onNavigate, onClose }: 
 
   useLayoutEffect(() => {
     setTargetRect(null);
-    if (workspace !== page) return;
+    if (step.workspace !== 'shareholders' || workspace !== 'shareholders') return;
 
     const main = document.getElementById('argivit-workspace');
     if (!main) return;
@@ -108,8 +103,7 @@ export function MemberLoanGuide({ workspace, loanAccess, onNavigate, onClose }: 
     };
     const resize = new ResizeObserver(measure);
     const locate = () => {
-      const name = locked ? 'share-capital' : step.target;
-      const next = main.querySelector<HTMLElement>('[data-loan-guide="' + name + '"]')
+      const next = main.querySelector<HTMLElement>('[data-loan-guide="' + step.target + '"]')
         ?? (step.fallbackTarget ? main.querySelector<HTMLElement>('[data-loan-guide="' + step.fallbackTarget + '"]') : null);
       if (target && target !== next) resize.unobserve(target);
       if (next && next !== target) {
@@ -131,7 +125,7 @@ export function MemberLoanGuide({ workspace, loanAccess, onNavigate, onClose }: 
       window.removeEventListener('scroll', measure, true);
       window.removeEventListener('resize', measure);
     };
-  }, [step, page, locked, workspace]);
+  }, [step, workspace]);
 
   const width = Math.min(360, viewport.width - VIEWPORT_GAP * 2);
   const target = pictured ? {
@@ -178,44 +172,60 @@ export function MemberLoanGuide({ workspace, loanAccess, onNavigate, onClose }: 
       onCancel={(event) => { event.preventDefault(); onClose(); }}
       className="fixed inset-0 m-0 h-dvh max-h-none w-screen max-w-none overflow-hidden overscroll-contain border-0 bg-transparent p-0 backdrop:bg-transparent"
     >
-      {target ? (
-        <div aria-hidden="true" className="pointer-events-none absolute rounded-xl ring-2 ring-emerald-300"
-          style={{
-            left: target.left, top: target.top, width: target.right - target.left, height: target.bottom - target.top,
-            boxShadow: '0 0 0 150vmax rgba(2, 6, 23, .72)',
-          }} />
-      ) : <div aria-hidden="true" className="absolute inset-0 bg-slate-950/75" />}
+      <div className={showPreview
+        ? 'flex h-full min-h-0 flex-col gap-3 bg-slate-950/75 p-3 md:grid md:grid-cols-[minmax(0,1fr)_minmax(17rem,22rem)] md:gap-4 md:p-5'
+        : undefined}>
+        {step.workspace === 'loans' ? (
+          <MemberLoanGuidePreview target={step.target} />
+        ) : (
+          <>
+            {target ? (
+              <div aria-hidden="true" className="pointer-events-none absolute rounded-xl ring-2 ring-emerald-300"
+                style={{
+                  left: target.left, top: target.top, width: target.right - target.left, height: target.bottom - target.top,
+                  boxShadow: '0 0 0 150vmax rgba(2, 6, 23, .72)',
+                }} />
+            ) : <div aria-hidden="true" className="absolute inset-0 bg-slate-950/75" />}
+            {Pointer && (
+              <Pointer aria-hidden="true" className="absolute h-5 w-5 text-emerald-300" style={pointerPosition} />
+            )}
+          </>
+        )}
 
-      {Pointer && (
-        <Pointer aria-hidden="true" className="absolute h-5 w-5 text-emerald-300" style={pointerPosition} />
-      )}
-
-      <div ref={cardRef} style={{ left, top, width }} className="absolute max-h-[calc(100dvh-24px)] overflow-auto rounded-2xl border border-emerald-100 bg-white p-4 shadow-xl sm:p-5">
-        <div className="mb-2 flex items-center justify-between gap-2">
-          <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800">
-            <CircleHelp aria-hidden="true" className="h-4 w-4" /> Loan guide <span aria-hidden="true">·</span> {stepIndex + 1} of {STEPS.length}
-          </p>
-          <button type="button" aria-label="Close loan guide" onClick={onClose}
-            className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-slate-600 hover:bg-slate-100">
-            <X aria-hidden="true" className="h-5 w-5" />
-          </button>
-        </div>
-        <h2 id="loan-guide-title" ref={headingRef} tabIndex={-1} className="font-display text-lg font-bold text-slate-950">{step.title}</h2>
-        <p id="loan-guide-description" className="mt-1.5 text-sm leading-relaxed text-slate-700">
-          {(locked || !pictured) && step.unavailable ? step.unavailable : step.description}
-        </p>
-        {locked && <p className="mt-3 rounded-lg bg-amber-50 px-3 py-2 text-xs font-medium text-amber-900">Available after membership approval and verified share capital.</p>}
-        <div className="mt-4 flex items-center justify-between gap-3">
-          {stepIndex > 0 ? (
-            <button type="button" onClick={() => setStepIndex(stepIndex - 1)}
-              className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-300 px-3 text-sm font-medium text-slate-700 hover:bg-slate-50">
-              <ArrowLeft aria-hidden="true" className="h-4 w-4" /> Back
+        <div ref={cardRef} style={showPreview ? undefined : { left, top, width }}
+          className={`overflow-auto rounded-2xl border border-emerald-100 bg-white p-4 shadow-xl sm:p-5 ${
+            showPreview ? 'max-h-[55dvh] shrink-0 md:max-h-full md:self-center' : 'absolute max-h-[calc(100dvh-24px)]'
+          }`}>
+          <div className="mb-2 flex items-center justify-between gap-2">
+            <p className="inline-flex items-center gap-1.5 text-xs font-semibold text-emerald-800">
+              <CircleHelp aria-hidden="true" className="h-4 w-4" /> Loan guide <span aria-hidden="true">·</span> {stepIndex + 1} of {STEPS.length}
+            </p>
+            <button type="button" aria-label="Close loan guide" onClick={onClose}
+              className="grid h-9 w-9 shrink-0 place-items-center rounded-lg text-slate-600 hover:bg-slate-100">
+              <X aria-hidden="true" className="h-5 w-5" />
             </button>
-          ) : <div />}
-          <button type="button" onClick={lastStep ? onClose : () => setStepIndex(stepIndex + 1)}
-            className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-[#15803D] px-4 text-sm font-semibold text-white hover:bg-[#166534]">
-            {lastStep ? 'Done' : <>Next <ArrowRight aria-hidden="true" className="h-4 w-4" /></>}
-          </button>
+          </div>
+          <h2 id="loan-guide-title" ref={headingRef} tabIndex={-1} className="font-display text-lg font-bold text-slate-950">{step.title}</h2>
+          <p id="loan-guide-description" className="mt-1.5 text-sm leading-relaxed text-slate-700">
+            {step.description}
+          </p>
+          {showPreview && !loanAccess && step.target === 'apply' && (
+            <p className="mt-3 rounded-lg bg-emerald-50 px-3 py-2 text-xs font-medium text-[#14532D]">
+              You can apply after your membership and required share capital are verified.
+            </p>
+          )}
+          <div className="mt-4 flex items-center justify-between gap-3">
+            {stepIndex > 0 ? (
+              <button type="button" onClick={() => setStepIndex(stepIndex - 1)}
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-lg border border-slate-300 px-3 text-sm font-medium text-slate-700 hover:bg-slate-50">
+                <ArrowLeft aria-hidden="true" className="h-4 w-4" /> Back
+              </button>
+            ) : <div />}
+            <button type="button" onClick={lastStep ? onClose : () => setStepIndex(stepIndex + 1)}
+              className="inline-flex min-h-10 items-center gap-1.5 rounded-lg bg-[#15803D] px-4 text-sm font-semibold text-white hover:bg-[#166534]">
+              {lastStep ? 'Done' : <>Next <ArrowRight aria-hidden="true" className="h-4 w-4" /></>}
+            </button>
+          </div>
         </div>
       </div>
     </dialog>

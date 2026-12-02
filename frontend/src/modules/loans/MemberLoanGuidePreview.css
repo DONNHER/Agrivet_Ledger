@@ -1,0 +1,7 @@
+.loan-guide-preview[data-loan-guide-preview='apply'] [data-loan-guide='apply'],
+.loan-guide-preview[data-loan-guide-preview='applications'] [data-loan-guide='applications'],
+.loan-guide-preview[data-loan-guide-preview='next-payment'] [data-loan-guide='next-payment'] {
+  outline: 2px solid #10b981;
+  outline-offset: 3px;
+  box-shadow: 0 0 0 6px rgb(16 185 129 / 18%);
+}
