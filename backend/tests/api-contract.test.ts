@@ -1419,3 +1419,84 @@ test('member and operator notifications are scoped, deduplicated, configurable a
     await reader.cancel();
   }
 });
+
+test('product stock converts confirmed packs to kg and blocks a full sack after a retail sale', async () => {
+  db.query("DELETE FROM api_rate_limits WHERE tier = 'auth'");
+  const login = await api<{ token: string }>('/auth/login', {
+    method: 'POST', body: { email: 'admin@argivitstore.com', password: 'Argivit2026!' },
+  });
+  assert.equal(login.status, 200);
+  const admin = login.json.data.token;
+  const cashier = (await cashierSignIn()).token;
+
+  type Unit = { id: string; unit_name: string; conversion_factor: number; selling_price: number };
+  type Product = { id: string; version: number; base_unit: string; stock_base: number; cost_price: number; units: Unit[] };
+  const fixture = await api<Product>('/products', {
+    method: 'POST', token: admin,
+    body: {
+      category_id: 'cat-feed', sku: 'TEST-PACK-TO-KG', name: 'Stock conversion test feed',
+      description: 'Feed tracked by the sack before retail sale.', base_unit: 'pack',
+      cost_price: 600, initial_stock_base: 1,
+      units: [{ unit_name: '30 kg sack', conversion_factor: 1, selling_price: 900, is_default: true }],
+    },
+  });
+  assert.equal(fixture.status, 201);
+  const product = fixture.json.data;
+  const sack = product.units[0];
+  const unitsPath = '/products/' + product.id + '/units';
+  const addUnit = (conversion_factor: number, token = admin) => api<Product>(unitsPath, {
+    method: 'POST', token,
+    body: { unit_name: '1 kg', selling_price: 35, conversion_factor, kg_per_base_unit: 30, version: product.version },
+  });
+
+  assert.equal((await addUnit(1, cashier)).status, 403);
+  assert.equal((await addUnit(31)).status, 422);
+  const converted = await addUnit(1);
+  assert.equal(converted.status, 201);
+  assert.equal(converted.json.data.stock_base, 30);
+  assert.equal(converted.json.data.cost_price, 20);
+  assert.equal(converted.json.data.base_unit, 'kg');
+  assert.equal(converted.json.data.units.find((unit) => unit.id === sack.id)?.conversion_factor, 30);
+  assert.equal((await addUnit(1)).status, 409);
+  const retail = converted.json.data.units.find((unit) => unit.unit_name === '1 kg');
+  assert.ok(retail);
+  assert.equal(retail.selling_price, 35);
+  assert.equal(retail.conversion_factor, 1);
+
+  const checkout = (unit_id: string, quantity: number) => api<{ total: number }>('/pos/checkout', {
+    method: 'POST', token: cashier, body: { payment_method: 'cash', items: [{ product_id: product.id, unit_id, quantity }] },
+  });
+  const sold = await checkout(retail.id, 2);
+  assert.equal(sold.status, 201);
+  assert.equal(sold.json.data.total, 70);
+  assert.equal((await checkout(sack.id, 1)).status, 422);
+
+  const shop = await api<Product[]>('/shop/products?q=TEST-PACK-TO-KG', { token: admin });
+  assert.equal(shop.status, 200);
+  assert.equal(shop.json.data[0].stock_base, 28);
+  assert.equal(shop.json.data[0].units.find((unit) => unit.id === retail.id)?.selling_price, 35);
+
+  const offlineId = crypto.randomUUID();
+  const staleSale = await api<{ status: string }>('/sync/events', {
+    method: 'POST', token: cashier,
+    body: {
+      event_id: offlineId, event_type: 'pos.sale.completed', terminal_id: 'TERMINAL-001',
+      occurred_at: new Date().toISOString(),
+      payload: { sale_id: offlineId, payment_method: 'cash', total: 900, items: [{
+        product_id: product.id, product_name: 'Stock conversion test feed', sku: 'TEST-PACK-TO-KG',
+        unit_id: sack.id, unit_name: sack.unit_name, quantity: 1, conversion_factor: 1,
+        quantity_base: 1, unit_price: 900, line_total: 900,
+      }] },
+    },
+  });
+  assert.equal(staleSale.json.data.status, 'conflict');
+  const updated = await api<Product>('/products/' + product.id, { token: admin });
+  assert.equal(updated.json.data.stock_base, 28);
+
+  const movements = await api<Array<{ quantity_base: number; base_unit: string; reference_type: string }>>(
+    '/inventory/movements?q=TEST-PACK-TO-KG', { token: admin },
+  );
+  assert.equal(movements.status, 200);
+  const opening = movements.json.data.find((movement) => movement.reference_type === 'product_init');
+  assert.deepEqual([opening?.quantity_base, opening?.base_unit], [1, 'pack']);
+});

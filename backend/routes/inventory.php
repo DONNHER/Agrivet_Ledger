@@ -17,6 +17,7 @@ Route::middleware('argivit.auth')->group(function (): void {
 
     Route::middleware('argivit.role:admin,manager')->group(function (): void {
         Route::patch('/products/{id}', [InventoryController::class, 'update']);
+        Route::post('/products/{id}/units', [InventoryController::class, 'addSellingUnit']);
         Route::get('/products/{id}/history', [InventoryController::class, 'history']);
         Route::get('/products/{id}/cascade', [InventoryController::class, 'cascadeInfo']);
         Route::delete('/products/{id}', [InventoryController::class, 'destroy']);

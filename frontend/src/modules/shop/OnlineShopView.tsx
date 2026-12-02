@@ -127,9 +127,11 @@ export function OnlineShopView() {
   }
 
   function remainingStock(product: Product) {
-    const inBag = cartItems.reduce((sum, item) => item.product_id === product.id
-      ? sum + convertToBaseUnit(item.quantity, item.conversion_factor)
-      : sum, 0);
+    const inBag = cartItems.reduce((sum, item) => {
+      if (item.product_id !== product.id) return sum;
+      const factor = product.units.find((unit) => unit.id === item.unit_id)?.conversion_factor ?? item.conversion_factor;
+      return sum + convertToBaseUnit(item.quantity, factor);
+    }, 0);
     return Math.max(0, roundQuantity(product.stock_base - inBag));
   }
 
@@ -382,8 +384,8 @@ export function OnlineShopView() {
             {filtered.map((product) => {
               const preferredUnit =
                 product.units.find((u) => u.is_default) || product.units[0];
-              const defaultUnit = showingRecommendations && preferredUnit && preferredUnit.conversion_factor > product.stock_base
-                ? product.units.find((unit) => unit.conversion_factor <= product.stock_base)
+              const defaultUnit = preferredUnit && preferredUnit.conversion_factor > product.stock_base
+                ? product.units.find((unit) => unit.conversion_factor <= product.stock_base) ?? preferredUnit
                 : preferredUnit;
 
               return (
@@ -414,8 +416,11 @@ export function OnlineShopView() {
                   </button>
 
                   <div className="flex items-center justify-between gap-2 border-t border-[#E2E8E4] px-3.5 py-2.5">
-                    <div className="font-mono text-sm font-bold text-[#0F172A] tabular-nums">
-                      {defaultUnit ? formatPHP(defaultUnit.selling_price) : '—'}
+                    <div>
+                      <div className="font-mono text-sm font-bold text-[#0F172A] tabular-nums">
+                        {defaultUnit ? formatPHP(defaultUnit.selling_price) : '—'}
+                      </div>
+                      {defaultUnit && <div className="text-xs text-[#64748B]">{defaultUnit.unit_name}</div>}
                     </div>
                     <button
                       type="button"
@@ -551,12 +556,13 @@ export function OnlineShopView() {
                           key={u.id}
                           type="button"
                           aria-pressed={activeUnit?.id === u.id}
+                          disabled={u.conversion_factor > availableStock}
                           onClick={() => {
                             setDialogUnitId(u.id);
                             setDialogQty(1);
                             setDialogAdded(false);
                           }}
-                          className={`rounded-md border px-3 py-2 text-left text-xs font-medium transition-colors ${
+                          className={`rounded-md border px-3 py-2 text-left text-xs font-medium transition-colors disabled:opacity-50 ${
                             activeUnit?.id === u.id
                               ? 'border-[#15803D] bg-[#F0FDF4] text-[#15803D]'
                               : 'border-[#E2E8E4] bg-white text-[#475569] hover:bg-[#F7F9F8]'

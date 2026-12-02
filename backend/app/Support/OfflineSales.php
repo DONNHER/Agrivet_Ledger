@@ -84,7 +84,8 @@ final class OfflineSales
             'payload_json' => json_encode($event, JSON_THROW_ON_ERROR),
             'created_at' => $now,
         ];
-        $conflict = Sales::stockConflict($payload['items']);
+        $items = self::currentStockQuantities($payload['items']);
+        $conflict = Sales::stockConflict($items);
         if ($conflict !== null) {
             $reason = "Insufficient central stock for {$conflict['product_name']}: needed {$conflict['requested_base_qty']} base units, available {$conflict['available_base_qty']}.";
             DB::table('sync_events')->insert($eventRow + ['status' => 'conflict', 'conflict_reason' => $reason]);
@@ -100,7 +101,7 @@ final class OfflineSales
             return ['event_id' => $eventId, 'status' => 'conflict', 'reason' => $reason];
         }
 
-        $saleId = self::postSale($event, $actor['id'], $now, $stableId);
+        $saleId = self::postSale($event, $items, $actor['id'], $now, $stableId);
         DB::table('sync_events')->insert($eventRow + ['status' => 'processed', 'central_sale_id' => $saleId]);
 
         return ['event_id' => $eventId, 'status' => 'processed', 'central_sale_id' => $saleId];
@@ -130,7 +131,7 @@ final class OfflineSales
                     throw new ConflictHttpException('An item in the saved sale no longer has an inventory balance. Restore it before reconciling.');
                 }
             }
-            $saleId = self::postSale($event, $cashierId, $now, $stableId);
+            $saleId = self::postSale($event, self::currentStockQuantities($event['payload']['items']), $cashierId, $now, $stableId);
         }
 
         if ($saved['status'] !== 'processed' || $saved['central_sale_id'] !== $saleId) {
@@ -140,7 +141,22 @@ final class OfflineSales
         return $saleId;
     }
 
-    private static function postSale(array $event, string $cashierId, string $now, ?string $stableId): string
+    private static function currentStockQuantities(array $items): array
+    {
+        foreach ($items as &$item) {
+            $unit = Sql::one('SELECT conversion_factor FROM product_units WHERE id = ? AND product_id = ?',
+                [$item['unit_id'], $item['product_id']]);
+            if ($unit !== null) {
+                // A queued sale may have been created before pack stock was converted to kg.
+                $item['conversion_factor'] = (float) $unit['conversion_factor'];
+                $item['quantity_base'] = round((float) $item['quantity'] * $item['conversion_factor'], 4);
+            }
+        }
+
+        return $items;
+    }
+
+    private static function postSale(array $event, array $items, string $cashierId, string $now, ?string $stableId): string
     {
         $payload = $event['payload'];
         $saleId = $stableId ?? Sales::saleId();
@@ -154,7 +170,7 @@ final class OfflineSales
             'status' => 'completed',
             'source' => 'offline_sync',
             'created_at' => $event['occurred_at'],
-        ], $payload['items'], 'offline_sync', $now, syncEventId: $event['event_id']);
+        ], $items, 'offline_sync', $now, syncEventId: $event['event_id']);
 
         return $saleId;
     }
@@ -168,10 +184,11 @@ final class OfflineSales
             FROM products p JOIN categories c ON c.id = p.category_id
             LEFT JOIN inventory_balances ib ON ib.product_id = p.id
             WHERE (p.created_at > ? AND p.created_at <= ?)
+                OR (p.updated_at > ? AND p.updated_at <= ?)
                 OR EXISTS (SELECT 1 FROM inventory_movements m
                     WHERE m.product_id = p.id AND m.created_at > ? AND m.created_at <= ?)
             ORDER BY p.name
-        ', [$since, $nextCursor, $since, $nextCursor]);
+        ', [$since, $nextCursor, $since, $nextCursor, $since, $nextCursor]);
         $movements = Sql::all('
             SELECT id, product_id, movement_type, quantity_base, reference_type, reference_id, created_at
             FROM inventory_movements WHERE created_at > ? AND created_at <= ?

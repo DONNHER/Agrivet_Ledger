@@ -6,21 +6,24 @@ import { formatDateTime, formatPHP } from '../../lib/productAssets';
 import { useUnsavedChangesWarning } from '../../lib/formUx';
 import { useAppStore } from '../../stores/app-store';
 import { toast } from '../../stores/toast-store';
-import type { AuditLog, Category, Product } from '../../types/domain';
+import type { AuditLog, Category, Product, Supplier } from '../../types/domain';
 import { isCode128LabelValue } from '../../components/pos/Code128BarcodeSvg';
 import { AdvancedDataTable, type TableColumn } from '../../components/ui/AdvancedDataTable';
 import { PasswordConfirmModal, type ImpactRow } from '../../components/ui/PasswordConfirmModal';
 import { RecordDetailDialog, type RecordDetailSpec } from '../../components/ui/RecordDetailDialog';
 import { LoadingSkeleton, StatusLabel } from '../../components/ui/StateViews';
+import { ProductStockActions } from './ProductStockActions';
 
 export function InventoryCrudPanel({
   categories,
+  suppliers,
   canEdit,
   isAdmin,
   headerActions,
   onShowBarcode,
 }: {
   categories: Category[];
+  suppliers: Supplier[];
   canEdit: boolean;
   isAdmin: boolean;
   headerActions?: ReactNode;
@@ -90,7 +93,7 @@ export function InventoryCrudPanel({
         { label: 'Barcode', value: p.barcode || '—', mono: true },
         { label: 'Category', value: p.category_name || p.category_id },
         { label: 'Stock on Hand', value: `${p.stock_base.toLocaleString()} ${p.base_unit}`, mono: true },
-        { label: 'Cost / kg', value: formatPHP(p.cost_price), mono: true },
+        { label: 'Cost / ' + p.base_unit, value: formatPHP(p.cost_price), mono: true },
         {
           label: 'Selling Units',
           value: p.units.map((u) => `${u.unit_name} (${u.conversion_factor} ${p.base_unit}) · ${formatPHP(u.selling_price)}`).join(' | '),
@@ -357,7 +360,7 @@ export function InventoryCrudPanel({
     },
     {
       key: 'cost_price',
-      label: 'Cost / kg',
+      label: 'Base Unit Cost',
       align: 'right',
       exportValue: (p) => p.cost_price,
       sortValue: (p) => p.cost_price,
@@ -581,7 +584,7 @@ export function InventoryCrudPanel({
                 </h3>
                 <p className="text-xs text-[#64748B]">Complete field change history (old → new values)</p>
               </div>
-              <button type="button" onClick={() => setDetailId(null)} className="rounded p-1 text-[#64748B]">
+              <button type="button" aria-label="Close product details" onClick={() => setDetailId(null)} className="rounded p-1 text-[#64748B]">
                 <X className="h-4 w-4" />
               </button>
             </div>
@@ -601,14 +604,16 @@ export function InventoryCrudPanel({
                     </div>
                   </div>
                   <div>
-                    <div className="text-[#64748B]">Cost / kg</div>
+                    <div className="text-[#64748B]">Cost / {historyQuery.data.product.base_unit}</div>
                     <div className="font-mono font-semibold">{formatPHP(historyQuery.data.product.cost_price)}</div>
                   </div>
                   <div>
                     <div className="text-[#64748B]">Base Stock</div>
-                    <div className="font-mono font-semibold">{historyQuery.data.product.stock_base} kg</div>
+                    <div className="font-mono font-semibold">{historyQuery.data.product.stock_base} {historyQuery.data.product.base_unit}</div>
                   </div>
                 </div>
+
+                <ProductStockActions key={detailId} product={historyQuery.data.product} suppliers={suppliers} />
 
                 <div className="space-y-2">
                   <div className="font-semibold text-[#334155]">Audit Trail ({historyQuery.data.audit_logs.length})</div>
@@ -696,7 +701,7 @@ export function InventoryCrudPanel({
               </div>
               <div>
                 <label className="block text-xs font-medium text-[#334155]">
-                  Cost / kg (PHP) <span className="text-[#DC2626]">*</span>
+                  Cost / {editing.base_unit} (PHP) <span className="text-[#DC2626]">*</span>
                   {Number(editCost) !== editing.cost_price ? (
                     <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] text-[#92400E]">Modified</span>
                   ) : null}

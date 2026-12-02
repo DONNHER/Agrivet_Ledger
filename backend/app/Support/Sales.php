@@ -61,7 +61,7 @@ final class Sales
             $balance = Sql::one('SELECT quantity_base FROM inventory_balances WHERE product_id = ?', [$id]);
             $available = (float) ($balance['quantity_base'] ?? 0);
 
-            if ($balance === null || $required[$id] > $available + 0.0001) {
+            if ($balance === null || $required[$id] > round($available, 4)) {
                 return [
                     'product_id' => $id,
                     'product_name' => $item['product_name'],

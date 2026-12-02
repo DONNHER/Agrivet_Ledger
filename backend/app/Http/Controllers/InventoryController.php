@@ -569,7 +569,7 @@ final class InventoryController
             'product_name' => 'p.name',
         ], 'm.created_at DESC, m.id DESC');
 
-        $baseSelect = "SELECT m.*, p.name AS product_name, p.sku AS product_sku, p.base_unit, u.name AS created_by_name FROM inventory_movements m JOIN products p ON p.id = m.product_id JOIN users u ON u.id = m.created_by{$where} ORDER BY {$orderBy}";
+        $baseSelect = "SELECT m.*, p.name AS product_name, p.sku AS product_sku, COALESCE(m.original_base_unit, p.base_unit) AS base_unit, u.name AS created_by_name FROM inventory_movements m JOIN products p ON p.id = m.product_id JOIN users u ON u.id = m.created_by{$where} ORDER BY {$orderBy}";
 
         if (!$hasPagination) {
             return Api::ok('Inventory movements retrieved.', Sql::all($baseSelect.' LIMIT 100', $bindings));
@@ -630,6 +630,7 @@ final class InventoryController
         $input = $request->validate([
             'product_id' => ['required', 'string'],
             'direction' => ['required', 'in:increase,decrease'],
+            'version' => ['sometimes', 'required', 'integer', 'min:1'],
             'quantity_base' => ['required', 'numeric', 'gt:0'],
             'notes' => ['required', 'string', 'min:3'],
         ]);
@@ -641,6 +642,15 @@ final class InventoryController
 
         return Sql::serialized(Sql::REGISTER_WRITES, function () use ($input, $actor, $id, $now, $isIncrease, $delta): JsonResponse {
             $productId = $input['product_id'];
+            if (isset($input['version'])) {
+                $product = DB::table('products')->where('id', $productId)->whereNull('deleted_at')->first();
+                if ($product === null) {
+                    return Api::fail('Product not found.', 404);
+                }
+                if ((int) $product->version !== (int) $input['version']) {
+                    return Api::fail('This product changed. Refresh its details and try again.', 409);
+                }
+            }
             $affected = Sql::run(<<<'SQL'
                 UPDATE inventory_balances SET quantity_base = ROUND(CAST(quantity_base + ? AS NUMERIC), 4)
                 WHERE product_id = ? AND quantity_base + ? >= 0
@@ -663,6 +673,89 @@ final class InventoryController
 
             return Api::ok('Auditable inventory adjustment recorded.', ['id' => $id, 'delta' => $delta], null, 201);
         });
+    }
+
+    public function addSellingUnit(Request $request, string $id): JsonResponse
+    {
+        $input = $request->validate([
+            'unit_name' => ['required', 'string', 'max:80'],
+            'conversion_factor' => ['required', 'numeric', 'decimal:0,4', 'min:0.0001'],
+            'selling_price' => ['required', 'numeric', 'decimal:0,2', 'min:0'],
+            'kg_per_base_unit' => ['nullable', 'numeric', 'decimal:0,4', 'min:0.0001'],
+            'version' => ['required', 'integer', 'min:1'],
+        ]);
+        $actor = Api::actor($request);
+
+        return Sql::serialized(Sql::REGISTER_WRITES, function () use ($id, $input, $actor): JsonResponse {
+            $before = $this->product($id);
+            if ($before === null || $before['deleted_at'] !== null || $before['status'] !== 'active') {
+                return Api::fail('Active product not found.', 404);
+            }
+            if ($before['version'] !== (int) $input['version']) {
+                return Api::fail('This product changed. Refresh its details and try again.', 409);
+            }
+
+            $name = trim($input['unit_name']);
+            if ($name === '') {
+                return Api::fail('Enter a selling unit name.', 422);
+            }
+            $duplicate = DB::table('product_units')->where('product_id', $id)
+                ->whereRaw('LOWER(unit_name) = ?', [mb_strtolower($name)])->exists();
+            if ($duplicate) {
+                return Api::fail('This product already has a selling unit with that name.', 409);
+            }
+
+            $weight = isset($input['kg_per_base_unit']) ? (float) $input['kg_per_base_unit'] : null;
+            $base = $before['base_unit'];
+            if ($weight !== null && !in_array($base, ['pack', 'sack', 'bag'], true)) {
+                return Api::fail('Only pack, sack or bag stock can be converted to kilograms.', 422);
+            }
+
+            $factor = (float) $input['conversion_factor'];
+            $stock = round($before['stock_base'] * ($weight ?? 1), 4);
+            $targetUnit = $weight === null ? $base : 'kg';
+            if ($stock < $factor) {
+                return Api::fail("There is only {$stock} {$targetUnit} in stock. At least {$factor} {$targetUnit} is required.", 422);
+            }
+
+            $price = (float) $input['selling_price'];
+            if ($weight !== null) {
+                $this->convertPackStockToKilograms($id, $base, $weight, $stock);
+            }
+            $this->insertUnit($id, $name, $factor, $price, false);
+            DB::table('products')->where('id', $id)->update([
+                'updated_at' => Api::now(),
+                'version' => $before['version'] + 1,
+            ]);
+
+            Api::audit($actor, 'inventory.selling_unit_added', 'product', $id, [
+                'unit_name' => $name,
+                'conversion_factor' => $factor,
+                'selling_price' => $price,
+                ...($weight === null ? [] : [
+                    'old' => ['base_unit' => $base, 'stock_base' => $before['stock_base'], 'cost_price' => $before['cost_price']],
+                    'new' => ['base_unit' => 'kg', 'stock_base' => $stock, 'cost_price' => $before['cost_price'] / $weight],
+                    'kg_per_previous_base_unit' => $weight,
+                ]),
+            ]);
+
+            return Api::ok('Selling unit added.', $this->product($id), null, 201);
+        });
+    }
+
+    private function convertPackStockToKilograms(string $id, string $base, float $weight, float $stock): void
+    {
+        // Old ledger entries keep their recorded quantity and its unit of measure.
+        DB::table('inventory_movements')->where('product_id', $id)->whereNull('original_base_unit')
+            ->update(['original_base_unit' => $base]);
+        DB::table('inventory_balances')->where('product_id', $id)->update(['quantity_base' => $stock]);
+
+        // Express saved conversion factors in kg for fulfillment, refunds and cost reporting.
+        foreach (['product_units', 'stock_receipt_items', 'order_items', 'sale_items'] as $table) {
+            Sql::run("UPDATE {$table} SET conversion_factor = conversion_factor * ? WHERE product_id = ?", [$weight, $id]);
+        }
+        Sql::run('UPDATE sale_items SET quantity_base = ROUND(CAST(quantity * conversion_factor AS NUMERIC), 4) WHERE product_id = ?', [$id]);
+        Sql::run("UPDATE products SET base_unit = 'kg', cost_price = cost_price / ? WHERE id = ?", [$weight, $id]);
     }
 
     private function product(string $id): ?array

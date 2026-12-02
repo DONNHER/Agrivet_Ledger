@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent as ReactKeyboardEvent } from 'react';
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CheckCircle2,
@@ -12,7 +12,7 @@ import {
 } from 'lucide-react';
 import { apiRequest, ApiError } from '../../lib/api';
 import { useTranslate } from '../../lib/language';
-import { convertToBaseUnit, roundCurrency, validateStockAvailability } from '../../lib/domainRules';
+import { convertToBaseUnit, roundCurrency, roundQuantity } from '../../lib/domainRules';
 import { createPosSaleId, getDesktopPosBridge, isPosConnectionError, loadPosCatalog, savePosCatalog } from '../../lib/posOffline';
 import { fetchOnlinePosCatalog } from '../../lib/posCatalog';
 import {
@@ -28,9 +28,9 @@ import {
 } from '../../lib/posHardware';
 import { formatPHP, resolveProductImage } from '../../lib/productAssets';
 import { useAppStore } from '../../stores/app-store';
-import { usePosStore } from '../../stores/pos-store';
+import { usePosStore, type PosCartLine } from '../../stores/pos-store';
 import { toast } from '../../stores/toast-store';
-import type { OfflineSyncEventPayload, Order, Product, Sale } from '../../types/domain';
+import type { OfflineSyncEventPayload, Order, Product, ProductUnit, Sale } from '../../types/domain';
 import {
   PosHardwareModal,
   type PosHardwareSettings,
@@ -41,6 +41,21 @@ import { ConfirmDialog, type ConfirmDetailRow } from '../../components/ui/Confir
 import { PaginationBar, type PaginationMeta } from '../../components/ui/PaginationBar';
 import { QuantityStepper } from '../../components/ui/QuantityStepper';
 import { EmptyState, ErrorState, LoadingSkeleton } from '../../components/ui/StateViews';
+
+function availableForCart(
+  product: Product,
+  queued: number,
+  cart: PosCartLine[],
+  excludeUnitId?: string,
+): number {
+  const reserved = cart.reduce((total, line) => {
+    if (line.product_id !== product.id || line.unit_id === excludeUnitId) return total;
+    const factor = product.units.find((unit) => unit.id === line.unit_id)?.conversion_factor ?? line.conversion_factor;
+    return total + convertToBaseUnit(line.quantity, factor);
+  }, 0);
+
+  return roundQuantity(Math.max(0, product.stock_base - queued - reserved));
+}
 
 const HARDWARE_STORAGE_KEY = 'argivit-pos-hardware-v1';
 
@@ -226,13 +241,19 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
     },
   });
 
-  const queuedStock = new Map<string, number>();
-  for (const event of offlineOutbox) {
-    if (event.terminal_id !== terminalId) continue;
-    for (const item of event.payload.items) {
-      queuedStock.set(item.product_id, (queuedStock.get(item.product_id) ?? 0) + item.quantity_base);
+  const catalogById = useMemo(() => new Map((catalogCacheQuery.data ?? []).map((product) => [product.id, product])), [catalogCacheQuery.data]);
+  const queuedStock = useMemo(() => {
+    const stock = new Map<string, number>();
+    for (const event of offlineOutbox) {
+      if (event.terminal_id !== terminalId) continue;
+      for (const item of event.payload.items) {
+        const unit = catalogById.get(item.product_id)?.units.find((u) => u.id === item.unit_id);
+        const quantity = unit ? convertToBaseUnit(item.quantity, unit.conversion_factor) : item.quantity_base;
+        stock.set(item.product_id, roundQuantity((stock.get(item.product_id) ?? 0) + quantity));
+      }
     }
-  }
+    return stock;
+  }, [catalogById, offlineOutbox, terminalId]);
   const PRODUCTS_PER_PAGE = 10;
   const catalog = catalogCacheQuery.data ?? [];
   const offlineFiltered = offlineMode
@@ -288,6 +309,28 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
   const totalProductPages = offlineMode ? offlineTotalPages : searchQuery.data?.totalPages ?? 1;
   const currentProductPage = offlineMode ? safeOfflinePage : Math.min(productPage, totalProductPages);
 
+  const addProductUnit = useCallback((product: Product, unit: ProductUnit) => {
+    const remaining = availableForCart(product, offlineMode ? queuedStock.get(product.id) ?? 0 : 0, usePosStore.getState().cart);
+    if (remaining < unit.conversion_factor) {
+      setFeedback({
+        tone: 'red',
+        text: t('Not enough stock for {unit} of {product}.', { unit: unit.unit_name, product: product.name }),
+      });
+      return false;
+    }
+
+    addToCart({
+      product_id: product.id,
+      product_name: product.name,
+      sku: product.sku,
+      unit_id: unit.id,
+      unit_name: unit.unit_name,
+      conversion_factor: unit.conversion_factor,
+      unit_price: unit.selling_price,
+    });
+    return true;
+  }, [addToCart, offlineMode, queuedStock, setFeedback, t]);
+
   const updateHardwareSettings = useCallback((patch: Partial<PosHardwareSettings>) => {
     setHardwareSettings((prev) => {
       const next = { ...prev, ...patch };
@@ -329,7 +372,7 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
       for (const item of event.payload.items) {
         const product = catalog.find((p) => p.id === item.product_id && p.status === 'active');
         const quantity = (requested.get(item.product_id) ?? 0) + item.quantity_base;
-        if (!product || !validateStockAvailability(quantity, product.stock_base).ok) {
+        if (!product || roundQuantity(quantity) > roundQuantity(product.stock_base)) {
           throw new Error(t('There isn’t enough stock in the saved catalog for {product}.', { product: item.product_name }));
         }
         requested.set(item.product_id, quantity);
@@ -432,11 +475,15 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
 
   function handleCheckout() {
     if (cart.length === 0 || !session || checkoutMutation.isPending) return;
-    const items = cart.map((line) => ({
-      ...line,
-      quantity_base: convertToBaseUnit(line.quantity, line.conversion_factor),
-      line_total: roundCurrency(line.quantity * line.unit_price),
-    }));
+    const items = cart.map((line) => {
+      const factor = (offlineMode ? catalogById.get(line.product_id)?.units.find((unit) => unit.id === line.unit_id)?.conversion_factor : undefined) ?? line.conversion_factor;
+      return {
+        ...line,
+        conversion_factor: factor,
+        quantity_base: convertToBaseUnit(line.quantity, factor),
+        line_total: roundCurrency(line.quantity * line.unit_price),
+      };
+    });
     if (items.some((item) => item.quantity_base <= 0)) {
       setPendingConfirm(null);
       setFeedback({ tone: 'red', text: t('Each item must have a positive quantity at the supported precision.') });
@@ -624,15 +671,10 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
         return;
       }
 
-      addToCart({
-        product_id: matched.id,
-        product_name: matched.name,
-        sku: matched.sku,
-        unit_id: unit.id,
-        unit_name: unit.unit_name,
-        conversion_factor: unit.conversion_factor,
-        unit_price: unit.selling_price,
-      });
+      if (!addProductUnit(matched, unit)) {
+        if (hardwareSettings.scannerSound) playScannerBeep(false);
+        return;
+      }
       if (hardwareSettings.scannerSound) playScannerBeep(true);
       setFeedback({
         tone: 'green',
@@ -640,7 +682,7 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
       });
     },
     [
-      addToCart,
+      addProductUnit,
       catalogCacheQuery.data,
       hardwareSettings.scannerSound,
       offlineMode,
@@ -1025,32 +1067,27 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
                         </div>
 
                         <div className="flex flex-col gap-1.5 border-t border-[#F1F5F9] pt-2">
-                          {product.units.map((u) => (
-                            <button
-                              key={u.id}
-                              type="button"
-                              onClick={() =>
-                                addToCart({
-                                  product_id: product.id,
-                                  product_name: product.name,
-                                  sku: product.sku,
-                                  unit_id: u.id,
-                                  unit_name: u.unit_name,
-                                  conversion_factor: u.conversion_factor,
-                                  unit_price: u.selling_price,
-                                })
-                              }
-                              className="inline-flex w-full items-center justify-between gap-1 rounded-md border border-[#CBD5E1] bg-[#F7F9F8] px-2 py-1.5 text-[11px] font-medium text-[#0F172A] hover:border-[#15803D] hover:bg-[#F0FDF4] whitespace-nowrap"
-                            >
-                              <span className="inline-flex min-w-0 items-center gap-1 truncate">
-                                <Plus className="h-3 w-3 shrink-0 text-[#15803D]" />
-                                <span className="truncate">{u.unit_name}</span>
-                              </span>
-                              <span className="shrink-0 font-mono font-semibold text-[#15803D] tabular-nums">
-                                {formatPHP(u.selling_price)}
-                              </span>
-                            </button>
-                          ))}
+                          {product.units.map((unit) => {
+                            const remaining = availableForCart(product, offlineMode ? queuedStock.get(product.id) ?? 0 : 0, cart);
+                            const unavailable = remaining < unit.conversion_factor;
+                            return (
+                              <button
+                                key={unit.id}
+                                type="button"
+                                disabled={unavailable}
+                                onClick={() => addProductUnit(product, unit)}
+                                className="inline-flex w-full items-center justify-between gap-1 rounded-md border border-[#CBD5E1] bg-[#F7F9F8] px-2 py-1.5 text-[11px] font-medium text-[#0F172A] enabled:hover:border-[#15803D] enabled:hover:bg-[#F0FDF4] disabled:opacity-50"
+                              >
+                                <span className="inline-flex min-w-0 items-center gap-1">
+                                  {!unavailable && <Plus className="h-3 w-3 shrink-0 text-[#15803D]" />}
+                                  <span>{unit.unit_name}</span>
+                                </span>
+                                <span className="shrink-0 font-mono font-semibold text-[#15803D] tabular-nums">
+                                  {unavailable ? t('Unavailable') : formatPHP(unit.selling_price)}
+                                </span>
+                              </button>
+                            );
+                          })}
                         </div>
                       </div>
                     ))}
@@ -1233,6 +1270,9 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
                     {cart.map((line) => {
                       const key = cartLineKey(line);
                       const isSelected = selectedCartKeys.includes(key);
+                      const product = (offlineMode ? undefined : visibleProducts.find((item) => item.id === line.product_id)) ?? catalogById.get(line.product_id);
+                      const factor = product?.units.find((unit) => unit.id === line.unit_id)?.conversion_factor ?? line.conversion_factor;
+                      const maxQty = product ? Math.floor(availableForCart(product, offlineMode ? queuedStock.get(product.id) ?? 0 : 0, cart, line.unit_id) / factor) : undefined;
                       return (
                         <div
                           key={key}
@@ -1253,7 +1293,7 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
                                 {line.product_name}
                               </div>
                               <div className="font-mono text-[11px] text-[#64748B]">
-                                {line.unit_name} · {line.conversion_factor} kg/unit ·{' '}
+                                {line.unit_name} · {factor} {product?.base_unit ?? 'base units'}/unit ·{' '}
                                 {formatPHP(line.unit_price)}
                               </div>
                             </div>
@@ -1262,6 +1302,7 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
                           <div className="flex items-center justify-between pl-6">
                             <QuantityStepper
                               value={line.quantity}
+                              max={maxQty}
                               onChange={(quantity) => updateQty(line.product_id, line.unit_id, quantity)}
                               label={t('Quantity for {product}', { product: line.product_name })}
                               decreaseLabel={t('Decrease quantity for {product}', { product: line.product_name })}
@@ -1274,7 +1315,7 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
                                 {formatPHP(line.quantity * line.unit_price)}
                               </div>
                               <div className="font-mono text-[11px] text-[#64748B] tabular-nums">
-                                -{convertToBaseUnit(line.quantity, line.conversion_factor)} kg base
+                                -{convertToBaseUnit(line.quantity, factor)} {product?.base_unit ?? 'base units'}
                               </div>
                             </div>
                           </div>
