@@ -8,11 +8,12 @@ export function uploadVerificationDocument(documentType: LandPaperType, file: Fi
   return apiRequest('/shareholder-documents', { method: 'POST', body });
 }
 
-export async function downloadVerificationDocument(doc: ShareholderDocument) {
+export async function fetchVerificationDocument(docId: string, signal?: AbortSignal) {
   const token = getStoredToken();
-  const response = await fetch(`/api/v1/documents/${encodeURIComponent(doc.id)}/download`, {
+  const response = await fetch(`/api/v1/documents/${encodeURIComponent(docId)}/download`, {
     headers: token ? { Authorization: `Bearer ${token}` } : {},
     cache: 'no-store',
+    signal,
   });
 
   if (!response.ok) {
@@ -20,7 +21,11 @@ export async function downloadVerificationDocument(doc: ShareholderDocument) {
     throw new ApiError(error?.message || 'Could not download this document.', response.status);
   }
 
-  const url = URL.createObjectURL(await response.blob());
+  return response.blob();
+}
+
+export async function downloadVerificationDocument(doc: ShareholderDocument) {
+  const url = URL.createObjectURL(await fetchVerificationDocument(doc.id));
   const link = document.createElement('a');
   link.href = url;
   link.download = doc.file_name;

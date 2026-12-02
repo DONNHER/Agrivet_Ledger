@@ -46,7 +46,7 @@ const LOAN_STEPS = [
   },
   {
     title: 'Verify share capital',
-    description: 'Your manager records the required share capital to unlock Loans.',
+    description: 'Your loan processor records the required share capital to unlock Loans.',
     icon: Landmark,
   },
   {

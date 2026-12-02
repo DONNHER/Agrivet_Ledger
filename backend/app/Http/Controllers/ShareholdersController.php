@@ -27,11 +27,16 @@ class ShareholdersController extends Controller
             $clauses[] = 'sp.status = ?';
             $bindings[] = $status;
         }
+        $verification = $request->validate(['verification_status' => 'nullable|in:incomplete,pending_review,approved,rejected'])['verification_status'] ?? null;
+        if ($verification !== null) {
+            $clauses[] = 'sp.verification_status = ?';
+            $bindings[] = $verification;
+        }
         $q = trim((string) $request->query('q', ''));
         if ($q !== '') {
             $like = '%'.mb_strtolower($q).'%';
-            $clauses[] = '(lower(sp.full_name) LIKE ? OR lower(sp.membership_number) LIKE ? OR lower(u.email) LIKE ?)';
-            array_push($bindings, $like, $like, $like);
+            $clauses[] = "(lower(sp.full_name) LIKE ? OR lower(sp.first_name || ' ' || sp.last_name) LIKE ? OR lower(sp.membership_number) LIKE ? OR lower(u.email) LIKE ? OR lower(u.name) LIKE ?)";
+            array_push($bindings, $like, $like, $like, $like, $like);
         }
         $where = $clauses === [] ? '' : ' WHERE '.implode(' AND ', $clauses);
         $orderBy = Api::resolveOrderBy($request, [
@@ -60,6 +65,17 @@ class ShareholdersController extends Controller
         }
 
         return Api::ok('Shareholders retrieved.', $profiles, $meta);
+    }
+
+    public function show(string $id): JsonResponse
+    {
+        $profile = Sql::one('SELECT sp.*, u.email, u.name AS user_name FROM shareholder_profiles sp JOIN users u ON u.id = sp.user_id WHERE sp.id = ?', [$id]);
+        if ($profile === null) {
+            return Api::fail('Shareholder not found.', 404);
+        }
+
+        return Api::ok('Shareholder profile retrieved.', [...$profile, ...$this->membershipDetails($id)])
+            ->header('Cache-Control', 'private, no-store');
     }
 
     public function patchStatus(Request $request, string $id): JsonResponse
@@ -233,7 +249,7 @@ class ShareholdersController extends Controller
                 fclose($stream);
             }
         }, $document['file_name'], [
-            'Content-Type' => 'application/octet-stream',
+            'Content-Type' => VerificationDocuments::contentType($document['file_path']),
             'Cache-Control' => 'private, no-store',
             'X-Content-Type-Options' => 'nosniff',
         ]);
@@ -388,7 +404,7 @@ class ShareholdersController extends Controller
 
     public function submitCapitalPayment(): JsonResponse
     {
-        return Api::fail('Your cooperative manager records share capital payments.', 403);
+        return Api::fail('Your cooperative loan processor records share capital payments.', 403);
     }
 
     public function recordCapitalPayment(Request $request, string $id): JsonResponse

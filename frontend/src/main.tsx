@@ -14,7 +14,7 @@ if (desktop) {
   }).catch(() => {
     root.render(<main className="mx-auto max-w-lg p-8" role="alert">
       <h1 className="text-xl font-semibold">Could not open the register’s local database</h1>
-      <p className="mt-2">Close and reopen Agrivit Cashier. Contact the manager if the problem continues.</p>
+      <p className="mt-2">Close and reopen Agrivit Cashier. Contact your administrator if the problem continues.</p>
     </main>);
   });
 } else {

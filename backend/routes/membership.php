@@ -10,6 +10,7 @@ Route::middleware('argivit.auth')->group(function () {
         Route::post('shareholders/register', 'register');
         Route::get('shareholders/me', 'me');
         Route::patch('shareholders/me', 'update');
+        Route::get('shareholders/{id}', 'show')->middleware('argivit.role:admin,manager');
         Route::post('shareholder-documents', 'submitDocument');
         Route::get('shareholders/{id}/documents', 'documents');
         Route::get('shareholders/{id}/loans', 'accountLoans')->middleware('argivit.role:admin,manager,shareholder');

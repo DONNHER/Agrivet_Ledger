@@ -31,6 +31,11 @@ final class VerificationDocuments
         return preg_match('/\Averification\/[0-9a-f-]{36}\.(pdf|jpg|png)\z/', $key) === 1;
     }
 
+    public static function contentType(string $key): string
+    {
+        return array_search(pathinfo($key, PATHINFO_EXTENSION), self::EXTENSIONS, true) ?: 'application/octet-stream';
+    }
+
     public static function originalName(UploadedFile $file, string $key): string
     {
         $original = basename(str_replace('\\', '/', $file->getClientOriginalName()));

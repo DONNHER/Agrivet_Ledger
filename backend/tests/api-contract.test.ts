@@ -306,10 +306,30 @@ test('verification files require supported attachments and can only be downloade
   assert.equal(doc?.has_file, true);
   assert.equal(doc?.file_path, `/api/v1/documents/${storedBody.data.id}/download`);
 
+  const me = await api<{ documents: Array<{ id: string }> }>('/shareholders/me', { token: owner });
+  assert.equal(me.status, 200);
+  assert.ok(me.json.data.documents.some((entry) => entry.id === storedBody.data.id));
+
+  const directory = await api<Array<{ id: string; verification_status: string }>>(
+    '/shareholders?q=mAtEo%20cRuZ&verification_status=approved&page=1&per_page=1', { token: manager },
+  );
+  assert.equal(directory.status, 200);
+  assert.deepEqual(directory.json.data.map(({ id, verification_status }) => [id, verification_status]), [['sh-1', 'approved']]);
+  assert.equal((directory.json.meta as { total: number }).total, 1);
+  const noMatch = await api('/shareholders?q=ARG-SH-0001&verification_status=rejected&page=1&per_page=1', { token: manager });
+  assert.equal(noMatch.status, 200);
+  assert.deepEqual(noMatch.json.data, []);
+
+  const record = await api<{ documents: Array<{ id: string }> }>('/shareholders/sh-1', { token: manager });
+  assert.equal(record.status, 200);
+  assert.ok(record.json.data.documents.some((entry) => entry.id === storedBody.data.id));
+  assert.equal((await api('/shareholders/sh-1', { token: otherMember })).status, 403);
+
   for (const token of [owner, manager]) {
     const response = await fetch(`${baseUrl}${doc!.file_path}`, { headers: { Authorization: `Bearer ${token}` } });
     assert.equal(response.status, 200);
     assert.match(response.headers.get('content-disposition') || '', /^attachment;/);
+    assert.match(response.headers.get('content-type') || '', /^application\/pdf/);
     assert.match(response.headers.get('cache-control') || '', /no-store/);
     assert.equal(await response.text(), pdf);
   }

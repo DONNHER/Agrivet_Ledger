@@ -158,7 +158,7 @@ export function MemberLoansOverview({ evaluation, loans, applications, section, 
             </span>
           </div>
           {evaluation.eligible ? (
-            <button type="button" onClick={onApply} className="mt-5 inline-flex min-h-11 items-center justify-center gap-2 self-start rounded-xl bg-white px-4 py-2.5 text-sm font-bold text-[#14532D] hover:bg-emerald-50">
+            <button type="button" data-loan-guide="apply" onClick={onApply} className="mt-5 inline-flex min-h-11 items-center justify-center gap-2 self-start rounded-xl bg-white px-4 py-2.5 text-sm font-bold text-[#14532D] hover:bg-emerald-50">
               Apply for a loan <ArrowRight aria-hidden="true" className="h-4 w-4" />
             </button>
           ) : (
@@ -178,7 +178,7 @@ export function MemberLoansOverview({ evaluation, loans, applications, section, 
           </dl>
         </section>
 
-        <section aria-labelledby="member-next-payment" className={`${CARD} flex flex-col p-5 sm:p-6`}>
+        <section data-loan-guide="next-payment" aria-labelledby="member-next-payment" className={`${CARD} flex flex-col p-5 sm:p-6`}>
           <div className="flex items-start justify-between gap-3">
             <div>
               <h2 id="member-next-payment" className="text-sm font-semibold text-slate-600">{nextPayment?.installment.status === 'overdue' ? 'Overdue payment' : 'Next payment'}</h2>
@@ -206,7 +206,7 @@ export function MemberLoansOverview({ evaluation, loans, applications, section, 
 
       <div role="group" aria-label="Loan views" className="grid grid-cols-3 gap-1 rounded-xl border border-[#E2E8E4] bg-[#EDF3EF] p-1">
         {SECTIONS.map(({ id, label, icon: Icon }) => (
-          <button key={id} type="button" aria-pressed={section === id} aria-controls="member-loans-panel" onClick={() => {
+          <button key={id} type="button" data-loan-guide={id === 'applications' ? 'applications' : undefined} aria-pressed={section === id} aria-controls="member-loans-panel" onClick={() => {
             onSectionChange(id);
             setExpandedId(null);
           }} className={`flex min-h-11 items-center justify-center gap-2 rounded-lg px-1.5 text-xs font-semibold sm:px-3 sm:text-sm ${section === id ? 'bg-white text-[#14532D] shadow-sm' : 'text-slate-600 hover:bg-white/60'}`}>

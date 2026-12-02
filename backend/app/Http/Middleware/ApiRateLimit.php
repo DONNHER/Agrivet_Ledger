@@ -62,7 +62,7 @@ final class ApiRateLimit
     public static function telemetry(): array
     {
         $scopes = ['global' => 'All API routes per IP', 'auth' => 'Login, registration, email verification & identity sync', 'public' => 'Health & unauthenticated reads',
-            'standard' => 'Cashier & shareholder APIs', 'admin' => 'Admin & manager operations'];
+            'standard' => 'Cashier & shareholder APIs', 'admin' => 'Admin & loan processor operations'];
         $globalLimit = self::globalLimit();
         $tiers = [];
         foreach ($scopes as $tier => $scope) {

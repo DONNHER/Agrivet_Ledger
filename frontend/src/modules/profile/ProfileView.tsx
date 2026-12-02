@@ -7,6 +7,7 @@ import { useAppStore } from '../../stores/app-store';
 import type { AuthSession } from '../../types/domain';
 import { StatusLabel } from '../../components/ui/StateViews';
 import { membershipQuery } from '../shareholders/membershipQuery';
+import { SubmittedDocuments } from '../shareholders/SubmittedDocuments';
 import { SessionDevices } from '../auth/SessionDevices';
 
 export function ProfileView() {
@@ -153,6 +154,10 @@ export function ProfileView() {
               </dd>
             </div>
           </dl>
+          <div className="space-y-2 border-t border-[#E2E8E4] pt-4">
+            <h4 className="font-display text-sm font-semibold text-slate-900">Submitted documents</h4>
+            <SubmittedDocuments documents={shData.documents} />
+          </div>
         </section>
       ) : null}
 

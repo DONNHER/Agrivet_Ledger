@@ -53,7 +53,7 @@ class LoansController extends Controller
                 ORDER BY l.created_at DESC
                 SQL));
 
-            return Api::ok('Manager loan portfolio retrieved.', [
+            return Api::ok('Loan portfolio retrieved.', [
                 'mode' => 'manager',
                 'applications' => $applications,
                 'loans' => $loans,
@@ -166,7 +166,7 @@ class LoansController extends Controller
             ]);
             Api::audit($actor, 'loan_application.submitted', 'loan_application', $id, ['amount' => $amount, 'interest_rate' => $rate]);
 
-            return Api::ok('Loan application submitted for manager review.', ['id' => $id, 'interest_rate' => $rate], null, 201);
+            return Api::ok('Loan application submitted for review by a loan processor.', ['id' => $id, 'interest_rate' => $rate], null, 201);
         }, 3);
     }
 
@@ -336,7 +336,7 @@ class LoansController extends Controller
     public function payment(Request $request, string $id): JsonResponse
     {
         if ($request->attributes->has('argivit.impersonator')) {
-            return Api::fail('A manager must sign in directly to record repayments.', 403);
+            return Api::fail('A loan processor must sign in directly to record repayments.', 403);
         }
         $actor = Api::actor($request);
         $validation = Validator::make($request->all(), [

@@ -229,7 +229,7 @@ const FILIPINO = {
   'The register could not save the sale. The cart is still open.': 'Hindi na-save ng kaha ang benta. Bukas pa rin ang cart.',
   'Server unavailable. Reconnect to finish this non-cash transaction.': 'Hindi maabot ang server. Kumonekta muli para matapos ang transaksyong hindi cash.',
   'There isn’t enough stock in the saved catalog for {product}.': 'Kulang ang stock ng {product} sa naka-save na katalogo.',
-  '{count} offline sale(s) need manager review in Settings → Offline Sync & Conflicts.': 'Kailangang suriin ng tagapamahala ang {count} bentang offline sa Mga Setting → Offline Sync at Mga Salungatan.',
+  '{count} offline sale(s) need admin review in Settings → Offline Sync & Conflicts.': 'Kailangang suriin ng admin ang {count} bentang offline sa Mga Setting → Offline Sync at Mga Salungatan.',
   '{count} offline sale(s) synced.': 'Na-sync na ang {count} bentang offline.',
   'Sales reached the server, but the register could not update its queue.': 'Nakarating ang mga benta sa server, pero hindi na-update ang pila sa kaha.',
   'Sign in again to sync saved sales.': 'Mag-sign in muli para ma-sync ang mga naka-save na benta.',

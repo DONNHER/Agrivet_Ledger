@@ -4,6 +4,7 @@ import {
   BarChart3,
   ChevronDown,
   ChevronRight,
+  CircleHelp,
   ClipboardList,
   Landmark,
   LayoutDashboard,
@@ -34,6 +35,7 @@ import { AdminAiChatbot } from './AdminAiChatbot';
 import { AdminReturnApprovalPopup } from './AdminReturnApprovalPopup';
 import { NotificationBell } from './NotificationBell';
 import { DataPrivacyDialog } from '../ui/DataPrivacyDialog';
+import { MemberLoanGuide, type LoanGuideWorkspace } from '../../modules/loans/MemberLoanGuide';
 
 interface SubNavItem {
   id: string;
@@ -158,6 +160,7 @@ export function AppShell({
   const [expandedGroups, setExpandedGroups] = useState<Partial<Record<WorkspaceId, boolean>>>({});
   const [sidebarMode, setSidebarMode] = useState<'shop' | 'loan'>('shop');
   const [privacyDialogOpen, setPrivacyDialogOpen] = useState(false);
+  const [loanGuide, setLoanGuide] = useState<{ userId: string; origin: LoanGuideWorkspace } | null>(null);
   const sidebarContainerRef = useRef<HTMLDivElement>(null);
 
   useEffect(() => {
@@ -204,6 +207,7 @@ export function AppShell({
     (!offlineMode || user.role !== 'cashier' || item.id === 'pos')
   );
   const isLoanWorkspace = activeWorkspace === 'loans' || activeWorkspace === 'shareholders';
+  const showLoanHelp = user.role === 'shareholder' && isLoanWorkspace;
   const effectiveSidebarMode: 'shop' | 'loan' =
     isLoanWorkspace
       ? 'loan'
@@ -269,6 +273,22 @@ export function AppShell({
     setMiniMenuId(null);
     setMobileOpen(false);
     setActiveWorkspace(loanAccess ? 'loans' : 'shareholders');
+  }
+
+  function startGuideAfterAgreement() {
+    const key = 'argivit-member-loan-guide-v1:' + user.id;
+    try {
+      if (localStorage.getItem(key)) return;
+      localStorage.setItem(key, 'seen');
+    } catch {
+      // Help remains available even when the browser cannot save guide history.
+    }
+    setLoanGuide({ userId: user.id, origin: loanAccess ? 'loans' : 'shareholders' });
+  }
+
+  function closeLoanGuide() {
+    if (loanGuide?.origin) setActiveWorkspace(loanGuide.origin === 'loans' && !loanAccess ? 'shareholders' : loanGuide.origin);
+    setLoanGuide(null);
   }
 
   function handleSidebarModeChange(nextMode: 'shop' | 'loan') {
@@ -966,6 +986,18 @@ export function AppShell({
 
           <div className="flex shrink-0 items-center gap-2 sm:gap-3">
             {session && <NotificationBell key={session.user.id} session={session} offline={offlineMode} activeWorkspace={activeWorkspace} />}
+            {showLoanHelp && (
+              <button type="button" aria-label="Help with loans" title="Loan guide"
+                onClick={() => {
+                  setMiniMenuId(null);
+                  setMobileOpen(false);
+                  setLoanGuide({ userId: user.id, origin: activeWorkspace === 'loans' ? 'loans' : 'shareholders' });
+                }}
+                className="inline-flex h-10 items-center justify-center gap-1.5 rounded-lg px-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-50 focus-visible:outline-emerald-700">
+                <CircleHelp aria-hidden="true" className="h-5 w-5" />
+                <span className="hidden sm:inline">Help</span>
+              </button>
+            )}
             <label className="flex items-center">
               <span className="sr-only">{t('Language')}</span>
               <select
@@ -1000,6 +1032,7 @@ export function AppShell({
         </header>
 
         <main
+          id="argivit-workspace"
           className={`mx-auto w-full max-w-[1600px] flex-1 ${
             isPosRegisterViewportLocked
               ? 'p-3 sm:p-4 lg:flex lg:min-h-0 lg:flex-col lg:overflow-hidden'
@@ -1021,8 +1054,17 @@ export function AppShell({
         onAgree={() => {
           setPrivacyDialogOpen(false);
           proceedToLoanMode();
+          startGuideAfterAgreement();
         }}
       />
+      {showLoanHelp && loanGuide?.userId === user.id && (
+        <MemberLoanGuide
+          workspace={activeWorkspace === 'loans' ? 'loans' : 'shareholders'}
+          loanAccess={loanAccess}
+          onNavigate={setActiveWorkspace}
+          onClose={closeLoanGuide}
+        />
+      )}
     </div>
   );
 }

@@ -95,7 +95,7 @@ export function usePosSync() {
       );
       if (conflicts.length) {
         toast.warning(
-          t('{count} offline sale(s) need manager review in Settings → Offline Sync & Conflicts.', {
+          t('{count} offline sale(s) need admin review in Settings → Offline Sync & Conflicts.', {
             count: conflicts.length,
           })
         );

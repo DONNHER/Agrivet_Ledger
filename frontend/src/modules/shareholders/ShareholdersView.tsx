@@ -1,9 +1,9 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { ArrowLeft, Check, Download, FileCheck2, ShieldCheck, Upload, Wallet, X } from 'lucide-react';
+import { ArrowLeft, Check, FileCheck2, Search, ShieldCheck, Upload, Wallet, X } from 'lucide-react';
 import { apiRequest, ApiError } from '../../lib/api';
 import { formatDateTime, formatPHP } from '../../lib/productAssets';
-import { downloadVerificationDocument, uploadVerificationDocument } from '../../lib/verificationDocuments';
+import { uploadVerificationDocument } from '../../lib/verificationDocuments';
 import { useAppStore } from '../../stores/app-store';
 import { toast } from '../../stores/toast-store';
 import type {
@@ -12,25 +12,21 @@ import type {
   ShareCapitalPayment,
   ShareholderDocument,
   ShareholderProfile,
+  VerificationStatus,
 } from '../../types/domain';
 import { ConfirmDialog, type ConfirmDetailRow } from '../../components/ui/ConfirmDialog';
 import { PaginationBar, type PaginationMeta } from '../../components/ui/PaginationBar';
 import { EmptyState, ErrorState, LoadingSkeleton, StatusLabel } from '../../components/ui/StateViews';
 import { membershipQuery } from './membershipQuery';
 import { ShareholderAccountActivity, ShareholderLoanRecords } from './ShareholderAccountRecords';
+import { documentLabel, isLandPaper, LAND_PAPERS, SubmittedDocuments } from './SubmittedDocuments';
 
-const LAND_PAPERS: Record<LandPaperType, string> = {
-  original_land_paper: 'Original land paper',
-  notarized_land_paper: 'Notarized land paper',
+const VERIFICATION_LABELS: Record<VerificationStatus, string> = {
+  incomplete: 'Incomplete',
+  pending_review: 'Pending review',
+  approved: 'Approved',
+  rejected: 'Rejected',
 };
-
-function isLandPaper(type: ShareholderDocument['document_type']): type is LandPaperType {
-  return type === 'original_land_paper' || type === 'notarized_land_paper';
-}
-
-function documentLabel(type: ShareholderDocument['document_type']) {
-  return isLandPaper(type) ? LAND_PAPERS[type] : type.replaceAll('_', ' ');
-}
 
 type PendingShareholderTx =
   | { kind: 'verify_membership'; shId: string; memberName: string; membershipNumber: string }
@@ -75,13 +71,47 @@ export function ShareholdersView() {
 
   const [dirPage, setDirPage] = useState(1);
   const [dirPerPage, setDirPerPage] = useState(10);
+  const [searchInput, setSearchInput] = useState('');
+  const [verificationFilter, setVerificationFilter] = useState('');
+  const [search, setSearch] = useState('');
+
+  useEffect(() => {
+    const timer = window.setTimeout(() => {
+      setSearch(searchInput.trim());
+      setDirPage(1);
+    }, 220);
+    return () => window.clearTimeout(timer);
+  }, [searchInput]);
 
   const directoryQuery = useQuery({
-    queryKey: ['shareholders-directory', dirPage, dirPerPage],
-    enabled: isStaff,
+    queryKey: ['shareholders-directory', user?.id, dirPage, dirPerPage, search, verificationFilter],
+    enabled: isStaff && !selectedShId,
     placeholderData: keepPreviousData,
-    queryFn: async () =>
-      apiRequest<DirectoryShareholder[]>(`/shareholders?page=${dirPage}&per_page=${dirPerPage}`),
+    queryFn: ({ signal }) => {
+      const params = new URLSearchParams({ page: String(dirPage), per_page: String(dirPerPage) });
+      if (search) params.set('q', search);
+      if (verificationFilter) params.set('verification_status', verificationFilter);
+      return apiRequest<DirectoryShareholder[]>('/shareholders?' + params, { signal });
+    },
+  });
+  const memberQuery = useQuery({
+    queryKey: ['shareholders-directory', 'member', user?.id, selectedShId],
+    enabled: isStaff && Boolean(selectedShId),
+    queryFn: async ({ signal }) => (
+      await apiRequest<DirectoryShareholder>('/shareholders/' + encodeURIComponent(selectedShId!), { signal })
+    ).data,
+  });
+
+  const focusSearch = workspaceFocus?.workspace === 'shareholders'
+    ? (workspaceFocus.memberQuery || workspaceFocus.query || '').trim()
+    : '';
+  const focusQuery = useQuery({
+    queryKey: ['shareholders-directory', 'focus', user?.id, focusSearch],
+    enabled: isStaff && Boolean(focusSearch),
+    queryFn: async ({ signal }) => {
+      const params = new URLSearchParams({ q: focusSearch, page: '1', per_page: '10' });
+      return (await apiRequest<DirectoryShareholder[]>('/shareholders?' + params, { signal })).data;
+    },
   });
 
   useEffect(() => {
@@ -90,23 +120,25 @@ export function ShareholdersView() {
 
   useEffect(() => {
     if (!isStaff || workspaceFocus?.workspace !== 'shareholders') return;
-    const list = directoryQuery.data?.data;
-    if (!list) return;
-    const q = (workspaceFocus.memberQuery || workspaceFocus.query || '').trim().toLowerCase();
-    if (q) {
-      const match = list.find((m) => {
-        const fullName = `${m.first_name} ${m.last_name}`.toLowerCase();
-        return (
-          m.membership_number.toLowerCase().includes(q) ||
-          fullName.includes(q) ||
-          (m.user_name || '').toLowerCase().includes(q) ||
-          (m.email || '').toLowerCase().includes(q)
-        );
-      });
-      if (match) setSelectedShId(match.id);
+    if (focusSearch && !focusQuery.data && !focusQuery.isError) return;
+    const q = focusSearch.toLowerCase();
+    const results = focusQuery.data ?? [];
+    const match = results.find((member) => [
+      member.membership_number, member.email, `${member.first_name} ${member.last_name}`,
+    ].some((value) => value.toLowerCase() === q)) ?? (results.length === 1 ? results[0] : undefined);
+    if (match) {
+      setPayAmount('');
+      setPayMethod('cash');
+      setPayRef('');
+      setSelectedShId(match.id);
+    } else if (focusSearch) {
+      setSelectedShId(null);
+      setSearchInput(focusSearch);
+      setVerificationFilter('');
+      setDirPage(1);
     }
     clearWorkspaceFocus();
-  }, [isStaff, workspaceFocus, directoryQuery.data, clearWorkspaceFocus]);
+  }, [isStaff, workspaceFocus, focusSearch, focusQuery.data, focusQuery.isError, clearWorkspaceFocus]);
 
   const uploadDocMutation = useMutation({
     mutationFn: ({ documentType, file }: Extract<PendingShareholderTx, { kind: 'upload_doc' }>) =>
@@ -122,29 +154,6 @@ export function ShareholdersView() {
       setFeedback({ tone: 'red', text: err instanceof ApiError ? err.errors?.file?.[0] || err.message : 'Upload failed.' });
     },
   });
-
-  const downloadDocMutation = useMutation({
-    mutationFn: downloadVerificationDocument,
-    onError: (error) => {
-      setFeedback({ tone: 'red', text: error instanceof ApiError ? error.message : 'Could not download this document.' });
-    },
-  });
-
-  function downloadButton(doc: ShareholderDocument) {
-    if (!doc.has_file) return null;
-
-    return (
-      <button
-        type="button"
-        aria-label={`Download ${doc.file_name}`}
-        onClick={() => downloadDocMutation.mutate(doc)}
-        disabled={downloadDocMutation.isPending}
-        className="rounded border border-[#CBD5E1] p-1.5 text-[#334155] hover:bg-[#F1F5F9] disabled:opacity-50"
-      >
-        <Download className="h-3.5 w-3.5" />
-      </button>
-    );
-  }
 
   const recordCapitalMutation = useMutation({
     mutationFn: async (entry: Extract<PendingShareholderTx, { kind: 'record_capital' }>) =>
@@ -287,7 +296,7 @@ export function ShareholdersView() {
   } else if (pendingTx?.kind === 'upload_doc') {
     confirmConfig = {
       title: 'Confirm Document Submission',
-      description: 'Submit this verification document to cooperative management for review.',
+      description: 'Submit this land paper to a loan processor for review.',
       details: [
         { label: 'Document Type', value: documentLabel(pendingTx.documentType) },
         { label: 'Filename', value: pendingTx.file.name },
@@ -324,19 +333,11 @@ export function ShareholdersView() {
     verifyCapitalPayMutation.isPending;
 
   if (isStaff) {
-    if (directoryQuery.isLoading) return <LoadingSkeleton rows={5} />;
-    if (directoryQuery.isError) {
-      return (
-        <ErrorState
-          message={(directoryQuery.error as Error).message}
-          onRetry={() => directoryQuery.refetch()}
-        />
-      );
-    }
+    if (!selectedShId && directoryQuery.isLoading) return <LoadingSkeleton rows={5} />;
 
     const list = directoryQuery.data?.data || [];
     const dirMeta = (directoryQuery.data?.meta as PaginationMeta | undefined) || {};
-    const activeMember = list.find((m) => m.id === selectedShId);
+    const activeMember = memberQuery.data;
     const memberApproved = activeMember?.verification_status === 'approved';
     const landPaperApproved = activeMember?.documents.some((doc) => isLandPaper(doc.document_type) && doc.has_file && doc.review_status === 'approved');
 
@@ -364,10 +365,33 @@ export function ShareholdersView() {
               Select a member to review land papers, approve membership, or record share capital.
             </p>
           </div>
-          {list.length === 0 ? (
+          <div className="flex flex-wrap items-end gap-3 border-b border-[#E2E8E4] px-5 py-3">
+            <label className="min-w-48 flex-1 space-y-1 text-xs font-medium text-slate-700">
+              <span>Search shareholders</span>
+              <span className="relative block">
+                <Search aria-hidden="true" className="pointer-events-none absolute left-3 top-1/2 h-4 w-4 -translate-y-1/2 text-slate-500" />
+                <input type="search" value={searchInput} onChange={(event) => setSearchInput(event.target.value)}
+                  placeholder="Name, membership ID, or email"
+                  className="w-full rounded-lg border border-slate-300 bg-white py-2 pl-9 pr-3 text-sm" />
+              </span>
+            </label>
+            <label className="space-y-1 text-xs font-medium text-slate-700">
+              <span className="block">Verification status</span>
+              <select value={verificationFilter} onChange={(event) => {
+                setVerificationFilter(event.target.value);
+                setDirPage(1);
+              }} className="rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm">
+                <option value="">All statuses</option>
+                {Object.entries(VERIFICATION_LABELS).map(([status, label]) => <option key={status} value={status}>{label}</option>)}
+              </select>
+            </label>
+          </div>
+          {directoryQuery.isError ? (
+            <ErrorState message={directoryQuery.error.message} onRetry={() => directoryQuery.refetch()} />
+          ) : list.length === 0 ? (
             <EmptyState
-              title="No shareholders registered"
-              description="Shareholder profiles will appear here for verification."
+              title={search || verificationFilter ? 'No matching shareholders' : 'No shareholders registered'}
+              description={search || verificationFilter ? 'Try a different search or verification status.' : 'Shareholder profiles will appear here for verification.'}
             />
           ) : (
             <div className="overflow-x-auto">
@@ -401,7 +425,7 @@ export function ShareholdersView() {
                       <td className="px-5 py-3">
                         <StatusLabel
                           tone={member.verification_status === 'approved' ? 'green' : member.verification_status === 'rejected' ? 'red' : 'amber'}
-                          label={member.verification_status.replace('_', ' ')}
+                          label={VERIFICATION_LABELS[member.verification_status]}
                         />
                       </td>
                       <td className="px-5 py-3 text-right tabular-nums">{formatPHP(member.capital_account?.paid_amount ?? 0)}</td>
@@ -439,7 +463,9 @@ export function ShareholdersView() {
           <ArrowLeft aria-hidden="true" className="h-4 w-4" />
           Back to Shareholders
         </button>
-        {!activeMember ? (
+        {memberQuery.isLoading ? <LoadingSkeleton rows={4} /> : memberQuery.isError ? (
+          <ErrorState message={memberQuery.error.message} onRetry={() => memberQuery.refetch()} />
+        ) : !activeMember ? (
           <EmptyState
             title="Shareholder record unavailable"
             description="Return to the list to select a shareholder."
@@ -492,74 +518,47 @@ export function ShareholdersView() {
               <h4 className="font-display text-sm font-semibold text-[#0F172A]">
                 Submitted documents
               </h4>
-              {activeMember.documents.length === 0 ? (
-                <p className="text-xs text-[#64748B]">No documents uploaded yet.</p>
-              ) : (
-                <div className="divide-y divide-[#E2E8E4]">
-                  {activeMember.documents.map((doc) => (
-                    <div
-                      key={doc.id}
-                      className="flex flex-wrap items-center justify-between gap-3 py-3"
-                    >
-                      <div>
-                        <div className="text-sm font-medium text-[#0F172A] capitalize">
-                          {documentLabel(doc.document_type)}
-                        </div>
-                        <div className="font-mono text-xs text-[#64748B]">{doc.file_name}</div>
-                      </div>
-                      <div className="flex items-center gap-2">
-                        {downloadButton(doc)}
-                        <StatusLabel
-                          tone={
-                            doc.review_status === 'approved'
-                              ? 'green'
-                              : doc.review_status === 'rejected'
-                              ? 'red'
-                              : 'amber'
-                          }
-                          label={doc.review_status}
-                        />
-                        {doc.review_status === 'pending' && (doc.has_file || !isLandPaper(doc.document_type)) ? (
-                          <>
-                            <button
-                              type="button"
-                              aria-label={`Approve ${doc.file_name}`}
-                              onClick={() =>
-                                setPendingTx({
-                                  kind: 'review_doc',
-                                  docId: doc.id,
-                                  docType: doc.document_type,
-                                  fileName: doc.file_name,
-                                  decision: 'approved',
-                                })
-                              }
-                              className="rounded border border-emerald-300 bg-emerald-50 p-1.5 text-[#15803D] hover:bg-emerald-100"
-                            >
-                              <Check className="h-3.5 w-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              aria-label={`Reject ${doc.file_name}`}
-                              onClick={() =>
-                                setPendingTx({
-                                  kind: 'review_doc',
-                                  docId: doc.id,
-                                  docType: doc.document_type,
-                                  fileName: doc.file_name,
-                                  decision: 'rejected',
-                                })
-                              }
-                              className="rounded border border-red-300 bg-red-50 p-1.5 text-[#DC2626] hover:bg-red-100"
-                            >
-                              <X className="h-3.5 w-3.5" />
-                            </button>
-                          </>
-                        ) : null}
-                      </div>
-                    </div>
-                  ))}
-                </div>
-              )}
+              <SubmittedDocuments
+                documents={activeMember.documents}
+                renderActions={(doc) =>
+                  doc.review_status === 'pending' && (doc.has_file || !isLandPaper(doc.document_type)) ? (
+                    <>
+                      <button
+                        type="button"
+                        aria-label={`Approve ${doc.file_name}`}
+                        onClick={() =>
+                          setPendingTx({
+                            kind: 'review_doc',
+                            docId: doc.id,
+                            docType: doc.document_type,
+                            fileName: doc.file_name,
+                            decision: 'approved',
+                          })
+                        }
+                        className="rounded border border-emerald-300 bg-emerald-50 p-1.5 text-[#15803D] hover:bg-emerald-100"
+                      >
+                        <Check className="h-3.5 w-3.5" />
+                      </button>
+                      <button
+                        type="button"
+                        aria-label={`Reject ${doc.file_name}`}
+                        onClick={() =>
+                          setPendingTx({
+                            kind: 'review_doc',
+                            docId: doc.id,
+                            docType: doc.document_type,
+                            fileName: doc.file_name,
+                            decision: 'rejected',
+                          })
+                        }
+                        className="rounded border border-red-300 bg-red-50 p-1.5 text-[#DC2626] hover:bg-red-100"
+                      >
+                        <X className="h-3.5 w-3.5" />
+                      </button>
+                    </>
+                  ) : null
+                }
+              />
             </div>
 
             {/* Fixed Initial Share Capital Ledger */}
@@ -750,7 +749,7 @@ export function ShareholdersView() {
           </div>
         </div>
 
-        <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
+        <div data-loan-guide="membership-approval" className="rounded-xl border border-[#E2E8E4] bg-white p-5">
           <h2 className="text-sm font-semibold text-slate-900">2. Membership approval</h2>
           <p className="mt-1 font-mono text-xs text-slate-600">{profile.membership_number}</p>
           <div className="mt-2">
@@ -758,7 +757,7 @@ export function ShareholdersView() {
           </div>
         </div>
 
-        <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
+        <div data-loan-guide="share-capital" className="rounded-xl border border-[#E2E8E4] bg-white p-5">
           <h2 className="text-sm font-semibold text-slate-900">3. Verified share capital</h2>
           <p className="mt-1.5 text-lg font-bold tabular-nums text-[#15803D]">{formatPHP(verifiedCapital)}</p>
           <p className="mt-1 text-xs text-slate-600">Required for Loans {formatPHP(required_share_capital)}</p>
@@ -770,15 +769,15 @@ export function ShareholdersView() {
         <div className="rounded-xl border border-[#E2E8E4] bg-white p-5 space-y-4">
           <div className="flex items-center gap-2">
             <FileCheck2 className="h-4 w-4 text-[#15803D]" />
-            <h3 className="font-display text-base font-semibold text-[#0F172A]">
-              Land paper for verification
+            <h3 data-loan-guide="land-paper-details" className="font-display text-base font-semibold text-[#0F172A]">
+              Verification documents
             </h3>
           </div>
 
           {!approved && !acceptedPaper && (
             <>
               <p className="text-sm text-slate-600">Upload a clear photo or scan of the original or notarized land paper.</p>
-              <form onSubmit={handleDocSubmit} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
+              <form data-loan-guide="land-paper" onSubmit={handleDocSubmit} className="grid grid-cols-1 gap-3 sm:grid-cols-3">
                 <select aria-label="Document type" value={docType} onChange={(e) => setDocType(e.target.value as LandPaperType)}
                   className="min-w-0 rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-xs">
                   {Object.entries(LAND_PAPERS).map(([type, label]) => <option key={type} value={type}>{label}</option>)}
@@ -796,32 +795,7 @@ export function ShareholdersView() {
             </>
           )}
 
-          <div className="divide-y divide-[#E2E8E4]">
-            {documents.map((doc) => (
-              <div key={doc.id} className="flex items-center justify-between py-2.5 text-xs">
-                <div>
-                  <div className="font-medium text-[#0F172A] capitalize">
-                    {documentLabel(doc.document_type)}
-                  </div>
-                  <div className="font-mono text-[#64748B]">{doc.file_name}</div>
-                  {doc.reviewer_remarks && <p className="mt-1 text-slate-600">{doc.reviewer_remarks}</p>}
-                </div>
-                <div className="flex items-center gap-2">
-                  {downloadButton(doc)}
-                  <StatusLabel
-                    tone={
-                      doc.review_status === 'approved'
-                        ? 'green'
-                        : doc.review_status === 'rejected'
-                        ? 'red'
-                        : 'amber'
-                    }
-                    label={doc.review_status}
-                  />
-                </div>
-              </div>
-            ))}
-          </div>
+          <SubmittedDocuments documents={documents} />
         </div>
 
         {/* Share capital ledger */}
