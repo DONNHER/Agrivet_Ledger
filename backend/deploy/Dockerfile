@@ -7,6 +7,9 @@ RUN apt-get update \
 COPY --from=composer:2 /usr/bin/composer /usr/local/bin/composer
 WORKDIR /srv/argivet
 COPY backend/composer.json backend/composer.lock ./
+RUN --mount=type=cache,id=argivet-composer,target=/tmp/argivet-composer-cache,sharing=locked \
+    COMPOSER_CACHE_DIR=/tmp/argivet-composer-cache composer install \
+    --no-dev --no-interaction --prefer-dist --no-autoloader --no-progress
 COPY backend/artisan ./
 COPY backend/app app
 COPY backend/bootstrap bootstrap
@@ -16,7 +19,7 @@ COPY backend/public public
 COPY backend/routes routes
 COPY docs/api/openapi.yaml docs/api/openapi.yaml
 RUN mkdir -p storage/framework/cache/data storage/framework/sessions storage/framework/views storage/logs storage/app/private bootstrap/cache \
-    && composer install --no-dev --no-interaction --prefer-dist --optimize-autoloader \
+    && composer dump-autoload --no-dev --no-interaction --optimize \
     && chown -R www-data:www-data storage bootstrap/cache \
     && sed -i 's@DocumentRoot /var/www/html@DocumentRoot /srv/argivet/public@' /etc/apache2/sites-available/000-default.conf \
     && printf '%s\n' '<Directory /srv/argivet/public>' 'Require all granted' 'CGIPassAuth On' 'FallbackResource /index.php' 'Options -Indexes' '</Directory>' > /etc/apache2/conf-enabled/argivet.conf \
