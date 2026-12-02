@@ -405,6 +405,15 @@ test('products GET/PATCH, indexed search, and auditable inventory adjustments', 
   const balancesPath = '/inventory/balances?page=1&per_page=8';
   assert.equal((await api(balancesPath, { token: mgrToken })).status, 403);
   const cashier = await cashierSignIn();
+  const enrollment = await api<{ token: string; user: { role: string } }>('/pos/enroll', {
+    method: 'POST',
+    token: cashier.token,
+    body: { password: 'Argivit2026!' },
+  });
+  assert.equal(enrollment.status, 200);
+  assert.equal(enrollment.json.data.user.role, 'cashier');
+  assert.match(enrollment.json.data.token, /^pos-sync-[0-9a-f]{64}$/);
+  assert.equal((await api('/pos/sync/catalog', { token: enrollment.json.data.token })).status, 200);
   const balPage1 = await api<Array<{ id: string }>>(balancesPath, { token: cashier.token });
   assert.equal(balPage1.status, 200);
   assert.equal(balPage1.json.data.length, 8);
@@ -457,6 +466,14 @@ test('products GET/PATCH, indexed search, and auditable inventory adjustments', 
     body: { ...productInput, sku: 'TEST-PICKUP-BARCODE', barcode: 'ARG-ORD-1234' },
   });
   assert.equal(reserved.status, 422);
+
+  // Keep the barcode fixture out of the active catalog used by the shop tests.
+  const archiveFixture = await api(`/products/${newProduct.json.data.id}`, {
+    method: 'PATCH',
+    token: mgrToken,
+    body: { status: 'inactive' },
+  });
+  assert.equal(archiveFixture.status, 200);
 });
 
 test('shop assistance uses scoped live inventory and safely handles model failures', async () => {

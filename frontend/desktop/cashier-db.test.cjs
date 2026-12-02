@@ -133,4 +133,8 @@ test('an enrolled cashier can sign in locally after the register is reopened', a
   assert.throws(() => reopened.signIn(user.email, 'wrong password'), /Invalid local cashier credentials/);
   assert.deepEqual(reopened.signIn(user.email, password), user);
   assert.equal(network.mock.callCount(), 1);
+
+  network.mock.mockImplementationOnce(async () => new Response('Route not found', { status: 404 }));
+  await assert.rejects(reopened.enroll('test-lan-session', password), /configured server does not support cashier enrollment/i);
+  assert.deepEqual(reopened.signIn(user.email, password), user);
 });

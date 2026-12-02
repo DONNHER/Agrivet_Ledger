@@ -91,6 +91,7 @@ const FILIPINO = {
   'pending sync': 'naghihintay ng sync',
   'Connect once to download the product catalog before taking offline sales.': 'Kumonekta muna para ma-download ang katalogo bago magbenta nang offline.',
   Dismiss: 'Isara',
+  'Quantity for {product}': 'Dami ng {product}',
   'Wired 1D Barcode Scanner': 'Wired na 1D Barcode Scanner',
   'Scan 1D product barcode (e.g. 480001001001) or pickup token (ARG-ORD-...) to auto-add to cart': 'I-scan ang barcode ng produkto (hal. 480001001001) o pickup code (ARG-ORD-...).',
   'USB HID Wedge: Armed': 'Handa ang USB scanner',

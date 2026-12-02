@@ -2,7 +2,6 @@ import { useCallback, useEffect, useRef, useState, type FormEvent, type Keyboard
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   CheckCircle2,
-  Minus,
   Plus,
   Receipt,
   RefreshCw,
@@ -40,6 +39,7 @@ import { ThermalReceiptModal } from '../../components/pos/ThermalReceipt80mm';
 import { PosSalesReturnsLedger } from './PosSalesReturnsLedger';
 import { ConfirmDialog, type ConfirmDetailRow } from '../../components/ui/ConfirmDialog';
 import { PaginationBar, type PaginationMeta } from '../../components/ui/PaginationBar';
+import { QuantityStepper } from '../../components/ui/QuantityStepper';
 import { EmptyState, ErrorState, LoadingSkeleton } from '../../components/ui/StateViews';
 
 const HARDWARE_STORAGE_KEY = 'argivit-pos-hardware-v1';
@@ -1260,27 +1260,14 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
                           </div>
 
                           <div className="flex items-center justify-between pl-6">
-                            <div className="inline-flex items-center rounded-lg border border-[#CBD5E1]">
-                              <button
-                                type="button"
-                                aria-label={t('Decrease quantity for {product}', { product: line.product_name })}
-                                onClick={() => updateQty(line.product_id, line.unit_id, line.quantity - 1)}
-                                className="px-2.5 py-1 text-[#334155] hover:bg-[#F7F9F8]"
-                              >
-                                <Minus className="h-3.5 w-3.5" />
-                              </button>
-                              <span className="px-3 font-mono text-xs font-semibold tabular-nums">
-                                {line.quantity}
-                              </span>
-                              <button
-                                type="button"
-                                aria-label={t('Increase quantity for {product}', { product: line.product_name })}
-                                onClick={() => updateQty(line.product_id, line.unit_id, line.quantity + 1)}
-                                className="px-2.5 py-1 text-[#334155] hover:bg-[#F7F9F8]"
-                              >
-                                <Plus className="h-3.5 w-3.5" />
-                              </button>
-                            </div>
+                            <QuantityStepper
+                              value={line.quantity}
+                              onChange={(quantity) => updateQty(line.product_id, line.unit_id, quantity)}
+                              label={t('Quantity for {product}', { product: line.product_name })}
+                              decreaseLabel={t('Decrease quantity for {product}', { product: line.product_name })}
+                              increaseLabel={t('Increase quantity for {product}', { product: line.product_name })}
+                              removeAtZero
+                            />
 
                             <div className="text-right">
                               <div className="font-mono text-sm font-semibold text-[#0F172A] tabular-nums">

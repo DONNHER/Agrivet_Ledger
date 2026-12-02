@@ -5,20 +5,20 @@ import {
   CheckCircle2,
   ChevronLeft,
   ChevronRight,
-  Minus,
-  Plus,
   Search,
   Sparkles,
   Trash2,
   X,
 } from 'lucide-react';
 import { apiRequest, ApiError } from '../../lib/api';
+import { convertToBaseUnit, roundQuantity } from '../../lib/domainRules';
 import { formatPHP, resolveProductImage } from '../../lib/productAssets';
 import { useAppStore } from '../../stores/app-store';
-import { useCartStore } from '../../stores/cart-store';
+import { useCartStore, type ShopCartLine } from '../../stores/cart-store';
 import type { Order, Product } from '../../types/domain';
 import { Code128BarcodeSvg } from '../../components/pos/Code128BarcodeSvg';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
+import { QuantityStepper } from '../../components/ui/QuantityStepper';
 import { EmptyState, ErrorState, LoadingSkeleton } from '../../components/ui/StateViews';
 
 interface ShopCatalogMeta {
@@ -41,6 +41,10 @@ interface ShopAssistance {
 const SHOP_PAGE_SIZE = 8;
 type CatalogSort = 'name' | 'newest' | 'oldest' | 'price_asc' | 'price_desc';
 const SELECT_STYLE = 'w-full min-w-0 rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-sm text-[#334155] focus:border-[#15803D] focus:outline-none focus:ring-2 focus:ring-[#15803D]/20';
+
+function bagLineKey(item: ShopCartLine) {
+  return `${item.product_id}:${item.unit_id}`;
+}
 
 export function OnlineShopView() {
   const queryClient = useQueryClient();
@@ -76,6 +80,8 @@ export function OnlineShopView() {
   const [dialogAdded, setDialogAdded] = useState(false);
   const [confirmedOrder, setConfirmedOrder] = useState<Order | null>(null);
   const [confirmPreOrderOpen, setConfirmPreOrderOpen] = useState(false);
+  const [selectedBagKeys, setSelectedBagKeys] = useState<string[]>([]);
+  const [confirmBagRemoval, setConfirmBagRemoval] = useState<'selected' | 'all' | null>(null);
   const [checkoutError, setCheckoutError] = useState<string | null>(null);
 
   useEffect(() => {
@@ -120,14 +126,28 @@ export function OnlineShopView() {
     window.scrollTo({ top: 0, behavior: 'smooth' });
   }
 
+  function remainingStock(product: Product) {
+    const inBag = cartItems.reduce((sum, item) => item.product_id === product.id
+      ? sum + convertToBaseUnit(item.quantity, item.conversion_factor)
+      : sum, 0);
+    return Math.max(0, roundQuantity(product.stock_base - inBag));
+  }
+
   function openProductDialog(product: Product) {
     const defaultUnit =
       product.units.find((u) => u.is_default) || product.units[0];
-    const availableUnit = product.units.find((unit) => unit.conversion_factor <= product.stock_base);
+    const stock = remainingStock(product);
+    const availableUnit = product.units.find((unit) => unit.conversion_factor <= stock);
     setDetailProduct(product);
-    setDialogUnitId(defaultUnit && defaultUnit.conversion_factor <= product.stock_base ? defaultUnit.id : availableUnit?.id || defaultUnit?.id || '');
+    setDialogUnitId(defaultUnit && defaultUnit.conversion_factor <= stock ? defaultUnit.id : availableUnit?.id || defaultUnit?.id || '');
     setDialogQty(1);
     setDialogAdded(false);
+  }
+
+  function removeBagLine(item: ShopCartLine) {
+    removeItem(item.product_id, item.unit_id);
+    setSelectedBagKeys((keys) => keys.filter((key) => key !== bagLineKey(item)));
+    setCheckoutError(null);
   }
 
   const productsQuery = useQuery({
@@ -192,6 +212,7 @@ export function OnlineShopView() {
     },
     onSuccess: (order) => {
       clearCart();
+      setSelectedBagKeys([]);
       setConfirmPreOrderOpen(false);
       setCartOpen(false);
       setCheckoutError(null);
@@ -220,6 +241,8 @@ export function OnlineShopView() {
   const startIdx = totalAvailableCount === 0 ? 0 : (page - 1) * SHOP_PAGE_SIZE + 1;
   const endIdx = (page - 1) * SHOP_PAGE_SIZE + filtered.length;
   const totalCartQty = cartItems.reduce((sum, i) => sum + i.quantity, 0);
+  const selectedBagItems = cartItems.filter((item) => selectedBagKeys.includes(bagLineKey(item)));
+  const bagRemovalItems = confirmBagRemoval === 'all' ? cartItems : selectedBagItems;
 
   return (
     <div className="space-y-6">
@@ -396,20 +419,8 @@ export function OnlineShopView() {
                     </div>
                     <button
                       type="button"
-                      disabled={!defaultUnit || product.stock_base < (defaultUnit?.conversion_factor ?? 0)}
-                      onClick={() => {
-                        if (!defaultUnit) return;
-                        addItem({
-                          product_id: product.id,
-                          product_name: product.name,
-                          sku: product.sku,
-                          image_url: product.image_url,
-                          unit_id: defaultUnit.id,
-                          unit_name: defaultUnit.unit_name,
-                          conversion_factor: defaultUnit.conversion_factor,
-                          unit_price: defaultUnit.selling_price,
-                        });
-                      }}
+                      disabled={!product.units.some((unit) => unit.conversion_factor <= product.stock_base)}
+                      onClick={() => openProductDialog(product)}
                       className="rounded-lg bg-[#15803D] px-3 py-1.5 text-xs font-medium text-white hover:bg-[#166534] disabled:opacity-40 whitespace-nowrap"
                     >
                       Add to Bag
@@ -479,9 +490,8 @@ export function OnlineShopView() {
             detailProduct.units.find((u) => u.id === dialogUnitId) ||
             detailProduct.units.find((u) => u.is_default) ||
             detailProduct.units[0];
-          const maxQty = activeUnit
-            ? Math.max(0, Math.floor(detailProduct.stock_base / activeUnit.conversion_factor))
-            : 0;
+          const availableStock = remainingStock(detailProduct);
+          const maxQty = activeUnit ? Math.floor(availableStock / activeUnit.conversion_factor) : 0;
           const canAdd = Boolean(activeUnit) && maxQty >= dialogQty && dialogQty >= 1;
 
           return (
@@ -494,7 +504,7 @@ export function OnlineShopView() {
                 role="dialog"
                 aria-modal="true"
                 aria-labelledby="product-dialog-title"
-                className="relative z-10 w-full max-w-lg overflow-hidden rounded-xl border border-[#E2E8E4] bg-white shadow-xl"
+                className="relative z-10 max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto rounded-xl border border-[#E2E8E4] bg-white shadow-xl"
               >
                 <button
                   type="button"
@@ -532,22 +542,31 @@ export function OnlineShopView() {
                   </div>
 
                   <div className="space-y-3 border-t border-[#E2E8E4] pt-4">
-                    <div className="flex flex-wrap items-center gap-2">
+                    <p className="text-xs text-[#475569]">
+                      Available to add: {availableStock.toLocaleString('en-PH')} {detailProduct.base_unit}
+                    </p>
+                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
                       {detailProduct.units.map((u) => (
                         <button
                           key={u.id}
                           type="button"
+                          aria-pressed={activeUnit?.id === u.id}
                           onClick={() => {
                             setDialogUnitId(u.id);
+                            setDialogQty(1);
                             setDialogAdded(false);
                           }}
-                          className={`rounded-md border px-3 py-1.5 text-xs font-medium transition-colors whitespace-nowrap ${
+                          className={`rounded-md border px-3 py-2 text-left text-xs font-medium transition-colors ${
                             activeUnit?.id === u.id
                               ? 'border-[#15803D] bg-[#F0FDF4] text-[#15803D]'
                               : 'border-[#E2E8E4] bg-white text-[#475569] hover:bg-[#F7F9F8]'
                           }`}
                         >
-                          {u.unit_name}
+                          <span className="block font-semibold">{u.unit_name}</span>
+                          <span className="block">{formatPHP(u.selling_price)}</span>
+                          <span className="block text-slate-600">
+                            {Math.floor(availableStock / u.conversion_factor).toLocaleString('en-PH')} available
+                          </span>
                         </button>
                       ))}
                     </div>
@@ -555,41 +574,25 @@ export function OnlineShopView() {
                     <div className="flex flex-wrap items-center justify-between gap-3">
                       <div>
                         <div className="font-mono text-xl font-bold text-[#0F172A] tabular-nums">
-                          {activeUnit ? formatPHP(activeUnit.selling_price) : '—'}
+                          {activeUnit ? formatPHP(dialogQty * activeUnit.selling_price) : '—'}
                         </div>
                         <div className="font-mono text-xs text-[#64748B] tabular-nums">
-                          Available: {detailProduct.stock_base.toLocaleString()}{' '}
-                          {detailProduct.base_unit}
+                          Line total
                         </div>
                       </div>
 
-                      <div className="inline-flex items-center rounded-lg border border-[#CBD5E1]">
-                        <button
-                          type="button"
-                          aria-label="Decrease quantity"
-                          onClick={() => {
-                            setDialogQty((q) => Math.max(1, q - 1));
-                            setDialogAdded(false);
-                          }}
-                          className="px-2.5 py-1.5 text-[#334155] hover:bg-[#F7F9F8]"
-                        >
-                          <Minus className="h-3.5 w-3.5" />
-                        </button>
-                        <span className="px-3 font-mono text-xs font-semibold tabular-nums">
-                          {dialogQty}
-                        </span>
-                        <button
-                          type="button"
-                          aria-label="Increase quantity"
-                          onClick={() => {
-                            setDialogQty((q) => (maxQty > 0 ? Math.min(maxQty, q + 1) : q + 1));
-                            setDialogAdded(false);
-                          }}
-                          className="px-2.5 py-1.5 text-[#334155] hover:bg-[#F7F9F8]"
-                        >
-                          <Plus className="h-3.5 w-3.5" />
-                        </button>
-                      </div>
+                      <QuantityStepper
+                        key={activeUnit?.id}
+                        value={dialogQty}
+                        max={maxQty}
+                        label="Quantity to add"
+                        decreaseLabel="Decrease quantity"
+                        increaseLabel="Increase quantity"
+                        onChange={(quantity) => {
+                          setDialogQty(quantity);
+                          setDialogAdded(false);
+                        }}
+                      />
                     </div>
 
                     <div className="flex items-center gap-3 pt-1">
@@ -637,22 +640,35 @@ export function OnlineShopView() {
       {cartOpen ? (
         <div className="fixed inset-0 z-50 flex justify-end">
           <div className="fixed inset-0 bg-slate-900/40" onClick={() => setCartOpen(false)} />
-          <div className="relative z-10 flex h-full w-full max-w-md flex-col justify-between bg-white shadow-xl">
+          <div role="dialog" aria-modal="true" aria-labelledby="pre-order-bag-title"
+            className="relative z-10 flex h-full w-full max-w-md flex-col justify-between bg-white shadow-xl">
             <div className="flex items-center justify-between border-b border-[#E2E8E4] px-5 py-4">
-              <h2 className="font-display text-base font-semibold text-[#0F172A]">
+              <h2 id="pre-order-bag-title" className="font-display text-base font-semibold text-[#0F172A]">
                 Pre-Order Bag ({totalCartQty})
               </h2>
-              <button
-                type="button"
-                aria-label="Close bag"
-                onClick={() => setCartOpen(false)}
-                className="rounded-lg p-1.5 text-[#64748B] hover:bg-[#F7F9F8]"
-              >
-                <X className="h-5 w-5" />
-              </button>
+              <div className="flex items-center gap-2">
+                {cartItems.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => setConfirmBagRemoval(selectedBagItems.length > 0 ? 'selected' : 'all')}
+                    className="inline-flex items-center gap-1 rounded-md border border-red-200 bg-red-50 px-2 py-1 text-xs font-medium text-red-700 hover:bg-red-100"
+                  >
+                    <Trash2 className="h-3.5 w-3.5" />
+                    {selectedBagItems.length > 0 ? `Remove selected (${selectedBagItems.length})` : 'Clear bag'}
+                  </button>
+                )}
+                <button
+                  type="button"
+                  aria-label="Close bag"
+                  onClick={() => setCartOpen(false)}
+                  className="rounded-lg p-1.5 text-[#64748B] hover:bg-[#F7F9F8]"
+                >
+                  <X className="h-5 w-5" />
+                </button>
+              </div>
             </div>
 
-            <div className="flex-1 overflow-y-auto p-5 space-y-4">
+            <div className="min-h-0 flex-1 overflow-y-auto p-5 space-y-4">
               {checkoutError ? (
                 <div className="rounded-lg border border-red-200 bg-red-50 px-3 py-2.5 text-xs text-[#991B1B]">
                   {checkoutError}
@@ -666,50 +682,57 @@ export function OnlineShopView() {
                 />
               ) : (
                 <div className="divide-y divide-[#E2E8E4]">
-                  {cartItems.map((item) => (
-                    <div key={`${item.product_id}-${item.unit_id}`} className="py-3 space-y-2">
-                      <div className="flex items-start justify-between gap-2">
-                        <div>
-                          <div className="text-sm font-medium text-[#0F172A]">{item.product_name}</div>
-                          <div className="font-mono text-xs text-[#64748B]">
-                            {item.unit_name} · {formatPHP(item.unit_price)}
+                  {cartItems.map((item) => {
+                    const key = bagLineKey(item);
+                    const selected = selectedBagKeys.includes(key);
+                    return (
+                      <div key={key} className={`space-y-2 py-3 ${selected ? '-mx-2 bg-red-50/40 px-2' : ''}`}>
+                        <div className="flex items-start justify-between gap-2">
+                          <input
+                            type="checkbox"
+                            checked={selected}
+                            aria-label={`Select ${item.product_name}, ${item.unit_name}`}
+                            onChange={() => setSelectedBagKeys((keys) =>
+                              keys.includes(key) ? keys.filter((value) => value !== key) : [...keys, key])}
+                            className="mt-0.5 h-4 w-4 shrink-0 cursor-pointer accent-red-600"
+                          />
+                          <div className="min-w-0 flex-1">
+                            <div className="text-sm font-medium text-[#0F172A]">{item.product_name}</div>
+                            <div className="font-mono text-xs text-[#64748B]">
+                              {item.unit_name} · {formatPHP(item.unit_price)}
+                            </div>
                           </div>
-                        </div>
-                        <button
-                          type="button"
-                          aria-label={`Remove ${item.product_name}`}
-                          onClick={() => removeItem(item.product_id, item.unit_id)}
-                          className="text-[#64748B] hover:text-[#DC2626]"
-                        >
-                          <Trash2 className="h-4 w-4" />
-                        </button>
-                      </div>
-                      <div className="flex items-center justify-between">
-                        <div className="inline-flex items-center rounded-lg border border-[#CBD5E1]">
                           <button
                             type="button"
-                            onClick={() => updateQty(item.product_id, item.unit_id, item.quantity - 1)}
-                            className="px-2.5 py-1 hover:bg-[#F7F9F8]"
+                            aria-label={`Remove ${item.product_name}`}
+                            onClick={() => removeBagLine(item)}
+                            className="text-[#64748B] hover:text-[#DC2626]"
                           >
-                            <Minus className="h-3.5 w-3.5" />
+                            <Trash2 className="h-4 w-4" />
                           </button>
-                          <span className="px-3 font-mono text-xs font-semibold tabular-nums">
-                            {item.quantity}
+                        </div>
+                        <div className="flex flex-wrap items-center justify-between gap-2 pl-6">
+                          <QuantityStepper
+                            value={item.quantity}
+                            label={`Quantity for ${item.product_name}, ${item.unit_name}`}
+                            decreaseLabel={`Decrease quantity for ${item.product_name}`}
+                            increaseLabel={`Increase quantity for ${item.product_name}`}
+                            onChange={(quantity) => {
+                              if (quantity <= 0) removeBagLine(item);
+                              else {
+                                updateQty(item.product_id, item.unit_id, quantity);
+                                setCheckoutError(null);
+                              }
+                            }}
+                            removeAtZero
+                          />
+                          <span className="font-mono text-sm font-semibold tabular-nums">
+                            {formatPHP(item.quantity * item.unit_price)}
                           </span>
-                          <button
-                            type="button"
-                            onClick={() => updateQty(item.product_id, item.unit_id, item.quantity + 1)}
-                            className="px-2.5 py-1 hover:bg-[#F7F9F8]"
-                          >
-                            <Plus className="h-3.5 w-3.5" />
-                          </button>
                         </div>
-                        <span className="font-mono text-sm font-semibold tabular-nums">
-                          {formatPHP(item.quantity * item.unit_price)}
-                        </span>
                       </div>
-                    </div>
-                  ))}
+                    );
+                  })}
                 </div>
               )}
 
@@ -753,6 +776,26 @@ export function OnlineShopView() {
           </div>
         </div>
       ) : null}
+
+      <ConfirmDialog
+        open={confirmBagRemoval !== null}
+        title={confirmBagRemoval === 'all' ? 'Clear pre-order bag?' : 'Remove selected items?'}
+        description="These items will be removed from your bag."
+        details={[{ label: 'Lines to remove', value: String(bagRemovalItems.length) }]}
+        confirmLabel="Remove items"
+        tone="red"
+        onConfirm={() => {
+          if (confirmBagRemoval === 'all') {
+            clearCart();
+            setSelectedBagKeys([]);
+            setCheckoutError(null);
+          } else {
+            bagRemovalItems.forEach(removeBagLine);
+          }
+          setConfirmBagRemoval(null);
+        }}
+        onCancel={() => setConfirmBagRemoval(null)}
+      />
 
       <ConfirmDialog
         open={confirmPreOrderOpen}

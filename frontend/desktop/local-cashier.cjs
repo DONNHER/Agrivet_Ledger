@@ -11,6 +11,9 @@ function openLocalCashier(database, safeStorage) {
       redirect: 'error',
       signal: AbortSignal.timeout(12000),
     });
+    if (response.status === 404 && path === '/api/v1/pos/enroll') {
+      throw new Error('The configured server does not support cashier enrollment. Update the Kali backend, then check the LAN address under Register → Server connection.');
+    }
     const result = await response.json();
     if (!response.ok || result.success !== true) {
       if (response.status === 401 && token.startsWith('pos-sync-')) {

@@ -173,6 +173,9 @@ export function AuthScreen({
       try {
         const user = await desktop.localEnroll(result.token, enrollmentPassword.current);
         setSession({ user, token: '', local_cashier: true });
+      } catch (error) {
+        const message = error instanceof Error ? error.message : 'Cashier enrollment failed.';
+        throw new Error(message.replace(/^Error invoking remote method ['"]cashier:local-enroll['"]:\s*(?:Error:\s*)?/, ''));
       } finally {
         enrollmentPassword.current = '';
       }
@@ -213,6 +216,7 @@ export function AuthScreen({
     setLoading(true);
     setErrorMsg(null);
     setFieldErrors({});
+    setTouchedErrors({});
     try {
       const desktop = getDesktopPosBridge();
       if (rememberCashier && desktop && !renew) {
@@ -460,7 +464,18 @@ export function AuthScreen({
                 aria-required="true"
                 aria-invalid={Boolean(touchedErrors.email || fieldErrors.email)}
                 value={email}
-                onChange={(e) => setEmail(e.target.value)}
+                onChange={(e) => {
+                  const value = e.target.value;
+                  setEmail(value);
+                  if (touchedErrors.email) validateField('email', value);
+                  if (fieldErrors.email) {
+                    setFieldErrors((previous) => {
+                      const next = { ...previous };
+                      delete next.email;
+                      return next;
+                    });
+                  }
+                }}
                 onBlur={(e) => validateField('email', e.target.value)}
                 placeholder="name@argivitstore.com"
                 className="mt-1 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-sm focus:border-[#15803D] focus:outline-none focus:ring-2 focus:ring-[#15803D]/20"
