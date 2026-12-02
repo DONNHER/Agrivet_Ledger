@@ -8,6 +8,7 @@ import { usePosStore } from '../../stores/pos-store';
 import type { Order } from '../../types/domain';
 import { Code128BarcodeSvg } from '../../components/pos/Code128BarcodeSvg';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
+import { RecordDetailDialog } from '../../components/ui/RecordDetailDialog';
 import { PaginationBar, type PaginationMeta } from '../../components/ui/PaginationBar';
 import { EmptyState, ErrorState, LoadingSkeleton, StatusLabel } from '../../components/ui/StateViews';
 
@@ -21,6 +22,7 @@ export function OrdersView() {
 
   const isStaff = session?.user.role !== 'shareholder';
   const [confirmCancelOrder, setConfirmCancelOrder] = useState<Order | null>(null);
+  const [barcodeOrder, setBarcodeOrder] = useState<Order | null>(null);
   const [page, setPage] = useState(1);
   const [perPage, setPerPage] = useState(10);
 
@@ -147,11 +149,14 @@ export function OrdersView() {
               </div>
 
               {!isStaff && order.status === 'confirmed' && (
-                <div className="w-full max-w-sm rounded-lg border border-emerald-200 bg-white px-3 py-2 text-center">
-                  <p className="text-xs font-medium text-emerald-800">Cashier pickup barcode</p>
-                  <Code128BarcodeSvg value={order.token_code} className="mx-auto h-16 w-full" />
-                  <p className="font-mono text-xs font-semibold text-slate-900">{order.token_code}</p>
-                </div>
+                <button
+                  type="button"
+                  onClick={() => setBarcodeOrder(order)}
+                  className="inline-flex items-center gap-1.5 rounded-lg border border-emerald-200 bg-white px-3 py-2 text-xs font-medium text-emerald-800 hover:bg-emerald-50"
+                >
+                  <ScanBarcode className="h-3.5 w-3.5" />
+                  View barcode
+                </button>
               )}
 
               <div className="divide-y divide-[#E2E8E4] border-t border-[#E2E8E4] pt-2 text-xs">
@@ -231,6 +236,35 @@ export function OrdersView() {
         isPending={cancelMutation.isPending}
         onConfirm={() => confirmCancelOrder && cancelMutation.mutate(confirmCancelOrder.id)}
         onCancel={() => setConfirmCancelOrder(null)}
+      />
+      <RecordDetailDialog
+        detail={
+          barcodeOrder
+            ? {
+                title: 'Cashier pickup barcode',
+                subtitle: barcodeOrder.order_number,
+                fields: [
+                  {
+                    label: 'Barcode',
+                    value: (
+                      <div className="text-center">
+                        <Code128BarcodeSvg
+                          value={barcodeOrder.token_code}
+                          height={64}
+                          className="mx-auto h-24 w-full max-w-[420px]"
+                        />
+                        <p className="mt-2 font-mono text-sm font-semibold text-[#0F172A]">
+                          {barcodeOrder.token_code}
+                        </p>
+                      </div>
+                    ),
+                    fullWidth: true,
+                  },
+                ],
+              }
+            : null
+        }
+        onClose={() => setBarcodeOrder(null)}
       />
     </div>
   );
