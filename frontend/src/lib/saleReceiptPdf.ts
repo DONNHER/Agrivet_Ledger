@@ -1,4 +1,4 @@
-import { jsPDF } from 'jspdf';
+import { createPesoPdf, PDF_FONT } from './pesoPdf';
 import type { Sale } from '../types/domain';
 import {
   RECEIPT_FOOTER,
@@ -19,7 +19,7 @@ interface ReceiptBlock {
 }
 
 export function createSaleReceiptPdf(sale: Sale, cashierName?: string) {
-  const doc = new jsPDF({ unit: 'mm', format: [RECEIPT_WIDTH_MM, 120], orientation: 'portrait' });
+  const doc = createPesoPdf({ unit: 'mm', format: [RECEIPT_WIDTH_MM, 120], orientation: 'portrait' });
   doc.setProperties({ title: `Receipt ${sale.sale_number}` });
   const { facts, items, payment, total } = saleReceiptDetails(sale, cashierName);
   const blocks: ReceiptBlock[] = [];
@@ -29,7 +29,7 @@ export function createSaleReceiptPdf(sale: Sale, cashierName?: string) {
     options: { size?: number; bold?: boolean; centered?: boolean; right?: string } = {},
   ) {
     const { size = 9, bold = false, centered = false, right } = options;
-    const setFont = () => doc.setFont('helvetica', bold ? 'bold' : 'normal').setFontSize(size);
+    const setFont = () => doc.setFont(PDF_FONT, bold ? 'bold' : 'normal').setFontSize(size);
     setFont();
     const rightWidth = right ? doc.getTextWidth(right) + 4 : 0;
     const lines: string[] = doc.splitTextToSize(value, TEXT_WIDTH - rightWidth);

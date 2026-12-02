@@ -155,7 +155,7 @@ test('auth synchronize, session revocation on logout, RBAC, and impersonation wo
 
   const extToken = syncRes.json.data.token;
 
-  // Shareholder blocked from admin/manager endpoints
+  // Shareholder blocked from user-management endpoints
   const usersDenied = await api('/users', { token: extToken });
   assert.equal(usersDenied.status, 403);
 
@@ -246,6 +246,26 @@ test('shareholder registration, document review history, and ownership enforceme
   const doc3 = sh2Docs.json.data.find((d) => d.id === 'doc-3');
   assert.equal(doc3?.review_status, 'approved');
   assert.equal(doc3?.reviews[0]?.remarks, 'Clear ID scan verified.');
+});
+
+test('loan processors cannot access user-management endpoints', async () => {
+  const login = await api<{ token: string }>('/auth/login', {
+    method: 'POST',
+    body: { email: 'manager@argivitstore.com', password: 'Argivit2026!' },
+  });
+  assert.equal(login.status, 200);
+  const token = login.json.data.token;
+
+  assert.equal((await api('/users', { token })).status, 403);
+  assert.equal((await api('/users/usr-cashier/role', {
+    method: 'PATCH',
+    token,
+    body: { role: 'manager' },
+  })).status, 403);
+  assert.equal((await api('/admin/users/usr-cashier/password-reset', {
+    method: 'POST',
+    token,
+  })).status, 403);
 });
 
 test('verification files require supported attachments and can only be downloaded by the owner or reviewers', async () => {

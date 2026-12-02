@@ -836,7 +836,7 @@ export function DashboardView() {
           <div className="mb-4 flex items-center justify-between">
             <div>
               <h2 className="font-display text-base font-semibold text-[#0F172A]">
-                Loan Portfolio Breakdown by Status (PHP)
+                Loan Portfolio Breakdown by Status (₱)
               </h2>
               <p className="text-xs text-[#64748B]">
                 Total cooperative loan principal grouped by underwriting and repayment status
@@ -876,7 +876,7 @@ export function DashboardView() {
           <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
             <div className="mb-4">
               <h2 className="font-display text-base font-semibold text-[#0F172A]">
-                Stock Value by Category (PHP)
+                Stock Value by Category (₱)
               </h2>
               <p className="text-xs text-[#64748B]">
                 Warehouse cost valuation calculated from base-unit kilogram balances
@@ -901,7 +901,7 @@ export function DashboardView() {
           <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
             <div className="mb-4">
               <h2 className="font-display text-base font-semibold text-[#0F172A]">
-                Sales Revenue by Category (PHP)
+                Sales Revenue by Category (₱)
               </h2>
               <p className="text-xs text-[#64748B]">
                 Aggregated from POS sales, fulfilled pre-orders, and offline sync batches

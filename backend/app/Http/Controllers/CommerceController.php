@@ -561,7 +561,7 @@ final class CommerceController
                 'return-approval-'.$approvalId,
                 'warning',
                 "Admin verification needed: Return {$sale['sale_number']}",
-                "{$actor['name']} requested approval to refund PHP {$formatted} (+{$totalBaseRestored} base units) for {$sale['sale_number']}. Reason: {$reason}"
+                "{$actor['name']} requested approval to refund ₱{$formatted} (+{$totalBaseRestored} base units) for {$sale['sale_number']}. Reason: {$reason}"
             );
 
             Api::audit($actor, 'pos.return_approval_requested', 'return_approval', $approvalId, [
@@ -893,7 +893,7 @@ final class CommerceController
             ]);
             $formatted = number_format($total, 2, '.', '');
 
-            return Api::ok("Return processed (verified by {$approvedByName}). Refunded PHP {$formatted} and restored {$totalBaseRestored} base units.", [
+            return Api::ok("Return processed (verified by {$approvedByName}). Refunded ₱{$formatted} and restored {$totalBaseRestored} base units.", [
                 'id' => $returnId,
                 'sale_id' => $sale['id'],
                 'sale_number' => $sale['sale_number'],

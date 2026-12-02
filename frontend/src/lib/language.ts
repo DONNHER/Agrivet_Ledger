@@ -31,6 +31,7 @@ const FILIPINO = {
   Shareholder: 'Miyembro',
   Loans: 'Mga Pautang',
   'Loan Management': 'Pamamahala ng Pautang',
+  'Loans Management': 'Pamamahala ng mga Pautang',
   'Interest Rates': 'Mga Rate ng Interes',
   'Loan List': 'Listahan ng Pautang',
   'Loan Applications': 'Mga Aplikasyon sa Pautang',

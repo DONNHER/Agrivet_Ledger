@@ -15,7 +15,6 @@ import {
   ShoppingBag,
   ShoppingCart,
   User as UserIcon,
-  UserCog,
   Users,
   Wifi,
   WifiOff,
@@ -95,7 +94,10 @@ const NAV_ITEMS: NavItem[] = [
   { id: 'shareholders', label: 'Shareholders', icon: Users },
   {
     id: 'loans', label: 'Loan Management', icon: Landmark,
-    subItems: [{ id: 'interest', label: 'Interest Rates', roles: ['admin', 'manager'] }],
+    subItems: [
+      { id: 'list', label: 'Loans Management', roles: ['admin', 'manager'] },
+      { id: 'interest', label: 'Interest Rates', roles: ['admin', 'manager'] },
+    ],
   },
   { id: 'reports', label: 'Reports', icon: BarChart3 },
   {
@@ -116,16 +118,6 @@ const NAV_ITEMS: NavItem[] = [
 function getVisibleSubItems(item: NavItem, role: UserRole): SubNavItem[] {
   if (!item.subItems) return [];
   return item.subItems.filter((sub) => !sub.roles || sub.roles.includes(role));
-}
-
-function getNavLabel(item: NavItem, role: UserRole): MessageKey {
-  if (item.id === 'settings' && role === 'manager') return 'User Management';
-  return item.label;
-}
-
-function getNavIcon(item: NavItem, role: UserRole): typeof LayoutDashboard {
-  if (item.id === 'settings' && role === 'manager') return UserCog;
-  return item.icon;
 }
 
 export function AppShell({
@@ -452,8 +444,8 @@ export function AppShell({
 
         <nav className="space-y-1 px-3 py-2" aria-label={t('Workspace navigation')}>
           {allowedItems.map((item) => {
-            const Icon = getNavIcon(item, user.role);
-            const itemLabel = getNavLabel(item, user.role);
+            const Icon = item.icon;
+            const itemLabel = item.label;
             const active = activeWorkspace === item.id;
             const subItems = getVisibleSubItems(item, user.role);
             const hasSub = subItems.length > 0;
@@ -678,8 +670,8 @@ export function AppShell({
           aria-label={t('Workspace icon rail')}
         >
           {allowedItems.map((item) => {
-            const Icon = getNavIcon(item, user.role);
-            const itemLabel = getNavLabel(item, user.role);
+            const Icon = item.icon;
+            const itemLabel = item.label;
             const active = activeWorkspace === item.id;
             const isMiniOpen = miniMenuId === item.id;
             const hasSub = getVisibleSubItems(item, user.role).length > 0;
@@ -966,7 +958,7 @@ export function AppShell({
                   : activeWorkspace === 'notification'
                   ? 'Notification'
                   : activeItem
-                  ? t(getNavLabel(activeItem, user.role))
+                  ? t(activeItem.label)
                   : t('Workspace')}
               </h1>
             </div>

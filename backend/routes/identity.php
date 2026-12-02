@@ -28,18 +28,18 @@ Route::controller(IdentityController::class)->group(function (): void {
 
         Route::middleware('argivit.role:admin,manager')->group(function (): void {
             Route::patch('/admin/settings', 'updateSettings');
-            Route::patch('/users/{id}/status', 'updateStatus');
-            Route::patch('/users/{id}/role', 'updateRole');
         });
 
         Route::middleware('argivit.role:admin')->group(function (): void {
+            Route::patch('/users/{id}/status', 'updateStatus');
+            Route::patch('/users/{id}/role', 'updateRole');
             Route::get('/admin/audit-logs', 'auditLog');
             Route::post('/admin/impersonation', 'startImpersonation');
         });
     });
 });
 
-Route::middleware(['argivit.auth', 'argivit.role:admin,manager'])->controller(UserManagementController::class)->group(function (): void {
+Route::middleware(['argivit.auth', 'argivit.role:admin'])->controller(UserManagementController::class)->group(function (): void {
     Route::get('/users', 'index');
     Route::post('/admin/users', 'store');
     Route::patch('/admin/users/{id}', 'update');
@@ -70,7 +70,7 @@ Route::controller(AccountSecurityController::class)->group(function (): void {
         Route::delete('/auth/sessions/{session}', 'revokeSession');
     });
 
-    Route::middleware(['argivit.auth', 'argivit.role:admin,manager'])->group(function (): void {
+    Route::middleware(['argivit.auth', 'argivit.role:admin'])->group(function (): void {
         Route::post('/admin/users/{id}/password-reset', 'adminReset');
         Route::post('/admin/users/{id}/force-logout', 'forceLogout');
         Route::get('/admin/users/{id}/sessions', 'userSessions');

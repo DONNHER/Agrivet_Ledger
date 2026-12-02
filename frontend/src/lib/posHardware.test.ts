@@ -96,22 +96,27 @@ test('findLocalBarcodeMatch resolves exact 1D barcode and SKU case-insensitively
 });
 
 test('formatReceiptColumns and format80mmReceiptLines stay strictly within 48 columns for 80mm thermal rolls', () => {
-  const row = formatReceiptColumns('Long Cooperative Fertilizer Product Name', 'PHP 1,250.00');
+  const row = formatReceiptColumns('Long Cooperative Fertilizer Product Name', '₱1,250.00');
   assert.equal(row.length, RECEIPT_COLS_80MM);
-  assert.ok(row.endsWith('PHP 1,250.00'));
+  assert.ok(row.endsWith('₱1,250.00'));
 
   const lines = format80mmReceiptLines(sampleSale);
   assert.ok(lines.some((l) => l.includes('SALE-2026-9901')));
-  assert.ok(lines.some((l) => l.includes('PHP 2,500.00')));
+  assert.ok(lines.some((l) => l.includes('₱2,500.00')));
   for (const line of lines) {
     assert.ok(line.length <= RECEIPT_COLS_80MM, `Line exceeded 48 cols: ${line}`);
   }
 });
 
 test('buildEscPosReceiptBytes outputs valid ESC/POS initialization, sale text, cash drawer kick, and auto-cut', () => {
+  const printed: Array<{ text: string; bold: boolean; columns: number }> = [];
+  const raster = [0x1d, 0x76, 0x30, 0, 1, 0, 1, 0, 0x80];
   const bytes = buildEscPosReceiptBytes(sampleSale, {
     autoCut: true,
     openCashDrawer: true,
+  }, (text, bold, columns) => {
+    printed.push({ text, bold, columns });
+    return new Uint8Array(raster);
   });
   // ESC @ init at start
   assert.equal(bytes[0], 0x1b);
@@ -121,7 +126,10 @@ test('buildEscPosReceiptBytes outputs valid ESC/POS initialization, sale text, c
     .map((b) => (b >= 32 && b <= 126 ? String.fromCharCode(b) : ' '))
     .join('');
   assert.ok(ascii.includes('SALE-2026-9901'));
-  assert.ok(ascii.includes('PHP 2,500.00'));
+  assert.equal(printed.length, sampleSale.items.length + 1);
+  assert.ok(printed.every((row) => row.columns === RECEIPT_COLS_80MM && row.text.includes('₱')));
+  assert.ok(printed.some((row) => row.bold && row.text.endsWith('₱2,500.00')));
+  assert.ok(Buffer.from(bytes).includes(Buffer.from(raster)));
 
   // Contains ESC p cash drawer command (0x1b 0x70 0x00 0x19 0xfa)
   const hasDrawerKick = bytes.some(

@@ -140,10 +140,11 @@ class LoansController extends Controller
                 return Api::fail($evaluation['reason'], 422, ['requested_amount' => [$evaluation['reason']]]);
             }
             if ($amount > $evaluation['available_credit']) {
+                $requested = number_format($amount, 2);
                 $limit = number_format($evaluation['available_credit'], 2);
 
                 return Api::fail('Requested amount exceeds available loan ceiling.', 422, [
-                    'requested_amount' => ["Requested PHP {$amount} exceeds available credit of PHP {$limit}."],
+                    'requested_amount' => ["Requested ₱{$requested} exceeds available credit of ₱{$limit}."],
                 ]);
             }
 

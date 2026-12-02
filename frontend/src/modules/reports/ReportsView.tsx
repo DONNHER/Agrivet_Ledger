@@ -814,7 +814,7 @@ function ReportWorkspace({
             <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
               <div className="mb-4 flex items-center justify-between gap-2">
                 <h3 className="font-display text-sm font-semibold text-[#0F172A]">
-                  Revenue Distribution by Category (PHP)
+                  Revenue Distribution by Category (₱)
                 </h3>
                 {canOpen('pos') ? (
                   <button
@@ -837,7 +837,7 @@ function ReportWorkspace({
                       formatter={(value) => formatPHP(Number(value || 0))}
                       contentStyle={{ borderRadius: 8, borderColor: '#E2E8E4', fontSize: 12 }}
                     />
-                    <Bar dataKey="revenue" name="Revenue (PHP)" fill="#166534" radius={[6, 6, 0, 0]} />
+                    <Bar dataKey="revenue" name="Revenue (₱)" fill="#166534" radius={[6, 6, 0, 0]} />
                   </BarChart>
                 </ResponsiveContainer>
               </div>
@@ -920,7 +920,7 @@ function ReportWorkspace({
             <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
               <div className="mb-4 flex items-center justify-between gap-2">
                 <h3 className="font-display text-sm font-semibold text-[#0F172A]">
-                  POS Revenue by Payment Method (PHP)
+                  POS Revenue by Payment Method (₱)
                 </h3>
                 {canOpen('pos') ? (
                   <button
@@ -950,7 +950,7 @@ function ReportWorkspace({
                         formatter={(value) => formatPHP(Number(value || 0))}
                         contentStyle={{ borderRadius: 8, borderColor: '#E2E8E4', fontSize: 12 }}
                       />
-                      <Bar dataKey="revenue" name="Revenue (PHP)" fill="#15803D" radius={[6, 6, 0, 0]}
+                      <Bar dataKey="revenue" name="Revenue (₱)" fill="#15803D" radius={[6, 6, 0, 0]}
                         onClick={(_, index) => setSegment(data.pos_report.by_payment_method[index]?.payment_method ?? '')} className="cursor-pointer" />
                     </BarChart>
                   </ResponsiveContainer>
@@ -1151,7 +1151,7 @@ function ReportWorkspace({
           <div className="rounded-xl border border-[#E2E8E4] bg-white p-5">
             <div className="mb-4 flex items-center justify-between gap-2">
               <h3 className="font-display text-sm font-semibold text-[#0F172A]">
-                Loan Principal by Status (PHP)
+                Loan Principal by Status (₱)
               </h3>
               {canOpen('loans') ? (
                 <button
@@ -1181,7 +1181,7 @@ function ReportWorkspace({
                       formatter={(value) => formatPHP(Number(value || 0))}
                       contentStyle={{ borderRadius: 8, borderColor: '#E2E8E4', fontSize: 12 }}
                     />
-                    <Bar dataKey="principal" name="Principal (PHP)" fill="#15803D" radius={[6, 6, 0, 0]}
+                    <Bar dataKey="principal" name="Principal (₱)" fill="#15803D" radius={[6, 6, 0, 0]}
                       onClick={(_, index) => setSegment(data.loans_report.by_status[index]?.status ?? '')} className="cursor-pointer" />
                   </BarChart>
                 </ResponsiveContainer>

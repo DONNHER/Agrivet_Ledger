@@ -43,7 +43,7 @@ final class AdminAiController
 
         Rules:
         1. Ground EVERY number, SKU, product name, stock level, sale figure, and loan metric strictly in the provided live JSON data. Never fabricate figures or items.
-        2. Format currency clearly in Philippine Pesos (PHP / ₱ with commas and 2 decimals).
+        2. Format currency clearly in Philippine pesos using ₱, with commas and 2 decimals.
         3. Respond in the Administrator's language (English or Filipino/Taglish) with clear structure, bullet points, and actionable insights.
         4. When the Administrator asks to generate, create, export, list, compare, summarize, or break down a report (such as low-stock/restock report, inventory valuation report, category breakdown, sales report, top products report, BIR financial/tax summary, or loan portfolio report):
            - Set `has_report` to `true`.
@@ -433,12 +433,12 @@ final class AdminAiController
                 $item['name'],
                 $item['category'],
                 $item['stock_base'].' '.$item['base_unit'],
-                'PHP '.number_format($item['stock_value_php'], 2),
+                '₱'.number_format($item['stock_value_php'], 2),
                 $item['stock_alert'],
             ], array_slice($alerts, 0, 50));
 
             $reply = "{$note}\n\n"
-                ."• Total active inventory fed: {$inv['total_skus']} SKUs (Total Cost Value: PHP ".number_format($inv['total_cost_valuation_php'], 2).")\n"
+                ."• Total active inventory fed: {$inv['total_skus']} SKUs (Total Cost Value: ₱".number_format($inv['total_cost_valuation_php'], 2).")\n"
                 ."• Low stock items: {$inv['low_stock_count']} | Out of stock: {$inv['out_of_stock_count']}";
 
             return Api::ok('Admin AI fallback report generated.', [
@@ -458,13 +458,13 @@ final class AdminAiController
             $cat['category'],
             (string) $cat['sku_count'],
             number_format($cat['total_stock_base'], 2),
-            'PHP '.number_format($cat['cost_value_php'], 2),
+            '₱'.number_format($cat['cost_value_php'], 2),
         ], $inv['by_category']);
 
         $reply = "{$note}\n\n"
             ."**Live Snapshot ({$snapshot['as_of']})**\n"
-            ."• Inventory: {$inv['total_skus']} SKUs worth PHP ".number_format($inv['total_cost_valuation_php'], 2)." ({$inv['low_stock_count']} low stock, {$inv['out_of_stock_count']} out of stock)\n"
-            ."• All-Time Net Sales: PHP ".number_format($sales['net_revenue_php'], 2)." across {$sales['total_records']} sales (Gross Profit: PHP ".number_format($sales['gross_profit_php'], 2).")";
+            ."• Inventory: {$inv['total_skus']} SKUs worth ₱".number_format($inv['total_cost_valuation_php'], 2)." ({$inv['low_stock_count']} low stock, {$inv['out_of_stock_count']} out of stock)\n"
+            ."• All-Time Net Sales: ₱".number_format($sales['net_revenue_php'], 2)." across {$sales['total_records']} sales (Gross Profit: ₱".number_format($sales['gross_profit_php'], 2).")";
 
         return Api::ok('Admin AI fallback summary generated.', [
             'reply' => $reply,

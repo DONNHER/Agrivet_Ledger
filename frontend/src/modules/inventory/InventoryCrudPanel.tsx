@@ -701,7 +701,7 @@ export function InventoryCrudPanel({
               </div>
               <div>
                 <label className="block text-xs font-medium text-[#334155]">
-                  Cost / {editing.base_unit} (PHP) <span className="text-[#DC2626]">*</span>
+                  Cost / {editing.base_unit} (₱) <span className="text-[#DC2626]">*</span>
                   {Number(editCost) !== editing.cost_price ? (
                     <span className="ml-2 rounded bg-amber-100 px-1.5 py-0.5 text-[10px] text-[#92400E]">Modified</span>
                   ) : null}

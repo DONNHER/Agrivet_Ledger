@@ -1,7 +1,7 @@
 import { formatInterestRate } from './productAssets';
 import * as XLSX from 'xlsx';
-import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { createPesoPdf, PDF_FONT, pesoTable } from './pesoPdf';
+import { formatPHP, pesoCell } from './currency';
 
 export interface BirAccountingData {
   taxpayer: {
@@ -188,8 +188,8 @@ export function taxClassLabel(code: string): string {
   }
 }
 
-function php(val: number): string {
-  return `PHP ${Number(val || 0).toLocaleString('en-PH', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+function pdfCurrency(amount: number): string {
+  return formatPHP(Number(amount || 0));
 }
 
 export function exportBirExcelWorkbook(data: BirAccountingData): string {
@@ -215,14 +215,14 @@ export function exportBirExcelWorkbook(data: BirAccountingData): string {
     ['Ending Sales Invoice #', data.pos_z_reading.ending_invoice],
     ['Total Transactions', data.pos_z_reading.total_transactions],
     ['Returned / Voided Transactions', data.pos_z_reading.returned_transactions],
-    ['Gross Sales (PHP)', data.pos_z_reading.gross_sales],
-    ['Less: Sales Returns (PHP)', data.pos_z_reading.sales_returns],
-    ['Net Sales (PHP)', data.pos_z_reading.net_sales],
-    ['VAT-Exempt Sales (PHP)', data.pos_z_reading.vat_exempt_sales],
-    ['VATable Sales (PHP)', data.pos_z_reading.vatable_sales],
-    ['12% Output VAT (PHP)', data.pos_z_reading.output_vat],
-    ['3% Percentage Tax (PHP)', data.pos_z_reading.percentage_tax],
-    ['Accumulated Grand Total Sales (PHP)', data.pos_z_reading.accumulated_grand_total],
+    ['Gross Sales (₱)', pesoCell(data.pos_z_reading.gross_sales)],
+    ['Less: Sales Returns (₱)', pesoCell(data.pos_z_reading.sales_returns)],
+    ['Net Sales (₱)', pesoCell(data.pos_z_reading.net_sales)],
+    ['VAT-Exempt Sales (₱)', pesoCell(data.pos_z_reading.vat_exempt_sales)],
+    ['VATable Sales (₱)', pesoCell(data.pos_z_reading.vatable_sales)],
+    ['12% Output VAT (₱)', pesoCell(data.pos_z_reading.output_vat)],
+    ['3% Percentage Tax (₱)', pesoCell(data.pos_z_reading.percentage_tax)],
+    ['Accumulated Grand Total Sales (₱)', pesoCell(data.pos_z_reading.accumulated_grand_total)],
   ]);
   XLSX.utils.book_append_sheet(wb, summarySheet, 'BIR Z-Reading');
 
@@ -234,14 +234,14 @@ export function exportBirExcelWorkbook(data: BirAccountingData): string {
     MemberClass: r.member_type,
     PaymentMethod: r.payment_method,
     Status: r.status,
-    GrossSalesPHP: r.gross_sales,
-    ReturnsPHP: r.sales_returns,
-    NetSalesPHP: r.net_sales,
-    VatExemptPHP: r.vat_exempt_sales,
-    VatableSalesPHP: r.vatable_sales,
-    OutputVatPHP: r.output_vat,
-    PercentageTaxPHP: r.percentage_tax,
-    COGS_PHP: r.cogs,
+    'GrossSales (₱)': pesoCell(r.gross_sales),
+    'Returns (₱)': pesoCell(r.sales_returns),
+    'NetSales (₱)': pesoCell(r.net_sales),
+    'VatExempt (₱)': pesoCell(r.vat_exempt_sales),
+    'VatableSales (₱)': pesoCell(r.vatable_sales),
+    'OutputVat (₱)': pesoCell(r.output_vat),
+    'PercentageTax (₱)': pesoCell(r.percentage_tax),
+    'COGS (₱)': pesoCell(r.cogs),
   }));
   XLSX.utils.book_append_sheet(
     wb,
@@ -254,7 +254,7 @@ export function exportBirExcelWorkbook(data: BirAccountingData): string {
     ['ANNEX A — MERCHANDISING / TRADING INVENTORY LIST (RMC NO. 57-2015 / RMC 8-2023)'],
     [`Taxpayer: ${data.taxpayer.registered_name} | TIN: ${data.taxpayer.tin} | As of ${data.period.end}`],
     [],
-    ['Inventory Code (SKU)', 'Item Description', 'Classification', 'Warehouse Location', 'Unit', 'Quantity on Hand', 'Unit Cost (PHP)', 'Total Cost (PHP)'],
+    ['Inventory Code (SKU)', 'Item Description', 'Classification', 'Warehouse Location', 'Unit', 'Quantity on Hand', 'Unit Cost (₱)', 'Total Cost (₱)'],
     ...data.inventory_annex_a.rows.map((r) => [
       r.sku,
       r.description,
@@ -262,11 +262,11 @@ export function exportBirExcelWorkbook(data: BirAccountingData): string {
       r.location,
       r.unit_of_measure,
       r.quantity_on_hand,
-      r.unit_cost,
-      r.total_cost,
+      pesoCell(r.unit_cost),
+      pesoCell(r.total_cost),
     ]),
     [],
-    ['TOTAL', `${data.inventory_annex_a.total_skus} SKUs`, '', '', 'kg', data.inventory_annex_a.total_quantity_base, '', data.inventory_annex_a.total_valuation],
+    ['TOTAL', `${data.inventory_annex_a.total_skus} SKUs`, '', '', 'kg', data.inventory_annex_a.total_quantity_base, '', pesoCell(data.inventory_annex_a.total_valuation)],
   ]);
   XLSX.utils.book_append_sheet(wb, annexSheet, 'Annex A Inventory');
 
@@ -280,8 +280,8 @@ export function exportBirExcelWorkbook(data: BirAccountingData): string {
     Unit: r.unit_name,
     Quantity: r.quantity,
     BaseQtyKg: r.quantity_base,
-    UnitCostPHP: r.unit_cost,
-    TotalCostPHP: r.total_cost,
+    'UnitCost (₱)': pesoCell(r.unit_cost),
+    'TotalCost (₱)': pesoCell(r.total_cost),
   }));
   XLSX.utils.book_append_sheet(
     wb,
@@ -296,11 +296,11 @@ export function exportBirExcelWorkbook(data: BirAccountingData): string {
     SourceBook: r.source_book,
     Payor: r.payor,
     Method: r.payment_method,
-    SalesPHP: r.sales_amount,
-    ShareCapitalPHP: r.share_capital_amount,
-    LoanPrincipalPHP: r.loan_principal_amount,
-    LoanInterestPHP: r.loan_interest_amount,
-    TotalCashInPHP: r.total_cash_in,
+    'Sales (₱)': pesoCell(r.sales_amount),
+    'ShareCapital (₱)': pesoCell(r.share_capital_amount),
+    'LoanPrincipal (₱)': pesoCell(r.loan_principal_amount),
+    'LoanInterest (₱)': pesoCell(r.loan_interest_amount),
+    'TotalCashIn (₱)': pesoCell(r.total_cash_in),
   }));
   XLSX.utils.book_append_sheet(
     wb,
@@ -314,9 +314,9 @@ export function exportBirExcelWorkbook(data: BirAccountingData): string {
     Reference: r.reference,
     SourceBook: r.source_book,
     Payee: r.payee,
-    LoanDisbursedPHP: r.loan_principal_out,
-    InventoryPurchasesPHP: r.inventory_purchase_out,
-    TotalCashOutPHP: r.total_cash_out,
+    'LoanDisbursed (₱)': pesoCell(r.loan_principal_out),
+    'InventoryPurchases (₱)': pesoCell(r.inventory_purchase_out),
+    'TotalCashOut (₱)': pesoCell(r.total_cash_out),
   }));
   XLSX.utils.book_append_sheet(
     wb,
@@ -331,12 +331,12 @@ export function exportBirExcelWorkbook(data: BirAccountingData): string {
     MembershipNo: r.membership_number,
     DisbursedDate: r.disbursed_date,
     TermMonths: r.term_months,
-    PrincipalPHP: r.principal,
+    'Principal (₱)': pesoCell(r.principal),
     FixedRatePercent: Number((r.interest_rate * 100).toFixed(4)),
-    InterestPHP: r.interest_amount,
-    TotalPayablePHP: r.total_payable,
-    TotalCollectedPHP: r.total_collected,
-    OutstandingReceivablePHP: r.outstanding_balance,
+    'Interest (₱)': pesoCell(r.interest_amount),
+    'TotalPayable (₱)': pesoCell(r.total_payable),
+    'TotalCollected (₱)': pesoCell(r.total_collected),
+    'OutstandingReceivable (₱)': pesoCell(r.outstanding_balance),
     Status: r.status,
     TaxTreatment: r.tax_treatment,
   }));
@@ -350,29 +350,29 @@ export function exportBirExcelWorkbook(data: BirAccountingData): string {
   const fs = data.financial_statements;
   const fsSheet = XLSX.utils.aoa_to_sheet([
     ['STATEMENT OF COMPREHENSIVE INCOME (INCOME STATEMENT)'],
-    ['Gross Sales', fs.income_statement.gross_sales],
-    ['Less: Sales Returns', fs.income_statement.sales_returns],
-    ['Net Sales', fs.income_statement.net_sales],
-    ['Less: Cost of Goods Sold (COGS)', fs.income_statement.cost_of_goods_sold],
-    ['Gross Profit', fs.income_statement.gross_profit],
-    ['Add: Loan Interest Income Collected', fs.income_statement.loan_interest_income],
-    ['Less: Percentage Tax (if Non-VAT)', fs.income_statement.percentage_tax],
-    ['NET SURPLUS / NET INCOME', fs.income_statement.net_surplus],
+    ['Gross Sales', pesoCell(fs.income_statement.gross_sales)],
+    ['Less: Sales Returns', pesoCell(fs.income_statement.sales_returns)],
+    ['Net Sales', pesoCell(fs.income_statement.net_sales)],
+    ['Less: Cost of Goods Sold (COGS)', pesoCell(fs.income_statement.cost_of_goods_sold)],
+    ['Gross Profit', pesoCell(fs.income_statement.gross_profit)],
+    ['Add: Loan Interest Income Collected', pesoCell(fs.income_statement.loan_interest_income)],
+    ['Less: Percentage Tax (if Non-VAT)', pesoCell(fs.income_statement.percentage_tax)],
+    ['NET SURPLUS / NET INCOME', pesoCell(fs.income_statement.net_surplus)],
     [],
     ['STATEMENT OF FINANCIAL POSITION (BALANCE SHEET SNAPSHOT)'],
-    ['Cash & Cash Equivalents', fs.balance_sheet.cash_and_equivalents],
-    ['Merchandise Inventory (Annex A)', fs.balance_sheet.merchandise_inventory],
-    ['Loans Receivable — Members', fs.balance_sheet.loans_receivable],
-    ['TOTAL ASSETS', fs.balance_sheet.total_assets],
-    ['Tax Payable (Output VAT / % Tax)', fs.balance_sheet.tax_payable],
-    ['Verified Member Share Capital', fs.balance_sheet.verified_share_capital],
-    ['Accumulated Surplus / Equity', fs.balance_sheet.accumulated_surplus],
-    ['TOTAL LIABILITIES & EQUITY', fs.balance_sheet.total_liabilities_and_equity],
+    ['Cash & Cash Equivalents', pesoCell(fs.balance_sheet.cash_and_equivalents)],
+    ['Merchandise Inventory (Annex A)', pesoCell(fs.balance_sheet.merchandise_inventory)],
+    ['Loans Receivable — Members', pesoCell(fs.balance_sheet.loans_receivable)],
+    ['TOTAL ASSETS', pesoCell(fs.balance_sheet.total_assets)],
+    ['Tax Payable (Output VAT / % Tax)', pesoCell(fs.balance_sheet.tax_payable)],
+    ['Verified Member Share Capital', pesoCell(fs.balance_sheet.verified_share_capital)],
+    ['Accumulated Surplus / Equity', pesoCell(fs.balance_sheet.accumulated_surplus)],
+    ['TOTAL LIABILITIES & EQUITY', pesoCell(fs.balance_sheet.total_liabilities_and_equity)],
     [],
     ['TRIAL BALANCE SUMMARY'],
-    ['Code', 'Account Title', 'Category', 'Debit (PHP)', 'Credit (PHP)'],
-    ...fs.trial_balance.rows.map((r) => [r.code, r.account, r.category, r.debit, r.credit]),
-    ['', 'TOTALS', fs.trial_balance.is_balanced ? 'BALANCED' : 'CHECK', fs.trial_balance.total_debits, fs.trial_balance.total_credits],
+    ['Code', 'Account Title', 'Category', 'Debit (₱)', 'Credit (₱)'],
+    ...fs.trial_balance.rows.map((r) => [r.code, r.account, r.category, pesoCell(r.debit), pesoCell(r.credit)]),
+    ['', 'TOTALS', fs.trial_balance.is_balanced ? 'BALANCED' : 'CHECK', pesoCell(fs.trial_balance.total_debits), pesoCell(fs.trial_balance.total_credits)],
   ]);
   XLSX.utils.book_append_sheet(wb, fsSheet, 'Financial Statements');
 
@@ -381,26 +381,26 @@ export function exportBirExcelWorkbook(data: BirAccountingData): string {
 }
 
 export function exportBirOfficialPdf(data: BirAccountingData): string {
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
+  const doc = createPesoPdf({ orientation: 'portrait', unit: 'pt', format: 'a4' });
   const filename = `BIR-Accounting-Report-${data.period.start}_to_${data.period.end}.pdf`;
   const margin = { top: 118, bottom: 52, left: 36, right: 36 };
   let y = margin.top;
 
   // 1. POS Z-Reading & Tax Summary
-  autoTable(doc, {
+  pesoTable(doc, {
     margin,
     startY: y,
     head: [['BIR POS Z-Reading & EOPT Sales Summary (RA 11976)', 'Amount / Value']],
     body: [
       ['Beginning → Ending Sales Invoice #', `${data.pos_z_reading.beginning_invoice} → ${data.pos_z_reading.ending_invoice}`],
       ['Completed / Returned Transactions', `${data.pos_z_reading.completed_transactions} completed / ${data.pos_z_reading.returned_transactions} returned`],
-      ['Gross Sales', php(data.pos_z_reading.gross_sales)],
-      ['Less: Sales Returns & Allowances', php(data.pos_z_reading.sales_returns)],
-      ['Net Sales', php(data.pos_z_reading.net_sales)],
-      ['VAT-Exempt Sales (RA 9520 / Sec. 109)', php(data.pos_z_reading.vat_exempt_sales)],
-      ['VATable Sales', php(data.pos_z_reading.vatable_sales)],
-      ['Output VAT (12%) / Percentage Tax (3%)', `${php(data.pos_z_reading.output_vat)} / ${php(data.pos_z_reading.percentage_tax)}`],
-      ['Accumulated Grand Total Sales', php(data.pos_z_reading.accumulated_grand_total)],
+      ['Gross Sales', pdfCurrency(data.pos_z_reading.gross_sales)],
+      ['Less: Sales Returns & Allowances', pdfCurrency(data.pos_z_reading.sales_returns)],
+      ['Net Sales', pdfCurrency(data.pos_z_reading.net_sales)],
+      ['VAT-Exempt Sales (RA 9520 / Sec. 109)', pdfCurrency(data.pos_z_reading.vat_exempt_sales)],
+      ['VATable Sales', pdfCurrency(data.pos_z_reading.vatable_sales)],
+      ['Output VAT (12%) / Percentage Tax (3%)', `${pdfCurrency(data.pos_z_reading.output_vat)} / ${pdfCurrency(data.pos_z_reading.percentage_tax)}`],
+      ['Accumulated Grand Total Sales', pdfCurrency(data.pos_z_reading.accumulated_grand_total)],
     ],
     headStyles: { fillColor: [20, 83, 45] },
     styles: { fontSize: 8.5 },
@@ -410,21 +410,21 @@ export function exportBirOfficialPdf(data: BirAccountingData): string {
   // 2. Income Statement & Balance Sheet
   const is = data.financial_statements.income_statement;
   const bs = data.financial_statements.balance_sheet;
-  autoTable(doc, {
+  pesoTable(doc, {
     margin,
     startY: y,
-    head: [['Statement of Comprehensive Income & Position', 'Amount (PHP)']],
+    head: [['Statement of Comprehensive Income & Position', 'Amount (₱)']],
     body: [
-      ['Net Sales Revenue', php(is.net_sales)],
-      ['Less: Cost of Goods Sold (COGS)', php(is.cost_of_goods_sold)],
-      ['Gross Profit', php(is.gross_profit)],
-      ['Add: Loan Interest Income Collected', php(is.loan_interest_income)],
-      ['Net Surplus / Net Income', php(is.net_surplus)],
-      ['Assets — Cash & Equivalents', php(bs.cash_and_equivalents)],
-      ['Assets — Merchandise Inventory (Annex A)', php(bs.merchandise_inventory)],
-      ['Assets — Loans Receivable (Members)', php(bs.loans_receivable)],
-      ['Total Assets', php(bs.total_assets)],
-      ['Verified Member Share Capital (Equity)', php(bs.verified_share_capital)],
+      ['Net Sales Revenue', pdfCurrency(is.net_sales)],
+      ['Less: Cost of Goods Sold (COGS)', pdfCurrency(is.cost_of_goods_sold)],
+      ['Gross Profit', pdfCurrency(is.gross_profit)],
+      ['Add: Loan Interest Income Collected', pdfCurrency(is.loan_interest_income)],
+      ['Net Surplus / Net Income', pdfCurrency(is.net_surplus)],
+      ['Assets — Cash & Equivalents', pdfCurrency(bs.cash_and_equivalents)],
+      ['Assets — Merchandise Inventory (Annex A)', pdfCurrency(bs.merchandise_inventory)],
+      ['Assets — Loans Receivable (Members)', pdfCurrency(bs.loans_receivable)],
+      ['Total Assets', pdfCurrency(bs.total_assets)],
+      ['Verified Member Share Capital (Equity)', pdfCurrency(bs.verified_share_capital)],
     ],
     headStyles: { fillColor: [22, 101, 52] },
     styles: { fontSize: 8.5 },
@@ -432,7 +432,7 @@ export function exportBirOfficialPdf(data: BirAccountingData): string {
   y = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 16;
 
   // 3. RMC 57-2015 Annex A Inventory Schedule
-  autoTable(doc, {
+  pesoTable(doc, {
     margin,
     startY: y,
     head: [['SKU', 'Item Description (RMC 57-2015 Annex A)', 'Category', 'Qty (kg)', 'Unit Cost', 'Total Cost']],
@@ -441,8 +441,8 @@ export function exportBirOfficialPdf(data: BirAccountingData): string {
       r.description,
       r.classification,
       String(r.quantity_on_hand),
-      php(r.unit_cost),
-      php(r.total_cost),
+      pdfCurrency(r.unit_cost),
+      pdfCurrency(r.total_cost),
     ]),
     headStyles: { fillColor: [20, 83, 45] },
     styles: { fontSize: 7.5 },
@@ -451,18 +451,18 @@ export function exportBirOfficialPdf(data: BirAccountingData): string {
 
   // 4. Loans Receivable Subsidiary Ledger
   if (data.loans_subsidiary_ledger.rows.length > 0) {
-    autoTable(doc, {
+    pesoTable(doc, {
       margin,
       startY: y,
       head: [['Loan #', 'Member', 'Principal', 'Fixed Rate', 'Interest', 'Collected', 'Receivable', 'Status']],
       body: data.loans_subsidiary_ledger.rows.slice(0, 30).map((l) => [
         l.loan_number,
         l.member_name,
-        php(l.principal),
+        pdfCurrency(l.principal),
         formatInterestRate(l.interest_rate),
-        php(l.interest_amount),
-        php(l.total_collected),
-        php(l.outstanding_balance),
+        pdfCurrency(l.interest_amount),
+        pdfCurrency(l.total_collected),
+        pdfCurrency(l.outstanding_balance),
         l.status,
       ]),
       headStyles: { fillColor: [15, 118, 110] },
@@ -477,11 +477,11 @@ export function exportBirOfficialPdf(data: BirAccountingData): string {
     doc.addPage();
     y = margin.top + 10;
   }
-  doc.setFont('helvetica', 'bold');
+  doc.setFont(PDF_FONT, 'bold');
   doc.setFontSize(9);
   doc.setTextColor(15, 23, 42);
   doc.text('SWORN CERTIFICATION (BIR CAS & RMC NO. 57-2015)', 36, y);
-  doc.setFont('helvetica', 'normal');
+  doc.setFont(PDF_FONT, 'normal');
   doc.setFontSize(8);
   doc.setTextColor(71, 85, 105);
   doc.text(
@@ -493,10 +493,10 @@ export function exportBirOfficialPdf(data: BirAccountingData): string {
   doc.setDrawColor(148, 163, 184);
   doc.line(36, y + 66, 240, y + 66);
   doc.line(300, y + 66, 520, y + 66);
-  doc.setFont('helvetica', 'bold');
+  doc.setFont(PDF_FONT, 'bold');
   doc.setTextColor(15, 23, 42);
   doc.text(data.taxpayer.signatory_name || 'Authorized Signatory', 36, y + 78);
-  doc.setFont('helvetica', 'normal');
+  doc.setFont(PDF_FONT, 'normal');
   doc.setTextColor(71, 85, 105);
   doc.text(data.taxpayer.signatory_title || 'Treasurer / Administrator', 36, y + 89);
   doc.text('Date & Official Stamp / Notarial Seal', 300, y + 78);
@@ -506,11 +506,11 @@ export function exportBirOfficialPdf(data: BirAccountingData): string {
   const pageCount = doc.getNumberOfPages();
   for (let p = 1; p <= pageCount; p++) {
     doc.setPage(p);
-    doc.setFont('helvetica', 'bold');
+    doc.setFont(PDF_FONT, 'bold');
     doc.setFontSize(11);
     doc.setTextColor(20, 83, 45);
     doc.text(data.taxpayer.registered_name, 36, 34);
-    doc.setFont('helvetica', 'normal');
+    doc.setFont(PDF_FONT, 'normal');
     doc.setFontSize(8);
     doc.setTextColor(51, 65, 85);
     doc.text(
@@ -524,14 +524,14 @@ export function exportBirOfficialPdf(data: BirAccountingData): string {
       36,
       72
     );
-    doc.setFont('helvetica', 'bold');
+    doc.setFont(PDF_FONT, 'bold');
     doc.setFontSize(9.5);
     doc.setTextColor(15, 23, 42);
     doc.text('BIR COMPUTERIZED ACCOUNTING BOOKS & RMC 57-2015 INVENTORY REPORT', 36, 92);
     doc.setDrawColor(206, 222, 212);
     doc.line(36, 102, width - 36, 102);
     doc.line(36, height - 38, width - 36, height - 38);
-    doc.setFont('helvetica', 'normal');
+    doc.setFont(PDF_FONT, 'normal');
     doc.setFontSize(8);
     doc.setTextColor(71, 85, 105);
     doc.text(`Generated ${data.period.generated_at.slice(0, 16).replace('T', ' ')} UTC`, 36, height - 22);

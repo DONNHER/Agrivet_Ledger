@@ -814,8 +814,8 @@ export function BirAccountingReportPanel() {
                     <th className="px-5 py-2.5">Code</th>
                     <th className="px-5 py-2.5">Account Title</th>
                     <th className="px-5 py-2.5">Category</th>
-                    <th className="px-5 py-2.5 text-right">Debit (PHP)</th>
-                    <th className="px-5 py-2.5 text-right">Credit (PHP)</th>
+                    <th className="px-5 py-2.5 text-right">Debit (₱)</th>
+                    <th className="px-5 py-2.5 text-right">Credit (₱)</th>
                   </tr>
                 </thead>
                 <tbody className="divide-y divide-[#E2E8E4]">

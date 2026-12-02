@@ -589,7 +589,7 @@ export function ShareholdersView() {
               {memberApproved && activeMember.capital_account ? (
                 <form onSubmit={handleCapitalEntry} className="grid gap-3 rounded-xl border border-emerald-100 bg-emerald-50/40 p-4 sm:grid-cols-3">
                   <label className="min-w-0 text-xs font-semibold text-slate-700">
-                    Amount (PHP)
+                    Amount (₱)
                     <input type="number" min="0.01" step="0.01" required value={payAmount} onChange={(event) => setPayAmount(event.target.value)}
                       className="mt-1 w-full rounded-lg border border-slate-300 bg-white px-3 py-2 text-sm font-normal" />
                   </label>

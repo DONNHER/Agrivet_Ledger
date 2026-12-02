@@ -1,4 +1,5 @@
-import { encodeCode128B, formatMoneyPlain, formatReceiptTimestamp } from './posHardware';
+import { encodeCode128B, formatReceiptTimestamp } from './posHardware';
+import { formatPHP } from './currency';
 import type { Sale } from '../types/domain';
 
 export const RECEIPT_WIDTH_MM = 80;
@@ -12,7 +13,10 @@ const sources: Record<Sale['source'], string> = {
   preorder_fulfillment: 'Pre-order pickup',
 };
 
-export function saleReceiptDetails(sale: Sale, cashierName?: string) {
+export function saleReceiptDetails(
+  sale: Sale,
+  cashierName?: string,
+) {
   return {
     facts: [
       ['Receipt #', sale.sale_number],
@@ -25,11 +29,11 @@ export function saleReceiptDetails(sale: Sale, cashierName?: string) {
       id: item.id,
       name: item.product_name,
       unit: `${item.quantity} × ${item.unit_name}`,
-      detail: `${item.sku} · ${formatMoneyPlain(item.unit_price)} each`,
-      total: formatMoneyPlain(item.line_total),
+      detail: `${item.sku} · ${formatPHP(item.unit_price)} each`,
+      total: formatPHP(item.line_total),
     })),
     payment: sale.payment_method.replaceAll('_', ' ').toUpperCase(),
-    total: formatMoneyPlain(sale.total),
+    total: formatPHP(sale.total),
   };
 }
 

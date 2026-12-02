@@ -203,7 +203,7 @@ function ProductStockForm({
         {addingUnit ? (
           <>
             <label className="block">
-              Selling Price (PHP)
+              Selling Price (₱)
               <input required type="number" min="0" step="0.01" value={price} onChange={(e) => setPrice(e.target.value)} className={fieldClass} />
             </label>
             <p className={tooLittleStock ? 'text-amber-800' : 'text-[#64748B]'}>

@@ -16,12 +16,7 @@ export function resolveProductImage(key?: string | null): string {
   return PRODUCT_IMAGES[key] || fertilizerImg;
 }
 
-export function formatPHP(amount: number): string {
-  return `PHP ${amount.toLocaleString('en-PH', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
-}
+export { formatPHP } from './currency';
 
 export function formatInterestRate(rate: number): string {
   return new Intl.NumberFormat('en-PH', { style: 'percent', maximumFractionDigits: 4 }).format(rate);

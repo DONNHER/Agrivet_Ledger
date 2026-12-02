@@ -34,7 +34,7 @@ export function canAccessWorkspace(role: UserRole, workspace: WorkspaceId): bool
   if (workspace === 'notification') return true;
   const matrix: Record<UserRole, WorkspaceId[]> = {
     admin: ['dashboard', 'pos', 'shop', 'orders', 'inventory', 'shareholders', 'loans', 'reports', 'settings', 'profile'],
-    manager: ['loans', 'shareholders', 'settings', 'profile'],
+    manager: ['loans', 'shareholders', 'profile'],
     cashier: ['pos', 'inventory', 'profile'],
     shareholder: ['shop', 'orders', 'shareholders', 'loans', 'profile'],
   };

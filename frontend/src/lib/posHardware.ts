@@ -1,4 +1,6 @@
 import type { Product, Sale } from '../types/domain';
+import { formatPHP, PESO_SIGN } from './currency';
+import { rasterizeReceiptLine } from './receiptRaster';
 
 export const RECEIPT_COLS_80MM = 48;
 
@@ -75,18 +77,11 @@ export function pickDefaultProductUnit(product: Product) {
   return product.units.find((u) => u.is_default) || product.units[0] || null;
 }
 
-function asciiSafe(input: string): string {
+function asciiSafe(input: string, keepPeso = false): string {
   return input
     .normalize('NFKD')
-    .replace(/[^\x20-\x7E]/g, '')
+    .replace(keepPeso ? /[^\x20-\x7E₱]/g : /[^\x20-\x7E]/g, '')
     .trim();
-}
-
-export function formatMoneyPlain(amount: number): string {
-  return `PHP ${amount.toLocaleString('en-PH', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
 }
 
 /**
@@ -97,8 +92,8 @@ export function formatReceiptColumns(
   right: string,
   width = RECEIPT_COLS_80MM
 ): string {
-  const cleanLeft = asciiSafe(left);
-  const cleanRight = asciiSafe(right);
+  const cleanLeft = asciiSafe(left, true);
+  const cleanRight = asciiSafe(right, true);
   if (cleanRight.length >= width) {
     return cleanRight.slice(0, width);
   }
@@ -168,8 +163,8 @@ export function format80mmReceiptLines(
     lines.push(asciiSafe(item.product_name).slice(0, RECEIPT_COLS_80MM));
     lines.push(
       formatReceiptColumns(
-        `  ${item.quantity} x ${item.unit_name} @ ${formatMoneyPlain(item.unit_price)}`,
-        formatMoneyPlain(item.line_total)
+        `  ${item.quantity} x ${item.unit_name} @ ${formatPHP(item.unit_price)}`,
+        formatPHP(item.line_total)
       )
     );
     lines.push(`  [${item.sku} · -${item.quantity_base} kg base]`.slice(0, RECEIPT_COLS_80MM));
@@ -182,7 +177,7 @@ export function format80mmReceiptLines(
     formatReceiptColumns('Payment Method:', sale.payment_method.replace('_', ' ').toUpperCase())
   );
   lines.push(eqSep);
-  lines.push(formatReceiptColumns('TOTAL DUE:', formatMoneyPlain(sale.total)));
+  lines.push(formatReceiptColumns('TOTAL DUE:', formatPHP(sale.total)));
   lines.push(eqSep);
   lines.push(centerText(`*${sale.sale_number}*`));
   lines.push(centerText('Thank you for supporting Argivit Coop!'));
@@ -196,7 +191,8 @@ export function format80mmReceiptLines(
  */
 export function buildEscPosReceiptBytes(
   sale: Sale,
-  opts: EscPosBuildOptions = {}
+  opts: EscPosBuildOptions = {},
+  renderCurrencyLine = rasterizeReceiptLine,
 ): Uint8Array {
   const bytes: number[] = [];
   const push = (...vals: number[]) => bytes.push(...vals);
@@ -206,9 +202,13 @@ export function buildEscPosReceiptBytes(
       bytes.push(clean.charCodeAt(i) & 0x7f);
     }
   };
-  const pushLine = (text: string) => {
+  const pushLine = (text: string, bold = false) => {
+    if (text.includes(PESO_SIGN)) {
+      push(...renderCurrencyLine(text, bold, RECEIPT_COLS_80MM));
+      return;
+    }
     pushText(text);
-    push(0x0a); // LF
+    push(0x0a);
   };
 
   const storeName = opts.storeName || 'ARGIVIT COOPERATIVE';
@@ -244,8 +244,8 @@ export function buildEscPosReceiptBytes(
     push(0x1b, 0x45, 0x00);
     pushLine(
       formatReceiptColumns(
-        `  ${item.quantity} x ${item.unit_name} @ ${formatMoneyPlain(item.unit_price)}`,
-        formatMoneyPlain(item.line_total)
+        `  ${item.quantity} x ${item.unit_name} @ ${formatPHP(item.unit_price)}`,
+        formatPHP(item.line_total)
       )
     );
   }
@@ -255,9 +255,7 @@ export function buildEscPosReceiptBytes(
     formatReceiptColumns('Payment:', sale.payment_method.replace('_', ' ').toUpperCase())
   );
   pushLine(eqSep);
-  push(0x1b, 0x45, 0x01); // Bold total
-  pushLine(formatReceiptColumns('TOTAL DUE:', formatMoneyPlain(sale.total)));
-  push(0x1b, 0x45, 0x00);
+  pushLine(formatReceiptColumns('TOTAL DUE:', formatPHP(sale.total)), true);
   pushLine(eqSep);
 
   // Native ESC/POS 1D Code 128 barcode for sale_number

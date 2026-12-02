@@ -72,7 +72,7 @@ export function SettingsView() {
   const { session, subTabs, setWorkspaceSubTab } = useAppStore();
   const role = session?.user.role;
   const isAdmin = role === 'admin';
-  const canManageUsers = role === 'admin' || role === 'manager';
+  const canManageUsers = isAdmin;
 
   const rawTab = subTabs.settings;
   const tab: 'users' | 'site' | 'policy' | 'sync' | 'audit' | 'data' = !isAdmin
@@ -279,7 +279,7 @@ export function SettingsView() {
       description:
         'Apply updated share capital and loan policy parameters across the cooperative platform.',
       details: [
-        { label: 'Required Share Capital', value: `PHP ${Number(reqCapital).toLocaleString()}` },
+        { label: 'Required Share Capital', value: `₱${Number(reqCapital).toLocaleString()}` },
         { label: 'Loan Multiplier', value: `${multiplier}×` },
         { label: 'Waiting Period', value: `${waitingDays} days` },
       ],
@@ -377,7 +377,7 @@ export function SettingsView() {
           <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
             <div>
               <label htmlFor="pol-cap" className="block text-xs font-medium text-[#334155]">
-                Fixed Initial Share Capital (PHP)
+                Fixed Initial Share Capital (₱)
               </label>
               <input
                 id="pol-cap"

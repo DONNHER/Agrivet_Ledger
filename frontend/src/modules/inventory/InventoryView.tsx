@@ -568,7 +568,7 @@ export function InventoryView() {
                 </div>
                 <div>
                   <label htmlFor="np-cost" className="block text-xs font-medium text-[#334155]">
-                    Cost / kg (PHP)
+                    Cost / kg (₱)
                   </label>
                   <input
                     id="np-cost"
@@ -622,7 +622,7 @@ export function InventoryView() {
                 </div>
                 <div>
                   <label htmlFor="np-sprice" className="block text-xs font-medium text-[#334155]">
-                    Sack Price (PHP)
+                    Sack Price (₱)
                   </label>
                   <input
                     id="np-sprice"
@@ -636,7 +636,7 @@ export function InventoryView() {
                 </div>
                 <div>
                   <label htmlFor="np-kgprice" className="block text-xs font-medium text-[#334155]">
-                    Per kg Price (PHP)
+                    Per kg Price (₱)
                   </label>
                   <input
                     id="np-kgprice"

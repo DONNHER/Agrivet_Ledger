@@ -1,7 +1,8 @@
 import { formatInterestRate } from './productAssets';
 import * as XLSX from 'xlsx';
-import { jsPDF } from 'jspdf';
-import autoTable from 'jspdf-autotable';
+import { type jsPDF } from 'jspdf';
+import { createPesoPdf, PDF_FONT, pesoTable } from './pesoPdf';
+import { formatPHP, pesoCell } from './currency';
 import type { AuditLog, Product } from '../types/domain';
 import type { ProductImportRowError } from './productImport';
 import type { ReportPeriod } from './reportPeriods';
@@ -79,10 +80,7 @@ export interface CooperativeReportData {
 }
 
 function pdfCurrency(amount: number): string {
-  return `PHP ${Number(amount || 0).toLocaleString('en-PH', {
-    minimumFractionDigits: 2,
-    maximumFractionDigits: 2,
-  })}`;
+  return formatPHP(Number(amount || 0));
 }
 
 const PDF_MARGIN = { top: 105, bottom: 52, left: 40, right: 40 };
@@ -100,7 +98,7 @@ function drawDigitalSignatureBlock(doc: jsPDF) {
   const labels = ['Prepared By (Digital Signature)', 'Reviewed By (Loan Processor)', 'Approved By (Administrator)'];
   doc.setDrawColor(148, 163, 184);
   doc.setLineWidth(0.6);
-  doc.setFont('helvetica', 'normal');
+  doc.setFont(PDF_FONT, 'normal');
   doc.setFontSize(8);
   doc.setTextColor(71, 85, 105);
   labels.forEach((label, idx) => {
@@ -135,14 +133,14 @@ function brandReportPages(
     doc.lines([[0, -8, 8, -9, 14, -10], [0, 7, -2, 13, -10, 14], [-3, 0, -4, -1, -4, -4]], 48, 46, [1, 1], 'S');
     doc.line(47, 49, 56, 42);
 
-    doc.setFont('helvetica', 'bold');
+    doc.setFont(PDF_FONT, 'bold');
     doc.setFontSize(12);
     doc.setTextColor(20, 83, 45);
     doc.text('Argivit Agricultural Supply Cooperative', 82, 40);
     doc.setFontSize(11);
     doc.setTextColor(15, 23, 42);
     doc.text(title, 82, 55);
-    doc.setFont('helvetica', 'normal');
+    doc.setFont(PDF_FONT, 'normal');
     doc.setFontSize(9);
     doc.setTextColor(71, 85, 105);
     doc.text(subtitle, 40, 81);
@@ -181,15 +179,15 @@ export function exportCooperativeReportExcel(
     { Metric: 'Report Period', Value: data.period_label },
     { Metric: 'Date Range Start (UTC)', Value: data.start_iso },
     { Metric: 'Date Range End (UTC)', Value: data.end_iso },
-    { Metric: 'Total POS & Pre-Order Revenue', Value: data.kpis.total_revenue },
+    { Metric: 'Total POS & Pre-Order Revenue', Value: pesoCell(data.kpis.total_revenue) },
     { Metric: 'Completed Sales Count', Value: data.kpis.sales_count },
-    { Metric: 'Warehouse Cost Value', Value: data.kpis.inventory_value },
+    { Metric: 'Warehouse Cost Value', Value: pesoCell(data.kpis.inventory_value) },
     { Metric: 'Warehouse Base Stock (kg)', Value: data.kpis.inventory_base_kg },
-    { Metric: 'Verified Share Capital Pool', Value: data.kpis.verified_share_capital },
-    { Metric: 'Loan Principal (Period)', Value: data.loans_report.total_principal },
-    { Metric: 'Loan Interest (Period)', Value: data.loans_report.total_interest },
-    { Metric: 'Loan Collected Repayments', Value: data.loans_report.total_collected },
-    { Metric: 'Loan Outstanding Balance', Value: data.loans_report.total_outstanding },
+    { Metric: 'Verified Share Capital Pool', Value: pesoCell(data.kpis.verified_share_capital) },
+    { Metric: 'Loan Principal (Period)', Value: pesoCell(data.loans_report.total_principal) },
+    { Metric: 'Loan Interest (Period)', Value: pesoCell(data.loans_report.total_interest) },
+    { Metric: 'Loan Collected Repayments', Value: pesoCell(data.loans_report.total_collected) },
+    { Metric: 'Loan Outstanding Balance', Value: pesoCell(data.loans_report.total_outstanding) },
   ];
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(summaryRows), 'Executive Summary');
 
@@ -201,7 +199,7 @@ export function exportCooperativeReportExcel(
     PaymentMethod: s.payment_method,
     Source: s.source,
     Status: s.status,
-    TotalPHP: s.total,
+    'Total (₱)': pesoCell(s.total),
   }));
   XLSX.utils.book_append_sheet(
     wb,
@@ -217,7 +215,7 @@ export function exportCooperativeReportExcel(
     SKU: p.sku,
     Product: p.product_name,
     BaseSoldKg: p.quantity_base,
-    RevenuePHP: p.revenue,
+    'Revenue (₱)': pesoCell(p.revenue),
   }));
   XLSX.utils.book_append_sheet(
     wb,
@@ -232,12 +230,12 @@ export function exportCooperativeReportExcel(
     Shareholder: l.shareholder_name,
     MembershipNo: l.membership_number,
     Status: l.status,
-    PrincipalPHP: l.principal,
+    'Principal (₱)': pesoCell(l.principal),
     FixedRatePercent: Number((l.interest_rate * 100).toFixed(4)),
-    InterestPHP: l.interest_amount,
+    'Interest (₱)': pesoCell(l.interest_amount),
     TermMonths: l.term_months,
-    TotalPaidPHP: l.total_paid,
-    OutstandingPHP: l.outstanding_balance,
+    'TotalPaid (₱)': pesoCell(l.total_paid),
+    'Outstanding (₱)': pesoCell(l.outstanding_balance),
     CreatedAt: l.created_at,
   }));
   XLSX.utils.book_append_sheet(
@@ -251,7 +249,7 @@ export function exportCooperativeReportExcel(
   const stockRows = data.stock_by_category.map((c) => ({
     Category: c.category,
     BaseStockKg: c.quantity_base,
-    CostValuePHP: c.cost_value,
+    'CostValue (₱)': pesoCell(c.cost_value),
   }));
   XLSX.utils.book_append_sheet(wb, XLSX.utils.json_to_sheet(stockRows), 'Inventory Stock');
 
@@ -263,7 +261,7 @@ export function exportCooperativeReportPdf(
   data: CooperativeReportData,
   activeView: ReportTabView
 ): string {
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
+  const doc = createPesoPdf({ orientation: 'portrait', unit: 'pt', format: 'a4' });
   const generated = new Date();
   const stamp = generated.toISOString().slice(0, 10);
   const filename = `argivit-${activeView}-report-${data.period}-${stamp}.pdf`;
@@ -277,7 +275,7 @@ export function exportCooperativeReportPdf(
   let nextY = PDF_MARGIN.top;
 
   if (activeView === 'overview' || activeView === 'pos') {
-    autoTable(doc, {
+    pesoTable(doc, {
       margin: PDF_MARGIN,
       startY: nextY,
       head: [['Financial & POS Metric', 'Value']],
@@ -295,7 +293,7 @@ export function exportCooperativeReportPdf(
     nextY = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 18;
 
     if (data.pos_report.recent_sales.length > 0) {
-      autoTable(doc, {
+      pesoTable(doc, {
         margin: PDF_MARGIN,
         startY: nextY,
         head: [['Sale #', 'Cashier', 'Method', 'Source', 'Total']],
@@ -314,7 +312,7 @@ export function exportCooperativeReportPdf(
   }
 
   if (activeView === 'overview' || activeView === 'loans') {
-    autoTable(doc, {
+    pesoTable(doc, {
       margin: PDF_MARGIN,
       startY: nextY,
       head: [['Loan Portfolio Metric', 'Value']],
@@ -332,7 +330,7 @@ export function exportCooperativeReportPdf(
     nextY = (doc as unknown as { lastAutoTable: { finalY: number } }).lastAutoTable.finalY + 18;
 
     if (data.loans_report.loans.length > 0) {
-      autoTable(doc, {
+      pesoTable(doc, {
         margin: PDF_MARGIN,
         startY: nextY,
         head: [['Loan #', 'Member', 'Status', 'Principal', 'Fixed Rate', 'Interest', 'Paid', 'Balance']],
@@ -471,11 +469,15 @@ export function exportProductsDataset(
   }
 
   if (format === 'pdf') {
-    const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
-    autoTable(doc, {
+    const doc = createPesoPdf({ orientation: 'landscape', unit: 'pt', format: 'a4' });
+    pesoTable(doc, {
       margin: PDF_MARGIN,
       head: [selectedCols],
-      body: rows.map((r) => selectedCols.map((c) => String(r[c] ?? ''))),
+      body: products.map((product, index) => selectedCols.map((column) => {
+        if (column === 'CostPrice') return formatPHP(product.cost_price);
+        if (column === 'Units') return product.units.map((unit) => unit.unit_name + ': ' + formatPHP(unit.selling_price)).join(' | ');
+        return String(rows[index][column] ?? '');
+      })),
       headStyles: { fillColor: [21, 128, 61] },
       styles: { fontSize: 8 },
     });
@@ -484,7 +486,10 @@ export function exportProductsDataset(
     return filename;
   }
 
-  const ws = XLSX.utils.json_to_sheet(rows);
+  const sheetRows = format === 'xlsx' && selectedCols.includes('CostPrice')
+    ? rows.map((row) => ({ ...row, CostPrice: pesoCell(Number(row.CostPrice)) }))
+    : rows;
+  const ws = XLSX.utils.json_to_sheet(sheetRows);
   const wb = XLSX.utils.book_new();
   XLSX.utils.book_append_sheet(wb, ws, 'Inventory');
   if (format === 'csv') {
@@ -500,8 +505,8 @@ export function exportAuditLogsDataset(logs: AuditLog[], format: 'csv' | 'pdf' |
   const filename = `argivit-audit-trail-${stamp}.${format}`;
 
   if (format === 'pdf') {
-    const doc = new jsPDF({ orientation: 'landscape', unit: 'pt', format: 'a4' });
-    autoTable(doc, {
+    const doc = createPesoPdf({ orientation: 'landscape', unit: 'pt', format: 'a4' });
+    pesoTable(doc, {
       margin: PDF_MARGIN,
       head: [['Action', 'Actor', 'Entity', 'Metadata', 'Timestamp']],
       body: logs.map((l) => [
@@ -561,8 +566,8 @@ export function exportGenericDataset(
   }
 
   if (format === 'pdf') {
-    const doc = new jsPDF({ orientation: headers.length > 5 ? 'landscape' : 'portrait', unit: 'pt', format: 'a4' });
-    autoTable(doc, {
+    const doc = createPesoPdf({ orientation: headers.length > 5 ? 'landscape' : 'portrait', unit: 'pt', format: 'a4' });
+    pesoTable(doc, {
       margin: PDF_MARGIN,
       head: [headers],
       body: rows.map((r) => headers.map((h) => String(r[h] ?? ''))),
@@ -601,7 +606,7 @@ export function exportSystemUsagePdfWithChart(
   rows: Array<Array<string | number>>,
   chartImageDataUrl?: string | null
 ): string {
-  const doc = new jsPDF({ orientation: 'portrait', unit: 'pt', format: 'a4' });
+  const doc = createPesoPdf({ orientation: 'portrait', unit: 'pt', format: 'a4' });
   const stamp = new Date().toISOString().slice(0, 10);
   const filename = `argivit-system-usage-${stamp}.pdf`;
   let startY = PDF_MARGIN.top;
@@ -615,7 +620,7 @@ export function exportSystemUsagePdfWithChart(
     }
   }
 
-  autoTable(doc, {
+  pesoTable(doc, {
     margin: PDF_MARGIN,
     startY,
     head: [headers],
