@@ -136,7 +136,7 @@ function resolveAdminModeForWorkspace(
   current: AdminPortalMode,
   workspace: WorkspaceId
 ): AdminPortalMode {
-  if (workspace === 'loans') return 'loan';
+  if (workspace === 'loans' || workspace === 'shareholders') return 'loan';
   if (
     workspace === 'pos' ||
     workspace === 'shop' ||

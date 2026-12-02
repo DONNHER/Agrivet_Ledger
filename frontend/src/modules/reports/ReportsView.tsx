@@ -374,6 +374,7 @@ function ReportWorkspace({
       ? REPORT_TABS.filter((t) => t.id === 'loans')
       : REPORT_TABS;
   const showBirTab = adminMode !== 'loan';
+  const showDomainReport = extendedTab === 'overview' || extendedTab === 'pos' || extendedTab === 'loans';
 
   const reportQuery = useQuery({
     queryKey: ['reports-overview', period],
@@ -505,15 +506,15 @@ function ReportWorkspace({
               : adminMode === 'pos'
               ? 'Real-time aggregation across POS sales, returns, online pre-orders, and warehouse base units'
               : 'Real-time aggregation across POS sales, warehouse base units, share capital, and loans'}{' '}
-            · <span className="font-medium text-[#334155]">{data.period_label}</span>
+            {showDomainReport && <>· <span className="font-medium text-[#334155]">{data.period_label}</span></>}
           </p>
         </div>
 
-        <div className="flex flex-wrap items-center gap-2">
+        {showDomainReport && (
           <div
             role="group"
             aria-label="Report period"
-            className="flex items-center gap-1 rounded-lg border border-[#E2E8E4] bg-white p-1"
+            className="flex flex-wrap items-center gap-1 rounded-lg border border-[#E2E8E4] bg-white p-1"
           >
             {PERIOD_OPTIONS.map((opt) => (
               <button
@@ -531,29 +532,7 @@ function ReportWorkspace({
               </button>
             ))}
           </div>
-
-          <button
-            type="button"
-            onClick={handleExportExcel}
-            className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2 text-xs font-medium text-[#0F172A] hover:border-[#15803D] hover:text-[#15803D] whitespace-nowrap"
-          >
-            <FileSpreadsheet className="h-3.5 w-3.5 text-[#15803D]" />
-            <span>Export Excel</span>
-          </button>
-
-          <button
-            type="button"
-            onClick={handleExportPdf}
-            className="inline-flex items-center gap-1.5 rounded-lg bg-[#15803D] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#166534] whitespace-nowrap"
-          >
-            <FileText className="h-3.5 w-3.5" />
-            <span>Export PDF</span>
-          </button>
-
-          <button type="button" onClick={handlePrint} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium hover:border-emerald-700 hover:text-emerald-900">
-            <Printer className="h-3.5 w-3.5" aria-hidden="true" /> Print report
-          </button>
-        </div>
+        )}
       </div>
 
       {/* Report Domain Toggle */}
@@ -650,9 +629,11 @@ function ReportWorkspace({
           </button>
         </div>
 
-        <span className="font-mono text-xs text-[#64748B] tabular-nums">
-          Window: {data.start_iso.slice(0, 10)} → {data.end_iso.slice(0, 10)}
-        </span>
+        {showDomainReport && (
+          <span className="font-mono text-xs text-[#64748B] tabular-nums">
+            Window: {data.start_iso.slice(0, 10)} → {data.end_iso.slice(0, 10)}
+          </span>
+        )}
       </div>
 
       {extendedTab === 'bir_accounting' ? <BirAccountingReportPanel /> : null}
@@ -661,19 +642,41 @@ function ReportWorkspace({
       {extendedTab === 'custom_builder' ? <CustomReportBuilderPanel isAdmin={isAdmin} /> : null}
       {extendedTab === 'schedules' ? <ReportSchedulesAndEmailPanel isAdmin={isAdmin} /> : null}
 
-      {extendedTab === 'overview' || extendedTab === 'pos' || extendedTab === 'loans' ? (
+      {showDomainReport ? (
       <>
 
-      <section aria-label="Favorite report configurations" className="flex flex-wrap items-center gap-2 rounded-xl border border-[#E2E8E4] bg-white p-3">
+      <section aria-label="Report actions" className="flex flex-wrap items-center gap-2 rounded-xl border border-[#E2E8E4] bg-white p-3">
         <button
           type="button"
           aria-pressed={selectedFavorite >= 0}
           onClick={() => updateFavorites(selectedFavorite < 0 ? [...favorites, preset] : favorites.filter((_, index) => index !== selectedFavorite))}
-          className="inline-flex items-center gap-1.5 rounded-md border border-slate-300 px-2.5 py-1.5 text-xs font-semibold text-slate-800 hover:border-emerald-700"
+          className="inline-flex items-center gap-1.5 whitespace-nowrap rounded-lg border border-slate-300 px-3.5 py-2 text-xs font-semibold text-slate-800 hover:border-emerald-700"
         >
           <Star className={`h-3.5 w-3.5 ${selectedFavorite >= 0 ? 'fill-amber-300 text-amber-700' : ''}`} aria-hidden="true" />
           {selectedFavorite >= 0 ? 'Remove favorite' : 'Save as favorite'}
         </button>
+        <button
+          type="button"
+          onClick={handleExportExcel}
+          className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2 text-xs font-medium text-[#0F172A] hover:border-[#15803D] hover:text-[#15803D] whitespace-nowrap"
+        >
+          <FileSpreadsheet className="h-3.5 w-3.5 text-[#15803D]" aria-hidden="true" />
+          <span>Export Excel</span>
+        </button>
+
+        <button
+          type="button"
+          onClick={handleExportPdf}
+          className="inline-flex items-center gap-1.5 rounded-lg bg-[#15803D] px-3.5 py-2 text-xs font-medium text-white hover:bg-[#166534] whitespace-nowrap"
+        >
+          <FileText className="h-3.5 w-3.5" aria-hidden="true" />
+          <span>Export PDF</span>
+        </button>
+
+        <button type="button" onClick={handlePrint} className="inline-flex items-center gap-1.5 rounded-lg border border-slate-300 bg-white px-3.5 py-2 text-xs font-medium hover:border-emerald-700 hover:text-emerald-900">
+          <Printer className="h-3.5 w-3.5" aria-hidden="true" /> Print report
+        </button>
+
         {favorites.map((favorite, index) => (
           <div key={JSON.stringify(favorite)} className="inline-flex max-w-full rounded-md bg-emerald-50 text-xs text-emerald-900">
             <button type="button" onClick={() => restoreFavorite(favorite)} className="min-w-0 truncate rounded-l-md px-2.5 py-1.5 text-left font-medium hover:bg-emerald-100">

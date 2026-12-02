@@ -211,14 +211,15 @@ export function AppShell({
     (item.id !== 'loans' || loanAccess) &&
     (!offlineMode || user.role !== 'cashier' || item.id === 'pos')
   );
+  const isLoanWorkspace = activeWorkspace === 'loans' || activeWorkspace === 'shareholders';
   const effectiveSidebarMode: 'shop' | 'loan' =
-    activeWorkspace === 'loans' || activeWorkspace === 'shareholders'
+    isLoanWorkspace
       ? 'loan'
       : activeWorkspace === 'shop' || activeWorkspace === 'orders'
       ? 'shop'
       : sidebarMode;
   const effectiveAdminMode: 'pos' | 'loan' =
-    activeWorkspace === 'loans'
+    isLoanWorkspace
       ? 'loan'
       : activeWorkspace === 'pos' ||
         activeWorkspace === 'shop' ||
@@ -236,7 +237,7 @@ export function AppShell({
       : user.role === 'admin' && !loanPortal
       ? baseAllowedItems.filter((item) =>
           effectiveAdminMode === 'pos'
-            ? item.id !== 'profile' && item.id !== 'loans'
+            ? item.id !== 'profile' && item.id !== 'loans' && item.id !== 'shareholders'
             : item.id === 'dashboard' ||
               item.id === 'shareholders' ||
               item.id === 'loans' ||
@@ -301,15 +302,9 @@ export function AppShell({
     setAdminMode(nextMode);
     setMiniMenuId(null);
     setMobileOpen(false);
-    const sharedWorkspaces: WorkspaceId[] = ['dashboard', 'reports', 'shareholders', 'settings', 'profile'];
-    if (sharedWorkspaces.includes(activeWorkspace)) {
-      return;
-    }
-    if (nextMode === 'loan' && activeWorkspace !== 'loans') {
-      setActiveWorkspace('dashboard');
-    } else if (nextMode === 'pos' && activeWorkspace === 'loans') {
-      setActiveWorkspace('dashboard');
-    }
+    const sharedWorkspaces: WorkspaceId[] = ['dashboard', 'reports', 'settings', 'profile'];
+    if (sharedWorkspaces.includes(activeWorkspace)) return;
+    if ((nextMode === 'loan') !== isLoanWorkspace) setActiveWorkspace('dashboard');
   }
 
   function handleRailIconClick(item: NavItem) {
@@ -780,7 +775,7 @@ export function AppShell({
   const miniMenuSubItems = miniMenuItem ? getVisibleSubItems(miniMenuItem, user.role) : [];
   const miniMenuActiveSub = miniMenuItem ? getActiveSubTabFor(miniMenuItem.id) : null;
   const isPosRegisterViewportLocked =
-    activeWorkspace === 'pos' && (offlineMode || subTabs.pos === 'register');
+    activeWorkspace === 'pos' && subTabs.pos === 'register';
 
   return (
     <div
@@ -966,6 +961,8 @@ export function AppShell({
                   ? effectiveAdminMode === 'loan'
                     ? 'Loan Reports'
                     : 'POS Reports'
+                  : activeWorkspace === 'pos'
+                  ? t(subTabs.pos === 'register' ? 'POS Register' : 'Sales & Returns')
                   : activeWorkspace === 'notification'
                   ? 'Notification'
                   : activeItem

@@ -23,17 +23,6 @@ import { PasswordConfirmModal, type ImpactRow } from '../../components/ui/Passwo
 import { ErrorState, LoadingSkeleton, StatusLabel } from '../../components/ui/StateViews';
 import { UserSecurityPanel } from './UserSecurityPanel';
 
-const ALL_PERMISSIONS = [
-  { id: 'inventory.write', label: 'Manage Inventory' },
-  { id: 'orders.manage', label: 'Manage Orders' },
-  { id: 'loans.approve', label: 'Approve Loans' },
-  { id: 'shareholders.verify', label: 'Verify Members' },
-  { id: 'reports.export', label: 'Export Reports' },
-  { id: 'users.manage', label: 'Manage Users' },
-  { id: 'settings.manage', label: 'Site Settings' },
-  { id: 'backups.manage', label: 'Run Backups' },
-];
-
 interface UserAnalyticsData {
   user: User;
   last_active_at: string | null;
@@ -65,7 +54,6 @@ export function UsersManagementPanel() {
   const [formRole, setFormRole] = useState<UserRole>('shareholder');
   const [formStatus, setFormStatus] = useState<'active' | 'disabled'>('active');
   const [formPassword, setFormPassword] = useState('');
-  const [formPermissions, setFormPermissions] = useState<string[]>([]);
   const [formError, setFormError] = useState<string | null>(null);
 
   // Bulk import state
@@ -142,7 +130,6 @@ export function UsersManagementPanel() {
             role: formRole,
             account_status: formStatus,
             password: formPassword,
-            permissions: formPermissions,
           }),
         });
       }
@@ -154,7 +141,6 @@ export function UsersManagementPanel() {
           phone: formPhone,
           role: formRole,
           account_status: formStatus,
-          permissions: formPermissions,
           version: editingUser?.version ?? 1,
           ...(formPassword.trim() ? { password: formPassword } : {}),
         }),
@@ -235,7 +221,6 @@ export function UsersManagementPanel() {
     setFormRole('shareholder');
     setFormStatus('active');
     setFormPassword('');
-    setFormPermissions([]);
     setFormError(null);
     setEditorMode('create');
   }
@@ -248,7 +233,6 @@ export function UsersManagementPanel() {
     setFormRole(u.role);
     setFormStatus(u.account_status);
     setFormPassword('');
-    setFormPermissions(u.permissions || []);
     setFormError(null);
     setEditorMode('edit');
   }
@@ -470,7 +454,7 @@ export function UsersManagementPanel() {
       <AdvancedDataTable
         tableId="admin_users"
         title="Advanced User Management (Admin Only)"
-        subtitle="Create, edit, soft-delete, restore, assign permissions, bulk import/export, and inspect user activity"
+        subtitle="Create, edit, soft-delete, restore, assign roles, bulk import/export, and inspect user activity"
         rows={filteredUsers}
         columns={columns}
         exportFilename="argivit-users"
@@ -860,27 +844,6 @@ export function UsersManagementPanel() {
                   placeholder="Min 8 chars, Aa1!"
                   className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-sm"
                 />
-              </div>
-            </div>
-
-            <div>
-              <div className="mb-1.5 text-xs font-medium text-[#334155]">Granular Permissions</div>
-              <div className="grid grid-cols-2 gap-2 rounded-xl border border-[#E2E8E4] bg-[#F7F9F8] p-3 text-xs">
-                {ALL_PERMISSIONS.map((perm) => (
-                  <label key={perm.id} className="inline-flex items-center gap-2">
-                    <input
-                      type="checkbox"
-                      checked={formPermissions.includes(perm.id)}
-                      onChange={() =>
-                        setFormPermissions((prev) =>
-                          prev.includes(perm.id) ? prev.filter((p) => p !== perm.id) : [...prev, perm.id]
-                        )
-                      }
-                      className="accent-[#15803D]"
-                    />
-                    <span>{perm.label}</span>
-                  </label>
-                ))}
               </div>
             </div>
 
