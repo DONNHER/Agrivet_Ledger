@@ -22,8 +22,12 @@ final class AuthenticateSession
         if (str_starts_with($token, 'pos-sync-')) {
             $isBatch = $request->isMethod('POST') && $request->is('api/v1/sync/batches');
             $isCatalog = $request->isMethod('GET') && $request->is('api/v1/pos/sync/catalog');
-            if (!$isBatch && !$isCatalog) {
-                return Api::fail('This credential can only sync an enrolled register.', 403);
+            $isPickupLookup = config('argivit.pos_device_pickup')
+                && $request->isMethod('GET') && $request->is('api/v1/pos/orders/scan/*');
+            $isPickupCheckout = config('argivit.pos_device_pickup')
+                && $request->isMethod('POST') && $request->is('api/v1/pos/orders/*/fulfill');
+            if (!$isBatch && !$isCatalog && !$isPickupLookup && !$isPickupCheckout) {
+                return Api::fail('This credential is limited to enrolled register operations.', 403);
             }
             $credential = DB::table('cashier_sync_credentials')->where('token_digest', hash('sha256', $token))
                 ->where('expires_at', '>', Api::now())->first();
@@ -33,8 +37,11 @@ final class AuthenticateSession
                 || !hash_equals($credential->password_version, hash('sha256', $passwordHash))) {
                 return Api::fail('Register enrollment is expired or unavailable.', 401);
             }
-            if ($isBatch && $request->input('terminal_id') !== $credential->terminal_id) {
+            if (($isBatch || $isPickupCheckout) && $request->input('terminal_id') !== $credential->terminal_id) {
                 return Api::fail('This credential belongs to another terminal.', 403);
+            }
+            if ($isPickupCheckout && $request->input('payment_method', 'cash') !== 'cash') {
+                return Api::fail('Enrolled registers can only record cash payments.', 403);
             }
         } elseif ($claims = Sessions::internal($token)) {
             $session = Sql::one('SELECT id, expires_at, revoked_at, remembered, last_active_at FROM user_sessions WHERE id = ? AND user_id = ?',

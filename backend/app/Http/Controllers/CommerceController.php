@@ -287,19 +287,39 @@ final class CommerceController
             return Api::fail('This pre-order was cancelled.', 400);
         }
 
-        return Api::ok('Pre-order retrieved for POS fulfillment.', $this->withOrderItems($order));
+        if ($order['status'] !== 'confirmed') {
+            return Api::fail('Confirm this pre-order before pickup.', 409);
+        }
+
+        return Api::ok('Pre-order retrieved for POS fulfillment.', $this->withOrderItems($order))
+            ->header('Cache-Control', 'no-store');
     }
 
     public function fulfillOrder(Request $request, string $id): JsonResponse
     {
-        $validator = Validator::make($request->all(), self::TENDER_RULES);
+        $validator = Validator::make($request->all(), array_replace(self::CART_RULES, self::TENDER_RULES, [
+            'items' => 'sometimes|array|list|max:200',
+            'client_sale_id' => 'sometimes|required|uuid',
+        ]));
         if ($validator->fails()) {
             return Api::fail('Invalid fulfillment payload.', 422);
         }
         $data = $validator->validated();
         $actor = Api::actor($request);
+        $terminal = $data['terminal_id'] ?? Sales::DEFAULT_TERMINAL;
+        $saleId = Sales::saleId($data['client_sale_id'] ?? null);
 
-        return Sql::serialized(Sql::REGISTER_WRITES, function () use ($id, $data, $actor): JsonResponse {
+        return Sql::serialized(Sql::REGISTER_WRITES, function () use ($id, $data, $actor, $terminal, $saleId): JsonResponse {
+            if (isset($data['client_sale_id'])) {
+                $existing = Sql::one('SELECT * FROM sales WHERE id = ?', [$saleId]);
+                if ($existing !== null) {
+                    if ($existing['order_id'] !== $id || $existing['cashier_id'] !== $actor['id'] || $existing['terminal_id'] !== $terminal) {
+                        return Api::fail('This sale reference already belongs to another transaction.', 409);
+                    }
+
+                    return Api::ok('This pre-order sale was already recorded.', Sales::withItems($existing));
+                }
+            }
             $order = Sql::one('SELECT * FROM orders WHERE id = ?', [$id]);
             if ($order === null) {
                 return Api::fail('Pre-order not found.', 404);
@@ -308,19 +328,18 @@ final class CommerceController
                 return Api::fail('Order cannot be fulfilled in its current state.', 409);
             }
 
-            $items = $this->orderSaleItems($id);
+            $items = array_merge($this->orderSaleItems($id), $this->resolveCart($data['items'] ?? [], false));
             $this->checkStock($items, 'Insufficient stock for');
             $now = Api::now();
-            $saleId = Sales::saleId();
             $number = Sales::saleNumber($saleId);
             $sale = Sales::record([
                 'id' => $saleId,
                 'sale_number' => $number,
                 'cashier_id' => $actor['id'],
-                'terminal_id' => $data['terminal_id'] ?? Sales::DEFAULT_TERMINAL,
+                'terminal_id' => $terminal,
                 'order_id' => $id,
                 'shareholder_id' => $order['shareholder_id'],
-                'total' => $order['total'],
+                'total' => round(array_sum(array_column($items, 'line_total')), 2),
                 'payment_method' => $data['payment_method'] ?? 'cash',
                 'status' => 'completed',
                 'source' => 'preorder_fulfillment',

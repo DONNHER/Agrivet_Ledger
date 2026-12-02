@@ -14,6 +14,8 @@ contextBridge.exposeInMainWorld('argivitDesktop', {
   syncHealth: () => ipcRenderer.invoke('cashier:sync-health'),
   syncCatalog: () => ipcRenderer.invoke('cashier:sync-catalog'),
   syncSales: () => ipcRenderer.invoke('cashier:sync-sales'),
+  retrieveOrder: (token) => ipcRenderer.invoke('cashier:retrieve-order', token),
+  fulfillOrder: (orderId, checkout) => ipcRenderer.invoke('cashier:fulfill-order', orderId, checkout),
   internetOnline: () => ipcRenderer.invoke('cashier:internet-online'),
   setServerOrigin: (origin) => ipcRenderer.invoke('cashier:set-server-origin', origin),
 });

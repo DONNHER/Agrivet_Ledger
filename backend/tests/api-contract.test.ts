@@ -25,6 +25,7 @@ const env = {
   ARGIVIT_ALLOW_DEMO_AUTH: 'true',
   ARGIVIT_EMAIL_MFA: 'false',
   ARGIVIT_NOTIFICATION_STREAM: 'true',
+  ARGIVIT_POS_DEVICE_PICKUP: 'true',
   ARGIVIT_TEST_API_REQUESTS_PER_MINUTE: '1000',
   ARGIVIT_BACKUP_DIRECTORY: path.join(tempDir, 'backups'),
   DOCUMENT_STORAGE_DISK: 'local',
@@ -595,18 +596,46 @@ test('online order draft -> confirm -> POS scan & fulfill, plus ownership guard'
   assert.equal(confirmRes.json.data.status, 'confirmed');
 
   const cashier = await cashierSignIn();
-  const scanRes = await api<{ id: string }>(`/pos/orders/scan/${draftRes.json.data.token_code}`, {
-    token: cashier.token,
+  const enrollment = await api<{ token: string }>('/pos/enroll', {
+    method: 'POST', token: cashier.token, body: { password: 'Argivit2026!' },
   });
-  assert.equal(scanRes.status, 200);
+  assert.equal(enrollment.status, 200);
+  const deviceToken = enrollment.json.data.token;
+  assert.equal((await api('/auth/me', { token: deviceToken })).status, 403);
+  const lookup = '/pos/orders/scan/' + draftRes.json.data.token_code;
+  assert.equal((await api(lookup, { token: deviceToken })).status, 200);
 
-  const fulfillRes = await api<{ total: number }>(`/pos/orders/${draftRes.json.data.id}/fulfill`, {
-    method: 'POST',
-    token: cashier.token,
-    body: { payment_method: 'cash', terminal_id: 'TERMINAL-001' },
-  });
-  assert.equal(fulfillRes.status, 201);
-  assert.equal(fulfillRes.json.data.total, 1250);
+  const balance = () => Number(db.query("SELECT quantity_base FROM inventory_balances WHERE product_id = 'prod-1'")[0].quantity_base);
+  const beforeStock = balance();
+  const checkout = {
+    payment_method: 'cash',
+    terminal_id: 'TERMINAL-001',
+    client_sale_id: '4aa87eed-c781-4df2-966e-a20774cab2f3',
+    items: [{ product_id: 'prod-1', unit_id: 'unit-1-sack', quantity: 1 }],
+  };
+  const fulfill = (body: typeof checkout) => api<{ id: string; total: number; items: unknown[] }>(
+    '/pos/orders/' + draftRes.json.data.id + '/fulfill', { method: 'POST', token: deviceToken, body },
+  );
+  assert.equal((await fulfill({ ...checkout, terminal_id: 'OTHER-TERMINAL' })).status, 403);
+  assert.equal((await fulfill({ ...checkout, payment_method: 'gcash' })).status, 403);
+
+  const tooMany = Math.floor(beforeStock / 50);
+  const rejected = await fulfill({ ...checkout, items: [{ ...checkout.items[0], quantity: tooMany }] });
+  assert.equal(rejected.status, 422);
+  assert.equal(balance(), beforeStock);
+  assert.equal((await api(lookup, { token: deviceToken })).status, 200);
+
+  const complete = await fulfill(checkout);
+  assert.equal(complete.status, 201);
+  assert.equal(complete.json.data.total, 2500);
+  assert.equal(complete.json.data.items.length, 2);
+  assert.equal(balance(), beforeStock - 100);
+
+  const replay = await fulfill(checkout);
+  assert.equal(replay.status, 200);
+  assert.equal(replay.json.data.id, complete.json.data.id);
+  assert.equal(balance(), beforeStock - 100);
+  assert.equal((await api(lookup, { token: deviceToken })).status, 409);
 });
 
 test('loan applications/me, review, disbursement, schedule, payment allocation, and history', async () => {

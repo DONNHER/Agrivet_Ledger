@@ -15,6 +15,8 @@ interface ConfirmDialogProps {
   cancelLabel?: string;
   tone?: 'green' | 'amber' | 'red';
   isPending?: boolean;
+  confirmDisabled?: boolean;
+  alternateAction?: { label: string; onClick: () => void };
   onConfirm: () => void;
   onCancel: () => void;
 }
@@ -28,6 +30,8 @@ export function ConfirmDialog({
   cancelLabel = 'Cancel',
   tone = 'green',
   isPending = false,
+  confirmDisabled = false,
+  alternateAction,
   onConfirm,
   onCancel,
 }: ConfirmDialogProps) {
@@ -114,7 +118,13 @@ export function ConfirmDialog({
             </dl>
           ) : null}
 
-          <div className="flex items-center justify-end gap-2.5 pt-1">
+          <div className="flex flex-wrap items-center justify-end gap-2.5 pt-1">
+            {alternateAction && (
+              <button type="button" onClick={alternateAction.onClick} disabled={isPending}
+                className="rounded-lg border border-red-200 bg-white px-4 py-2 text-xs font-semibold text-red-700 hover:bg-red-50 disabled:opacity-40">
+                {alternateAction.label}
+              </button>
+            )}
             <button
               type="button"
               disabled={isPending}
@@ -125,7 +135,7 @@ export function ConfirmDialog({
             </button>
             <button
               type="button"
-              disabled={isPending}
+              disabled={isPending || confirmDisabled}
               onClick={onConfirm}
               className={`rounded-lg px-4 py-2 text-xs font-semibold text-white transition-colors disabled:opacity-50 whitespace-nowrap ${confirmBtn}`}
             >

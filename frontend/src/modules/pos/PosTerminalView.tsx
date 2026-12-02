@@ -13,7 +13,7 @@ import {
 import { apiRequest, ApiError } from '../../lib/api';
 import { useTranslate } from '../../lib/language';
 import { convertToBaseUnit, roundCurrency, roundQuantity } from '../../lib/domainRules';
-import { createPosSaleId, getDesktopPosBridge, isPosConnectionError, loadPosCatalog, savePosCatalog } from '../../lib/posOffline';
+import { createPosSaleId, getDesktopPosBridge, isPosConnectionError, loadPosCatalog, savePosCatalog, type PickupCheckout } from '../../lib/posOffline';
 import { fetchOnlinePosCatalog } from '../../lib/posCatalog';
 import {
   classifyScannedCode,
@@ -22,7 +22,6 @@ import {
   connectUsbThermalPrinter,
   findLocalBarcodeMatch,
   isRapidScannerBurst,
-  pickDefaultProductUnit,
   playScannerBeep,
   type ConnectedThermalPrinter,
 } from '../../lib/posHardware';
@@ -40,6 +39,7 @@ import { PosSalesReturnsLedger } from './PosSalesReturnsLedger';
 import { PosSavedSales } from './PosSavedSales';
 import { ConfirmDialog, type ConfirmDetailRow } from '../../components/ui/ConfirmDialog';
 import { PaginationBar, type PaginationMeta } from '../../components/ui/PaginationBar';
+import { ProductSelectionDialog } from '../../components/ui/ProductSelectionDialog';
 import { QuantityStepper } from '../../components/ui/QuantityStepper';
 import { EmptyState, ErrorState, LoadingSkeleton } from '../../components/ui/StateViews';
 
@@ -95,7 +95,7 @@ function loadHardwareSettings(): PosHardwareSettings {
 
 type PendingPosConfirm =
   | { kind: 'checkout' }
-  | { kind: 'fulfill'; order: Order }
+  | { kind: 'load-pickup'; order: Order }
   | { kind: 'return'; sale: Sale; reason: string }
   | { kind: 'delete-cart-all' }
   | {
@@ -162,6 +162,7 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
     []
   );
   const [pendingConfirm, setPendingConfirm] = useState<PendingPosConfirm | null>(null);
+  const [productSelection, setProductSelection] = useState<{ product: Product; unitId?: string } | null>(null);
 
   // Wired 1D Barcode Scanner & 80mm Thermal Printer states
   const [hardwareSettings, setHardwareSettings] = useState<PosHardwareSettings>(loadHardwareSettings);
@@ -171,8 +172,9 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
   const [hidScannerDetected, setHidScannerDetected] = useState(false);
   const [isHardwareBusy, setIsHardwareBusy] = useState(false);
   const [previewReceiptSale, setPreviewReceiptSale] = useState<Sale | null>(null);
-  const checkoutAttempt = useRef<{ cart: typeof cart; id: string } | null>(null);
+  const checkoutAttempt = useRef<{ cart: typeof cart; id: string; orderId?: string } | null>(null);
 
+  const transactionHeadingRef = useRef<HTMLHeadingElement>(null);
   const productListRef = useRef<HTMLDivElement | null>(null);
   const tokenInputRef = useRef<HTMLInputElement | null>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
@@ -183,6 +185,8 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
     lastAt: 0,
   });
 
+  const transactionLineCount = cart.length + (scannedOrder?.items.length ?? 0);
+  const transactionTotal = roundCurrency(getTotal() + Number(scannedOrder?.total ?? 0));
   const selectedCartLines = cart.filter((line) => selectedCartKeys.includes(cartLineKey(line)));
 
   const toggleCartLineSelection = useCallback((key: string) => {
@@ -268,6 +272,17 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
     }
     return stock;
   }, [catalogById, offlineOutbox, terminalId]);
+  const pickupStock = useMemo(() => {
+    const stock = new Map<string, number>();
+    for (const item of scannedOrder?.items ?? []) {
+      const quantity = convertToBaseUnit(item.quantity, item.conversion_factor);
+      stock.set(item.product_id, roundQuantity((stock.get(item.product_id) ?? 0) + quantity));
+    }
+    return stock;
+  }, [scannedOrder]);
+
+  const reservedStock = (productId: string) =>
+    (offlineMode ? queuedStock.get(productId) ?? 0 : 0) + (pickupStock.get(productId) ?? 0);
   const PRODUCTS_PER_PAGE = 10;
   const catalog = catalogCacheQuery.data ?? [];
   const offlineFiltered = offlineMode
@@ -327,14 +342,21 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
     productListRef.current?.scrollTo({ top: 0 });
   }, [currentProductPage, debouncedQuery, tab]);
 
-  const addProductUnit = useCallback((product: Product, unit: ProductUnit) => {
-    const remaining = availableForCart(product, offlineMode ? queuedStock.get(product.id) ?? 0 : 0, usePosStore.getState().cart);
-    if (remaining < unit.conversion_factor) {
+  function showTransaction() {
+    window.requestAnimationFrame(() => {
+      transactionHeadingRef.current?.scrollIntoView({ block: 'nearest' });
+      transactionHeadingRef.current?.focus({ preventScroll: true });
+    });
+  }
+
+  function addProductUnit(product: Product, unit: ProductUnit, quantity: number) {
+    const remaining = availableForCart(product, reservedStock(product.id), usePosStore.getState().cart);
+    if (remaining < convertToBaseUnit(quantity, unit.conversion_factor)) {
       setFeedback({
         tone: 'red',
         text: t('Not enough stock for {unit} of {product}.', { unit: unit.unit_name, product: product.name }),
       });
-      return false;
+      return;
     }
 
     addToCart({
@@ -345,9 +367,10 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
       unit_name: unit.unit_name,
       conversion_factor: unit.conversion_factor,
       unit_price: unit.selling_price,
-    });
-    return true;
-  }, [addToCart, offlineMode, queuedStock, setFeedback, t]);
+    }, quantity);
+    setProductSelection(null);
+    showTransaction();
+  }
 
   const updateHardwareSettings = useCallback((patch: Partial<PosHardwareSettings>) => {
     setHardwareSettings((prev) => {
@@ -427,58 +450,112 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
     },
   });
 
+  function loadPickup(order: Order, replace: boolean) {
+    if (replace) {
+      clearCart();
+      setSelectedCartKeys([]);
+    }
+    setScannedOrder(order);
+    setPendingConfirm(null);
+    setTokenInput('');
+    showTransaction();
+    setFeedback({
+      tone: 'green',
+      text: t('Loaded pre-order {order} ({member}).', { order: order.order_number, member: order.shareholder_name ?? '' }),
+    });
+  }
+
   const scanMutation = useMutation({
+    networkMode: 'always',
     mutationFn: async (token: string) => {
-      const res = await apiRequest<Order>(`/pos/orders/scan/${encodeURIComponent(token.trim())}`);
+      const desktop = getDesktopPosBridge();
+      if (localCashier && desktop) return desktop.retrieveOrder(token.trim());
+      if (serverOffline) throw new Error(t('Reconnect to look up pre-orders.'));
+      const res = await apiRequest<Order>('/pos/orders/scan/' + encodeURIComponent(token.trim()), {
+        signal: AbortSignal.timeout(6500),
+        cache: 'no-store',
+      });
       return res.data;
     },
     onSuccess: (order) => {
-      setScannedOrder(order);
-      setFeedback({
-        tone: 'green',
-        text: t('Loaded pre-order {order} ({member}).', { order: order.order_number, member: order.shareholder_name ?? '' }),
-      });
+      if (!session || session.user.id !== useAppStore.getState().session?.user.id) return;
+      const current = usePosStore.getState();
+      if (current.scannedOrder?.id === order.id) {
+        setTokenInput('');
+        showTransaction();
+      } else if (current.cart.length || current.scannedOrder) {
+        setPendingConfirm({ kind: 'load-pickup', order });
+      } else {
+        loadPickup(order, false);
+      }
     },
     onError: (err) => {
-      setScannedOrder(null);
       setFeedback({
         tone: 'red',
-        text: err instanceof ApiError ? err.message : t('Unable to find pre-order token.'),
+        text: err instanceof Error
+          ? err.message.replace(/^Error invoking remote method '[^']+': Error: /, '')
+          : t('Unable to find pre-order token.'),
       });
     },
   });
 
   const fulfillMutation = useMutation({
-    mutationFn: async (orderId: string) => {
-      const res = await apiRequest<Sale>(`/pos/orders/${orderId}/fulfill`, {
+    networkMode: 'always',
+    mutationFn: async ({ orderId, checkout }: { orderId: string; checkout: PickupCheckout }) => {
+      const desktop = getDesktopPosBridge();
+      if (localCashier && desktop) return desktop.fulfillOrder(orderId, checkout);
+      if (serverOffline) throw new Error(t('Reconnect to fulfill pre-orders.'));
+      const res = await apiRequest<Sale>('/pos/orders/' + orderId + '/fulfill', {
         method: 'POST',
-        body: JSON.stringify({ terminal_id: terminalId, payment_method: paymentMethod }),
+        signal: AbortSignal.timeout(12000),
+        body: JSON.stringify({ ...checkout, terminal_id: terminalId, payment_method: paymentMethod }),
       });
       return res.data;
     },
     onSuccess: (sale) => {
+      if (!session || session.user.id !== useAppStore.getState().session?.user.id) return;
+      checkoutAttempt.current = null;
       setPendingConfirm(null);
+      clearCart();
+      setSelectedCartKeys([]);
       setScannedOrder(null);
       setTokenInput('');
       setLastReceipt(sale);
       setPreviewReceiptSale(sale);
       setFeedback({ tone: 'green', text: t('Pre-order fulfilled as POS sale {sale}.', { sale: sale.sale_number }) });
-      queryClient.invalidateQueries({ queryKey: ['pos-product-search'] });
-      queryClient.invalidateQueries({ queryKey: ['pos-catalog-cache'] });
-      queryClient.invalidateQueries({ queryKey: ['pos-sales'] });
-      queryClient.invalidateQueries({ queryKey: ['orders'] });
+      for (const key of ['pos-product-search', 'pos-catalog-cache', 'pos-sales', 'reports-overview', 'orders']) {
+        void queryClient.invalidateQueries({ queryKey: [key] });
+      }
     },
     onError: (err) => {
       setPendingConfirm(null);
       setFeedback({
         tone: 'red',
-        text: err instanceof ApiError ? err.message : t('Unable to fulfill pre-order.'),
+        text: err instanceof Error
+          ? err.message.replace(/^Error invoking remote method '[^']+': Error: /, '')
+          : t('Unable to fulfill pre-order.'),
       });
     },
   });
 
+  const checkoutBusy = checkoutMutation.isPending || fulfillMutation.isPending;
+
   function handleCheckout() {
-    if (cart.length === 0 || !session || checkoutMutation.isPending) return;
+    if (!transactionLineCount || !session || checkoutBusy) return;
+    if (scannedOrder) {
+      const orderId = scannedOrder.id;
+      const attempt = checkoutAttempt.current;
+      const saleId = attempt?.cart === cart && attempt.orderId === orderId ? attempt.id : createPosSaleId();
+      checkoutAttempt.current = { cart, id: saleId, orderId };
+      fulfillMutation.mutate({
+        orderId,
+        checkout: {
+          client_sale_id: saleId,
+          items: cart.map(({ product_id, unit_id, quantity }) => ({ product_id, unit_id, quantity })),
+        },
+      });
+      return;
+    }
     const items = cart.map((line) => {
       const factor = (offlineMode ? catalogById.get(line.product_id)?.units.find((unit) => unit.id === line.unit_id)?.conversion_factor : undefined) ?? line.conversion_factor;
       return {
@@ -493,7 +570,7 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
       setFeedback({ tone: 'red', text: t('Each item must have a positive quantity at the supported precision.') });
       return;
     }
-    const saleId = checkoutAttempt.current?.cart === cart ? checkoutAttempt.current.id : createPosSaleId();
+    const saleId = checkoutAttempt.current?.cart === cart && !checkoutAttempt.current.orderId ? checkoutAttempt.current.id : createPosSaleId();
     checkoutAttempt.current = { cart, id: saleId };
     setFeedback(null);
     checkoutMutation.mutate({
@@ -517,13 +594,8 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
       case 'checkout':
         handleCheckout();
         break;
-      case 'fulfill':
-        if (offlineMode) {
-          setPendingConfirm(null);
-          setFeedback({ tone: 'amber', text: t('Reconnect to fulfill pre-orders.') });
-          break;
-        }
-        fulfillMutation.mutate(pendingConfirm.order.id);
+      case 'load-pickup':
+        if (!usePosStore.getState().scannedOrder) loadPickup(pendingConfirm.order, false);
         break;
       case 'delete-cart-selected':
         for (const line of pendingConfirm.lines) {
@@ -534,6 +606,7 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
         break;
       case 'delete-cart-all':
         clearCart();
+        setScannedOrder(null);
         setSelectedCartKeys([]);
         setPendingConfirm(null);
         break;
@@ -550,6 +623,20 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
     ? (() => {
         switch (pendingConfirm.kind) {
           case 'checkout':
+            if (scannedOrder) {
+              return {
+                title: t('Confirm Pre-Order Fulfillment'),
+                description: t('Complete this sale, record payment, and deduct stock from central warehouse balances.'),
+                details: [
+                  { label: t('Order Number'), value: scannedOrder.order_number },
+                  { label: t('Line Items'), value: t('{count} line(s)', { count: transactionLineCount }) },
+                  { label: t('Payment Method'), value: t('cash').toUpperCase() },
+                  { label: t('Total Due'), value: formatPHP(transactionTotal) },
+                ],
+                confirmLabel: t('Complete Pickup'),
+                tone: 'green',
+              };
+            }
             return {
               title: offlineMode ? t('Confirm Offline Cash Sale') : t('Confirm POS Checkout Sale'),
               description: offlineMode
@@ -563,19 +650,18 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
               confirmLabel: offlineMode ? t('Save Offline Sale') : t('Complete Sale'),
               tone: offlineMode ? 'amber' : 'green',
             };
-          case 'fulfill':
+          case 'load-pickup':
             return {
-              title: t('Confirm Pre-Order Fulfillment'),
-              description:
-                t('Convert this confirmed shareholder pre-order into a completed POS sale and deduct stock.'),
+              title: t('Load Pre-Order'),
+              description: scannedOrder
+                ? t('A pickup is already loaded. Clear the transaction to replace it, or cancel to keep it.')
+                : t('Keep the current items and add this pickup, or clear the transaction and load only the pickup.'),
               details: [
                 { label: t('Order Number'), value: pendingConfirm.order.order_number },
-                { label: t('Token'), value: pendingConfirm.order.token_code },
-                { label: t('Payment Method'), value: t('cash').toUpperCase() },
                 { label: t('Total'), value: formatPHP(pendingConfirm.order.total) },
               ],
-              confirmLabel: t('Fulfill & Deduct Stock'),
-              tone: 'green',
+              confirmLabel: t('Add to Transaction'),
+              tone: 'amber',
             };
           case 'return':
             return {
@@ -613,8 +699,8 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
               title: t('Clear Entire Cart'),
               description: t('Remove all items from the current transaction cart?'),
               details: [
-                { label: t('Line Items'), value: t('{count} line(s)', { count: cart.length }) },
-                { label: t('Cart Total'), value: formatPHP(getTotal()) },
+                { label: t('Line Items'), value: t('{count} line(s)', { count: transactionLineCount }) },
+                { label: t('Cart Total'), value: formatPHP(transactionTotal) },
               ],
               confirmLabel: t('Delete All'),
               tone: 'red',
@@ -626,6 +712,7 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
   const processScannedBarcode = useCallback(
     async (rawCode: string) => {
       const state = useAppStore.getState();
+      if (pendingConfirm || productSelection || hardwareModalOpen || previewReceiptSale || checkoutBusy || scanMutation.isPending) return;
       if (getDesktopPosBridge() && state.offlineMode && !state.session?.local_cashier) return;
       const classified = classifyScannedCode(rawCode);
       if (!classified) return;
@@ -633,17 +720,13 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
       if (classified.kind === 'order_token') {
         setTokenInput(classified.normalized);
         if (hardwareSettings.scannerSound) playScannerBeep(true);
-        if (offlineMode) {
-          setFeedback({ tone: 'amber', text: t('Reconnect to look up pre-orders.') });
-          return;
-        }
         scanMutation.mutate(classified.normalized);
         return;
       }
 
       const code = classified.normalized;
       const localPool = catalogCacheQuery.data ?? [];
-      let matched = findLocalBarcodeMatch(localPool, code);
+      let matched = findLocalBarcodeMatch(visibleProducts, code) ?? findLocalBarcodeMatch(localPool, code);
 
       if (!matched && !offlineMode) {
         try {
@@ -665,42 +748,34 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
         return;
       }
 
-      const unit = pickDefaultProductUnit(matched);
-      if (!unit) {
-        if (hardwareSettings.scannerSound) playScannerBeep(false);
-        setFeedback({
-          tone: 'red',
-          text: t('{product} has no selling unit configured.', { product: matched.name }),
-        });
-        return;
-      }
-
-      if (!addProductUnit(matched, unit)) {
-        if (hardwareSettings.scannerSound) playScannerBeep(false);
-        return;
-      }
+      setProductSelection({ product: matched });
       if (hardwareSettings.scannerSound) playScannerBeep(true);
-      setFeedback({
-        tone: 'green',
-        text: t('1D Scan: Added 1 × {unit} {product} ({code}).', { unit: unit.unit_name, product: matched.name, code: matched.barcode || matched.sku }),
-      });
     },
     [
-      addProductUnit,
       catalogCacheQuery.data,
+      checkoutBusy,
+      hardwareModalOpen,
       hardwareSettings.scannerSound,
       offlineMode,
-      t,
+      pendingConfirm,
+      previewReceiptSale,
+      productSelection,
       scanMutation,
+      setFeedback,
+      t,
+      visibleProducts,
     ]
   );
+
+  const processLatestScan = useRef(processScannedBarcode);
+  useEffect(() => { processLatestScan.current = processScannedBarcode; }, [processScannedBarcode]);
 
   // Global USB HID Keyboard Wedge listener for wired 1D barcode scanners
   useEffect(() => {
     if (paused || tab !== 'register' || !hardwareSettings.hidWedgeArmed) return;
 
     function onWindowKeyDown(e: KeyboardEvent) {
-      if (pendingConfirm || hardwareModalOpen || previewReceiptSale) return;
+      if (pendingConfirm || productSelection || hardwareModalOpen || previewReceiptSale || checkoutBusy || scanMutation.isPending) return;
 
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
@@ -742,6 +817,9 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
     paused,
     pendingConfirm,
     previewReceiptSale,
+    productSelection,
+    checkoutBusy,
+    scanMutation.isPending,
     processScannedBarcode,
     tab,
   ]);
@@ -777,10 +855,7 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
 
   function handleScanSubmit(e: FormEvent) {
     e.preventDefault();
-    if (offlineMode) {
-      setFeedback({ tone: 'amber', text: t('Reconnect to look up pre-orders.') });
-      return;
-    }
+    if (pendingConfirm || productSelection || scanMutation.isPending || checkoutBusy) return;
     if (!tokenInput.trim()) {
       setFeedback({
         tone: 'amber',
@@ -790,8 +865,19 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
       tokenInputRef.current?.focus();
       return;
     }
+    const { times, lastAt } = inputBurstRef.current;
+    inputBurstRef.current = { times: [], lastAt: 0 };
+    const rawCode = tokenInput.trim();
+    const scanned = classifyScannedCode(rawCode);
+    const fromScanner = times.length >= 4 && performance.now() - lastAt <= 90 && isRapidScannerBurst(times);
     setHighlightPickup(false);
-    scanMutation.mutate(tokenInput.trim());
+    const knownProduct = findLocalBarcodeMatch(visibleProducts, rawCode) ?? findLocalBarcodeMatch(catalog, rawCode);
+    if (scanned?.kind === 'product_barcode' && !rawCode.toUpperCase().startsWith('ORD-') && (fromScanner || knownProduct)) {
+      setTokenInput('');
+      void processScannedBarcode(rawCode);
+      return;
+    }
+    scanMutation.mutate(rawCode);
   }
 
   async function handleConnectUsbPrinter() {
@@ -831,7 +917,7 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
     try {
       const handle = await connectSerialBarcodeScanner(
         (code) => {
-          void processScannedBarcode(code);
+          void processLatestScan.current(code);
         },
         () => {
           setSerialScannerHandle(null);
@@ -947,57 +1033,13 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
                 </div>
                 <button
                   type="submit"
-                  disabled={scanMutation.isPending}
+                  disabled={scanMutation.isPending || checkoutBusy}
                   className="rounded-lg border border-[#15803D] bg-white px-4 py-1.5 text-xs font-medium text-[#15803D] hover:bg-[#F0FDF4] whitespace-nowrap shrink-0"
                 >
                   {scanMutation.isPending ? t('Checking...') : t('Retrieve Order')}
                 </button>
               </form>
 
-              {scannedOrder ? (
-                <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-3 space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <div className="font-mono text-xs font-semibold text-[#0F172A]">
-                        {scannedOrder.order_number} · {scannedOrder.token_code}
-                      </div>
-                      <div className="text-[11px] text-[#475569]">
-                        {t('Shareholder')}: {scannedOrder.shareholder_name} ({scannedOrder.membership_number})
-                      </div>
-                    </div>
-                    <div className="font-mono text-sm font-bold text-[#15803D] tabular-nums">
-                      {formatPHP(scannedOrder.total)}
-                    </div>
-                  </div>
-                  <div className="max-h-24 divide-y divide-emerald-200/70 overflow-y-auto border-t border-emerald-200 pt-1.5 text-xs">
-                    {scannedOrder.items.map((item) => (
-                      <div key={item.id} className="flex justify-between py-1">
-                        <span>
-                          {item.product_name} · {item.quantity} × {item.unit_name}
-                        </span>
-                        <span className="font-mono tabular-nums">{formatPHP(item.line_total)}</span>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="flex justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setScannedOrder(null)}
-                      className="rounded-lg border border-[#CBD5E1] bg-white px-3 py-1 text-xs font-medium text-[#334155]"
-                    >
-                      {t('Clear')}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={fulfillMutation.isPending}
-                      onClick={() => setPendingConfirm({ kind: 'fulfill', order: scannedOrder })}
-                      className="rounded-lg bg-[#15803D] px-3.5 py-1 text-xs font-medium text-white hover:bg-[#166534]"
-                    >
-                      {fulfillMutation.isPending ? t('Fulfilling...') : t('Fulfill & Deduct Stock')}
-                    </button>
-                  </div>
-                </div>
-              ) : null}
             </div>
 
             {/* Indexed Search Card (10 per page with on-demand pagination) */}
@@ -1065,7 +1107,7 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
                 ) : (
                   <div className="grid grid-cols-[repeat(auto-fill,minmax(min(100%,14rem),1fr))] gap-3">
                     {visibleProducts.map((product) => {
-                      const queued = offlineMode ? queuedStock.get(product.id) ?? 0 : 0;
+                      const queued = reservedStock(product.id);
                       const remaining = availableForCart(product, queued, cart);
                       return (
                         <article key={product.id} className="flex min-w-0 flex-col gap-3 rounded-lg border border-[#E2E8E4] bg-white p-3">
@@ -1107,8 +1149,9 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
                                     <button
                                       type="button"
                                       aria-label={t('Add {unit} of {product}', { unit: unit.unit_name, product: product.name })}
-                                      onClick={() => addProductUnit(product, unit)}
-                                      className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-md bg-[#15803D] px-3 text-xs font-semibold text-white hover:bg-[#166534] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#15803D]"
+                                      disabled={scanMutation.isPending || checkoutBusy}
+                                      onClick={() => setProductSelection({ product, unitId: unit.id })}
+                                      className="inline-flex min-h-10 shrink-0 items-center gap-1.5 rounded-md bg-[#15803D] px-3 text-xs font-semibold text-white hover:bg-[#166534] focus-visible:outline focus-visible:outline-2 focus-visible:outline-offset-2 focus-visible:outline-[#15803D] disabled:opacity-50"
                                     >
                                       <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                                       {t('Add')}
@@ -1146,12 +1189,12 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
               {/* Pinned Cart Header */}
               <div className="flex shrink-0 items-center justify-between gap-2 border-b border-[#E2E8E4] px-4 py-3">
                 <div className="flex items-center gap-2 min-w-0">
-                  <h2 className="truncate font-display text-base font-semibold text-[#0F172A]">
+                  <h2 ref={transactionHeadingRef} tabIndex={-1} className="truncate font-display text-base font-semibold text-[#0F172A]">
                     {t('Current Transaction')}
                   </h2>
-                  {cart.length > 0 ? (
+                  {transactionLineCount > 0 ? (
                     <span className="rounded-full bg-[#F0FDF4] px-2 py-0.5 font-mono text-[11px] font-semibold text-[#15803D] tabular-nums">
-                      {cart.length}
+                      {transactionLineCount}
                     </span>
                   ) : null}
                 </div>
@@ -1166,7 +1209,7 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
                       <span>{t('Last Receipt')}</span>
                     </button>
                   ) : null}
-                  {cart.length > 0 ? (
+                  {transactionLineCount > 0 ? (
                     <button
                       type="button"
                       aria-label={
@@ -1204,7 +1247,30 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
 
               {/* Internally Scrollable Cart Line Items */}
               <div className="min-h-0 flex-1 overflow-y-auto px-4">
-                {cart.length === 0 ? (
+                {scannedOrder && (
+                  <div className="my-3 rounded-lg border border-emerald-200 bg-emerald-50 p-3 text-xs">
+                    <div className="flex flex-wrap items-start justify-between gap-2">
+                      <div>
+                        <p className="font-semibold text-emerald-900">{t('Pre-order pickup')}</p>
+                        <p className="break-all font-mono text-slate-700">{scannedOrder.order_number}</p>
+                        <p className="text-slate-600">{scannedOrder.shareholder_name}</p>
+                      </div>
+                      <button type="button" onClick={() => setScannedOrder(null)}
+                        className="rounded-md border border-emerald-200 bg-white px-2 py-1 text-slate-700 hover:bg-slate-50">
+                        {t('Remove Pickup')}
+                      </button>
+                    </div>
+                    <ul className="mt-2 divide-y divide-emerald-200">
+                      {scannedOrder.items.map((item) => (
+                        <li key={item.id} className="flex justify-between gap-2 py-1.5">
+                          <span>{item.product_name} · {item.quantity} × {item.unit_name}</span>
+                          <span className="shrink-0 font-mono tabular-nums">{formatPHP(item.line_total)}</span>
+                        </li>
+                      ))}
+                    </ul>
+                  </div>
+                )}
+                {transactionLineCount === 0 ? (
                   <p className="py-10 text-center text-sm text-[#64748B]">
                     {t('Add a product to begin checkout.')}
                   </p>
@@ -1215,7 +1281,7 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
                       const isSelected = selectedCartKeys.includes(key);
                       const product = (offlineMode ? undefined : visibleProducts.find((item) => item.id === line.product_id)) ?? catalogById.get(line.product_id);
                       const factor = product?.units.find((unit) => unit.id === line.unit_id)?.conversion_factor ?? line.conversion_factor;
-                      const maxQty = product ? Math.floor(availableForCart(product, offlineMode ? queuedStock.get(product.id) ?? 0 : 0, cart, line.unit_id) / factor) : undefined;
+                      const maxQty = product ? Math.floor(availableForCart(product, reservedStock(product.id), cart, line.unit_id) / factor) : undefined;
                       return (
                         <div
                           key={key}
@@ -1274,20 +1340,22 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
                 <div className="flex items-baseline justify-between">
                   <span className="text-sm font-medium text-[#475569]">{t('Total Due')}</span>
                   <span className="font-mono text-2xl font-bold text-[#0F172A] tabular-nums">
-                    {formatPHP(getTotal())}
+                    {formatPHP(transactionTotal)}
                   </span>
                 </div>
 
                 <button
                   type="button"
-                  disabled={cart.length === 0 || checkoutMutation.isPending}
+                  disabled={!transactionLineCount || checkoutBusy || scanMutation.isPending}
                   onClick={() => setPendingConfirm({ kind: 'checkout' })}
                   className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#15803D] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#166534] disabled:opacity-50"
                 >
                   <CheckCircle2 className="h-4 w-4" />
                   <span>
-                    {checkoutMutation.isPending
+                    {checkoutBusy
                       ? t('Posting Transaction...')
+                      : scannedOrder
+                      ? t('Complete Pickup')
                       : offlineMode
                       ? t('Save Cash Sale')
                       : t('Complete Sale')}
@@ -1310,6 +1378,18 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
         <PosSalesReturnsLedger offlineMode={serverOffline} onPreviewReceipt={setPreviewReceiptSale} />
       )}
 
+      {productSelection && (
+        <ProductSelectionDialog
+          key={productSelection.product.id + ':' + (productSelection.unitId ?? '')}
+          product={productSelection.product}
+          initialUnitId={productSelection.unitId}
+          availableStock={availableForCart(productSelection.product, reservedStock(productSelection.product.id), cart)}
+          addLabel={t('Add to Transaction')}
+          onAdd={(unit, quantity) => addProductUnit(productSelection.product, unit, quantity)}
+          onClose={() => setProductSelection(null)}
+        />
+      )}
+
       <ConfirmDialog
         open={Boolean(posConfirmConfig)}
         title={posConfirmConfig?.title || ''}
@@ -1318,7 +1398,12 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
         confirmLabel={posConfirmConfig?.confirmLabel}
         cancelLabel={t('Cancel')}
         tone={posConfirmConfig?.tone}
-        isPending={checkoutMutation.isPending || fulfillMutation.isPending}
+        isPending={checkoutBusy}
+        confirmDisabled={pendingConfirm?.kind === 'load-pickup' && Boolean(scannedOrder)}
+        alternateAction={pendingConfirm?.kind === 'load-pickup' ? {
+          label: t('Clear Transaction'),
+          onClick: () => loadPickup(pendingConfirm.order, true),
+        } : undefined}
         onConfirm={handleConfirmAction}
         onCancel={() => setPendingConfirm(null)}
       />

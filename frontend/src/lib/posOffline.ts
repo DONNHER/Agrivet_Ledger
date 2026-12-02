@@ -1,8 +1,13 @@
-import type { AuthSession, OfflineSyncEventPayload, Product } from '../types/domain';
+import type { AuthSession, OfflineSyncEventPayload, Order, Product, Sale, SaleItem } from '../types/domain';
 
 interface DesktopPosSnapshot {
   catalog: Product[] | null;
   outbox: OfflineSyncEventPayload[];
+}
+
+export interface PickupCheckout {
+  client_sale_id: string;
+  items: Pick<SaleItem, 'product_id' | 'unit_id' | 'quantity'>[];
 }
 
 interface DesktopPosBridge {
@@ -12,6 +17,8 @@ interface DesktopPosBridge {
   syncHealth: () => Promise<boolean>;
   syncCatalog: () => Promise<Product[]>;
   syncSales: () => Promise<{ results: Array<{ event_id: string; status: string; reason?: string }> }>;
+  retrieveOrder: (token: string) => Promise<Order>;
+  fulfillOrder: (orderId: string, checkout: PickupCheckout) => Promise<Sale>;
   internetOnline?: () => Promise<boolean>;
   snapshot: () => Promise<DesktopPosSnapshot>;
   saveCatalog: (products: Product[]) => Promise<void>;

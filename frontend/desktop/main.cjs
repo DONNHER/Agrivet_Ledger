@@ -58,6 +58,8 @@ async function launch() {
   });
   handle('sync-catalog', () => cashier.sync('catalog'));
   handle('sync-sales', () => cashier.sync('sales'));
+  handle('retrieve-order', cashier.retrieveOrder);
+  handle('fulfill-order', cashier.fulfillOrder);
   handle('internet-online', async () => {
     try {
       const response = await fetch('https://www.cloudflare.com/cdn-cgi/trace', {

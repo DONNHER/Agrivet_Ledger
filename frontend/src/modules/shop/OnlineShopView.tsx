@@ -19,6 +19,7 @@ import type { Order, Product } from '../../types/domain';
 import { Code128BarcodeSvg } from '../../components/pos/Code128BarcodeSvg';
 import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { QuantityStepper } from '../../components/ui/QuantityStepper';
+import { ProductSelectionDialog } from '../../components/ui/ProductSelectionDialog';
 import { EmptyState, ErrorState, LoadingSkeleton } from '../../components/ui/StateViews';
 
 interface ShopCatalogMeta {
@@ -75,9 +76,6 @@ export function OnlineShopView() {
   const [sort, setSort] = useState<CatalogSort>('name');
   const [orderNotes, setOrderNotes] = useState('');
   const [detailProduct, setDetailProduct] = useState<Product | null>(null);
-  const [dialogUnitId, setDialogUnitId] = useState<string>('');
-  const [dialogQty, setDialogQty] = useState<number>(1);
-  const [dialogAdded, setDialogAdded] = useState(false);
   const [confirmedOrder, setConfirmedOrder] = useState<Order | null>(null);
   const [confirmPreOrderOpen, setConfirmPreOrderOpen] = useState(false);
   const [selectedBagKeys, setSelectedBagKeys] = useState<string[]>([]);
@@ -136,14 +134,7 @@ export function OnlineShopView() {
   }
 
   function openProductDialog(product: Product) {
-    const defaultUnit =
-      product.units.find((u) => u.is_default) || product.units[0];
-    const stock = remainingStock(product);
-    const availableUnit = product.units.find((unit) => unit.conversion_factor <= stock);
     setDetailProduct(product);
-    setDialogUnitId(defaultUnit && defaultUnit.conversion_factor <= stock ? defaultUnit.id : availableUnit?.id || defaultUnit?.id || '');
-    setDialogQty(1);
-    setDialogAdded(false);
   }
 
   function removeBagLine(item: ShopCartLine) {
@@ -488,159 +479,26 @@ export function OnlineShopView() {
         </div>
       )}
 
-      {/* Product Detail Dialog */}
-      {detailProduct ? (
-        (() => {
-          const activeUnit =
-            detailProduct.units.find((u) => u.id === dialogUnitId) ||
-            detailProduct.units.find((u) => u.is_default) ||
-            detailProduct.units[0];
-          const availableStock = remainingStock(detailProduct);
-          const maxQty = activeUnit ? Math.floor(availableStock / activeUnit.conversion_factor) : 0;
-          const canAdd = Boolean(activeUnit) && maxQty >= dialogQty && dialogQty >= 1;
-
-          return (
-            <div className="fixed inset-0 z-50 flex items-center justify-center p-4">
-              <div
-                className="fixed inset-0 bg-slate-900/50"
-                onClick={() => setDetailProduct(null)}
-              />
-              <div
-                role="dialog"
-                aria-modal="true"
-                aria-labelledby="product-dialog-title"
-                className="relative z-10 max-h-[calc(100dvh-2rem)] w-full max-w-lg overflow-y-auto rounded-xl border border-[#E2E8E4] bg-white shadow-xl"
-              >
-                <button
-                  type="button"
-                  aria-label="Close product details"
-                  onClick={() => setDetailProduct(null)}
-                  className="absolute right-3 top-3 z-10 rounded-lg bg-white/90 p-1.5 text-[#334155] shadow-sm hover:bg-white"
-                >
-                  <X className="h-5 w-5" />
-                </button>
-
-                <div className="aspect-[16/10] w-full overflow-hidden bg-[#EEF3F0]">
-                  <img
-                    src={resolveProductImage(detailProduct.image_url)}
-                    alt={detailProduct.name}
-                    referrerPolicy="no-referrer"
-                    className="h-full w-full object-cover"
-                  />
-                </div>
-
-                <div className="space-y-4 p-5 sm:p-6">
-                  <div>
-                    <div className="text-xs text-[#64748B]">
-                      {detailProduct.category_name} ·{' '}
-                      <span className="font-mono">{detailProduct.sku}</span>
-                    </div>
-                    <h2
-                      id="product-dialog-title"
-                      className="mt-1 font-display text-lg font-bold text-[#0F172A]"
-                    >
-                      {detailProduct.name}
-                    </h2>
-                    <p className="mt-2 text-sm leading-relaxed text-[#475569]">
-                      {detailProduct.description}
-                    </p>
-                  </div>
-
-                  <div className="space-y-3 border-t border-[#E2E8E4] pt-4">
-                    <p className="text-xs text-[#475569]">
-                      Available to add: {availableStock.toLocaleString('en-PH')} {detailProduct.base_unit}
-                    </p>
-                    <div className="grid grid-cols-1 gap-2 sm:grid-cols-2">
-                      {detailProduct.units.map((u) => (
-                        <button
-                          key={u.id}
-                          type="button"
-                          aria-pressed={activeUnit?.id === u.id}
-                          disabled={u.conversion_factor > availableStock}
-                          onClick={() => {
-                            setDialogUnitId(u.id);
-                            setDialogQty(1);
-                            setDialogAdded(false);
-                          }}
-                          className={`rounded-md border px-3 py-2 text-left text-xs font-medium transition-colors disabled:opacity-50 ${
-                            activeUnit?.id === u.id
-                              ? 'border-[#15803D] bg-[#F0FDF4] text-[#15803D]'
-                              : 'border-[#E2E8E4] bg-white text-[#475569] hover:bg-[#F7F9F8]'
-                          }`}
-                        >
-                          <span className="block font-semibold">{u.unit_name}</span>
-                          <span className="block">{formatPHP(u.selling_price)}</span>
-                          <span className="block text-slate-600">
-                            {Math.floor(availableStock / u.conversion_factor).toLocaleString('en-PH')} available
-                          </span>
-                        </button>
-                      ))}
-                    </div>
-
-                    <div className="flex flex-wrap items-center justify-between gap-3">
-                      <div>
-                        <div className="font-mono text-xl font-bold text-[#0F172A] tabular-nums">
-                          {activeUnit ? formatPHP(dialogQty * activeUnit.selling_price) : '—'}
-                        </div>
-                        <div className="font-mono text-xs text-[#64748B] tabular-nums">
-                          Line total
-                        </div>
-                      </div>
-
-                      <QuantityStepper
-                        key={activeUnit?.id}
-                        value={dialogQty}
-                        max={maxQty}
-                        label="Quantity to add"
-                        decreaseLabel="Decrease quantity"
-                        increaseLabel="Increase quantity"
-                        onChange={(quantity) => {
-                          setDialogQty(quantity);
-                          setDialogAdded(false);
-                        }}
-                      />
-                    </div>
-
-                    <div className="flex items-center gap-3 pt-1">
-                      <button
-                        type="button"
-                        disabled={!canAdd}
-                        onClick={() => {
-                          if (!activeUnit) return;
-                          addItem(
-                            {
-                              product_id: detailProduct.id,
-                              product_name: detailProduct.name,
-                              sku: detailProduct.sku,
-                              image_url: detailProduct.image_url,
-                              unit_id: activeUnit.id,
-                              unit_name: activeUnit.unit_name,
-                              conversion_factor: activeUnit.conversion_factor,
-                              unit_price: activeUnit.selling_price,
-                            },
-                            dialogQty
-                          );
-                          setDialogAdded(true);
-                        }}
-                        className="flex flex-1 items-center justify-center gap-2 rounded-lg bg-[#15803D] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#166534] disabled:opacity-40"
-                      >
-                        {dialogAdded ? (
-                          <>
-                            <CheckCircle2 className="h-4 w-4" />
-                            <span>Added to Bag</span>
-                          </>
-                        ) : (
-                          <span>Add to Bag</span>
-                        )}
-                      </button>
-                    </div>
-                  </div>
-                </div>
-              </div>
-            </div>
-          );
-        })()
-      ) : null}
+      {detailProduct && (
+        <ProductSelectionDialog
+          key={detailProduct.id}
+          product={detailProduct}
+          availableStock={remainingStock(detailProduct)}
+          addLabel="Add to Bag"
+          addedLabel="Added to Bag"
+          onClose={() => setDetailProduct(null)}
+          onAdd={(unit, quantity) => addItem({
+            product_id: detailProduct.id,
+            product_name: detailProduct.name,
+            sku: detailProduct.sku,
+            image_url: detailProduct.image_url,
+            unit_id: unit.id,
+            unit_name: unit.unit_name,
+            conversion_factor: unit.conversion_factor,
+            unit_price: unit.selling_price,
+          }, quantity)}
+        />
+      )}
 
       {/* Slide-Over Pre-Order Bag Drawer */}
       {cartOpen ? (

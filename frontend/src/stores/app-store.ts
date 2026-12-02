@@ -1,4 +1,5 @@
 import { create } from 'zustand';
+import { usePosStore } from './pos-store';
 import { setStoredToken } from '../lib/api';
 import { getDesktopPosBridge, saveOfflineCashier } from '../lib/posOffline';
 import type { AuthSession, OfflineSyncEventPayload, UserRole } from '../types/domain';
@@ -162,6 +163,9 @@ export const useAppStore = create<AppState>((set) => ({
     setStoredToken(session?.token ?? null, session?.session?.remembered);
     saveOfflineCashier(session);
     set((state) => {
+      if (state.session?.user.id !== session?.user.id) {
+        usePosStore.setState({ cart: [], scannedOrder: null, lastReceipt: null });
+      }
       if (!session) {
         return {
           session: null,
@@ -273,6 +277,7 @@ export const useAppStore = create<AppState>((set) => ({
     void getDesktopPosBridge()?.localSignOut().catch(() => {});
     setStoredToken(null);
     saveOfflineCashier(null);
+    usePosStore.setState({ cart: [], scannedOrder: null, lastReceipt: null });
     set({ session: null, activeWorkspace: 'dashboard' });
   },
 }));

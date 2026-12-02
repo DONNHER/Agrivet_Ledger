@@ -13,6 +13,7 @@ return [
     'jwt_audience' => env('AUTH_JWT_AUDIENCE'),
     'allow_demo_auth' => env('ARGIVIT_ALLOW_DEMO_AUTH', false),
     'email_mfa' => $emailMfa,
+    'pos_device_pickup' => (bool) env('ARGIVIT_POS_DEVICE_PICKUP', false),
     'web_url' => env('ARGIVIT_WEB_URL'),
     'notification_stream' => (bool) env('ARGIVIT_NOTIFICATION_STREAM', false),
     'test_api_requests_per_minute' => env('ARGIVIT_TEST_API_REQUESTS_PER_MINUTE', 100),

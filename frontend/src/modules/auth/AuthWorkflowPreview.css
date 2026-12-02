@@ -1,0 +1,91 @@
+.auth-workflow-stage {
+  --workflow-accent: #9af0c4;
+  --workflow-tile: #c6f4d5;
+  --workflow-edge: #4a9971;
+  --workflow-ink: #155338;
+  position: relative;
+  isolation: isolate;
+  background:
+    radial-gradient(ellipse at 84% 55%, #247551 0%, transparent 62%),
+    linear-gradient(145deg, #0a392b, #092b24);
+}
+
+.auth-workflow-stage[data-workflow='loans'] {
+  --workflow-accent: #f6dba0;
+  --workflow-tile: #fce8b7;
+  --workflow-edge: #9c773f;
+  --workflow-ink: #61451e;
+  background:
+    radial-gradient(ellipse at 84% 55%, #635333 0%, transparent 62%),
+    linear-gradient(145deg, #283e30, #0a2d24);
+}
+
+.auth-workflow-stage::before {
+  position: absolute;
+  z-index: -1;
+  inset: 0;
+  background-image: radial-gradient(circle, #fff2 0.8px, transparent 1px);
+  background-size: 14px 14px;
+  mask-image: linear-gradient(90deg, transparent 38%, black);
+  content: '';
+}
+
+.auth-workflow-label {
+  color: var(--workflow-accent);
+}
+
+.auth-workflow-scene {
+  animation: auth-workflow-enter 420ms ease-out both;
+}
+
+.auth-workflow-art {
+  aspect-ratio: 1;
+  display: grid;
+  place-items: center;
+  position: relative;
+  perspective: 450px;
+}
+
+.auth-workflow-art::before {
+  position: absolute;
+  inset: 64% 1% 5%;
+  border-radius: 50%;
+  background: #031a15;
+  filter: blur(8px);
+  opacity: 0.65;
+  content: '';
+}
+
+.auth-workflow-tile {
+  display: grid;
+  place-items: center;
+  width: 88%;
+  aspect-ratio: 1;
+  border: 1px solid #fffc;
+  border-radius: 24%;
+  background: linear-gradient(140deg, #ffffeb, var(--workflow-tile) 72%);
+  color: var(--workflow-ink);
+  box-shadow: 0 5px 0 var(--workflow-edge), 0 9px 18px #031a1577;
+  transform: rotateX(23deg) rotateY(-22deg) rotateZ(8deg);
+  animation: auth-workflow-float 3600ms ease-in-out infinite;
+}
+
+.auth-workflow-segment {
+  height: 3px;
+  flex: 1;
+  border-radius: 99px;
+  background: #fff3;
+}
+
+.auth-workflow-segment[data-current='true'] {
+  background: var(--workflow-accent);
+}
+
+@keyframes auth-workflow-enter {
+  from { opacity: 0; transform: translateY(6px); }
+  to { opacity: 1; transform: translateY(0); }
+}
+
+@keyframes auth-workflow-float {
+  50% { transform: translateY(-5px) rotateX(20deg) rotateY(-15deg) rotateZ(6deg); }
+}

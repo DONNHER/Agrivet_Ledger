@@ -118,6 +118,7 @@ test('an enrolled cashier can sign in locally after the register is reopened', a
   const secureStorage = {
     isEncryptionAvailable: () => true,
     encryptString: (value) => Buffer.from(value),
+    decryptString: (value) => value.toString(),
   };
   database.setApiOrigin('http://192.168.95.128:8081');
   const network = t.mock.method(globalThis, 'fetch', async () =>
@@ -133,6 +134,27 @@ test('an enrolled cashier can sign in locally after the register is reopened', a
   assert.throws(() => reopened.signIn(user.email, 'wrong password'), /Invalid local cashier credentials/);
   assert.deepEqual(reopened.signIn(user.email, password), user);
   assert.equal(network.mock.callCount(), 1);
+
+  database.setSyncOrigin('https://pos-sync.example.test');
+  const order = { id: 'ord-123', token_code: 'ARG-ORD-TEST' };
+  network.mock.mockImplementationOnce(async (url, options) => {
+    assert.equal(url, 'http://192.168.95.128:8081/api/v1/pos/orders/scan/ARG-ORD-TEST');
+    assert.equal(options.headers.Authorization, 'Bearer pos-sync-test-token');
+    return Response.json({ success: true, data: order });
+  });
+  assert.deepEqual(await reopened.retrieveOrder(order.token_code), order);
+
+  const checkout = {
+    client_sale_id: '4aa87eed-c781-4df2-966e-a20774cab2f3',
+    items: [{ product_id: 'prod-1', unit_id: 'unit-1-sack', quantity: 2 }],
+  };
+  network.mock.mockImplementationOnce(async (url, options) => {
+    assert.equal(url, 'http://192.168.95.128:8081/api/v1/pos/orders/ord-123/fulfill');
+    assert.equal(options.method, 'POST');
+    assert.deepEqual(JSON.parse(options.body), { ...checkout, terminal_id: 'TERMINAL-001', payment_method: 'cash' });
+    return Response.json({ success: true, data: { id: 'sale-123' } });
+  });
+  assert.deepEqual(await reopened.fulfillOrder(order.id, checkout), { id: 'sale-123' });
 
   network.mock.mockImplementationOnce(async () => new Response('Route not found', { status: 404 }));
   await assert.rejects(reopened.enroll('test-lan-session', password), /configured server does not support cashier enrollment/i);

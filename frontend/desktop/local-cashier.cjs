@@ -24,6 +24,24 @@ function openLocalCashier(database, safeStorage) {
     return result.data;
   }
 
+  function enrolledToken() {
+    const saved = database.getCashier();
+    if (!activeUser || saved?.user.id !== activeUser.id) throw new Error('Sign in to the enrolled register first.');
+    return safeStorage.decryptString(Buffer.from(saved.token, 'base64'));
+  }
+
+  async function pickup(path, options) {
+    const token = enrolledToken();
+    try {
+      return await call(database.getApiOrigin(), path, token, options);
+    } catch (error) {
+      if (error instanceof TypeError || error.name === 'TimeoutError') {
+        throw new Error('Connect to the Kali server on the local network to use pre-order pickup.');
+      }
+      throw error;
+    }
+  }
+
   return {
     getActiveUser: () => activeUser,
     async enroll(sessionToken, password) {
@@ -67,10 +85,24 @@ function openLocalCashier(database, safeStorage) {
       return activeUser;
     },
     signOut() { activeUser = null; },
+    retrieveOrder(token) {
+      if (typeof token !== 'string' || !/^[A-Z0-9-]{4,128}$/i.test(token)) throw new Error('Enter a valid pickup token.');
+      return pickup('/api/v1/pos/orders/scan/' + encodeURIComponent(token));
+    },
+    fulfillOrder(orderId, checkout) {
+      if (typeof orderId !== 'string' || !/^[A-Z0-9-]{1,128}$/i.test(orderId)) throw new Error('Invalid pre-order reference.');
+      return pickup('/api/v1/pos/orders/' + encodeURIComponent(orderId) + '/fulfill', {
+        method: 'POST',
+        body: JSON.stringify({
+          terminal_id: 'TERMINAL-001',
+          payment_method: 'cash',
+          client_sale_id: checkout.client_sale_id,
+          items: checkout.items,
+        }),
+      });
+    },
     async sync(kind) {
-      const saved = database.getCashier();
-      if (!activeUser || saved?.user.id !== activeUser.id) throw new Error('Sign in to the register to sync.');
-      const token = safeStorage.decryptString(Buffer.from(saved.token, 'base64'));
+      const token = enrolledToken();
       const origin = database.getSyncOrigin() || database.getApiOrigin();
       if (kind === 'catalog') return call(origin, '/api/v1/pos/sync/catalog', token);
       const events = database.snapshot().outbox.filter((event) => event.cashier_id === activeUser.id).slice(0, 50);

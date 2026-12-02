@@ -71,6 +71,9 @@ services:
 
   pos_api:
     <<: *api
+    environment:
+      <<: *api-env
+      ARGIVIT_POS_DEVICE_PICKUP: 'true'
     ports:
       - "${ARGIVET_LAN_IP:?Set ARGIVET_LAN_IP}:${ARGIVET_POS_PORT:-8081}:80"
 

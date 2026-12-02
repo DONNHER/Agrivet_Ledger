@@ -1,5 +1,5 @@
 import { ShieldCheck, Store, UserCheck } from 'lucide-react';
-import { STORE_HERO_IMAGE } from '../../lib/productAssets';
+import { AuthWorkflowPreview } from './AuthWorkflowPreview';
 
 export function AuthShowcasePanel() {
   return (
@@ -18,14 +18,7 @@ export function AuthShowcasePanel() {
 
       <div className="my-auto w-full max-w-2xl space-y-5 lg:max-w-xl lg:space-y-6">
         <div className="grid grid-cols-1 gap-4 sm:grid-cols-12 sm:items-center sm:gap-6 lg:block lg:space-y-6">
-          <div className="hidden overflow-hidden rounded-xl border border-white/15 bg-black/20 sm:col-span-5 sm:block lg:col-span-12">
-            <img
-              src={STORE_HERO_IMAGE}
-              alt="Argivit Cooperative Supply Store and Warehouse"
-              referrerPolicy="no-referrer"
-              className="aspect-[16/10] w-full object-cover lg:h-56 lg:aspect-auto xl:h-64"
-            />
-          </div>
+          <AuthWorkflowPreview />
 
           <div className="space-y-2 sm:col-span-7 sm:space-y-3 lg:col-span-12">
             <h1 className="font-display text-xl font-bold leading-tight text-white sm:text-2xl xl:text-3xl">
