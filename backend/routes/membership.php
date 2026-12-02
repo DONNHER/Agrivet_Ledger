@@ -27,7 +27,7 @@ Route::middleware('argivit.auth')->group(function () {
     Route::prefix('loans')->controller(LoansController::class)->group(function () {
         Route::get('eligibility', 'eligibility');
         Route::get('dashboard', 'dashboard');
-        Route::get('interest-policy', 'interestPolicy')->middleware('argivit.role:admin,manager');
+        Route::get('interest-policy', 'interestPolicy')->middleware('argivit.role:admin');
         Route::patch('interest-policy', 'updateInterestPolicy')->middleware('argivit.role:admin');
         Route::get('applications/me', 'myApplications');
         Route::post('applications', 'apply');

@@ -264,7 +264,7 @@ function ArgivitRouter() {
       )}
       {workspace === 'dashboard' && <DashboardView />}
       {workspace === 'pos' && (
-        <div inert={desktopPosPaused} className={desktopPosPaused ? 'opacity-60' : undefined}>
+        <div inert={desktopPosPaused} className={`flex min-h-0 flex-1 flex-col${desktopPosPaused ? ' opacity-60' : ''}`}>
           <PosTerminalView {...sync} paused={desktopPosPaused} />
         </div>
       )}

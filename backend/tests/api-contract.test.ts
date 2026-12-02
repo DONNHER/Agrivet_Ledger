@@ -649,6 +649,9 @@ test('loan applications/me, review, disbursement, schedule, payment allocation, 
   const adminLogin = await api<{ token: string }>('/auth/login', {
     method: 'POST', body: { email: 'admin@argivitstore.com', password: 'Argivit2026!' },
   });
+  assert.equal(adminLogin.status, 200);
+  assert.equal((await api('/loans/interest-policy', { token: mgrToken })).status, 403);
+  assert.equal((await api('/loans/interest-policy', { token: adminLogin.json.data.token })).status, 200);
   const changeRate = (token: string, fixed_rate: number) => api<{ fixed_rate: number; history: Array<{ previous_rate: number; fixed_rate: number }> }>('/loans/interest-policy', {
     method: 'PATCH', token, body: { fixed_rate },
   });

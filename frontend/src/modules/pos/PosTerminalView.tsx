@@ -152,10 +152,9 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
   const [searchInput, setSearchInput] = useState('');
   const [debouncedQuery, setDebouncedQuery] = useState('');
   const [productPage, setProductPage] = useState(1);
-  const [barcodeInput, setBarcodeInput] = useState('');
   const [tokenInput, setTokenInput] = useState('');
   const [selectedCartKeys, setSelectedCartKeys] = useState<string[]>([]);
-  const [highlightedInput, setHighlightedInput] = useState<'barcode' | 'token' | null>(null);
+  const [highlightPickup, setHighlightPickup] = useState(false);
   const setFeedback = useCallback(
     (next: { tone: 'green' | 'amber' | 'red'; text: string } | null) => {
       if (next) toast.feedback(next.tone, next.text);
@@ -174,7 +173,7 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
   const [previewReceiptSale, setPreviewReceiptSale] = useState<Sale | null>(null);
   const checkoutAttempt = useRef<{ cart: typeof cart; id: string } | null>(null);
 
-  const barcodeInputRef = useRef<HTMLInputElement | null>(null);
+  const productListRef = useRef<HTMLDivElement | null>(null);
   const tokenInputRef = useRef<HTMLInputElement | null>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inputBurstRef = useRef<{ times: number[]; lastAt: number }>({ times: [], lastAt: 0 });
@@ -193,11 +192,9 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
   }, []);
 
   const scannerDetected = Boolean(serialScannerHandle) || hidScannerDetected;
-  const barcodeEntered = barcodeInput.trim().length >= 3 || tokenInput.trim().length >= 3;
   const scannerStatus =
     (serialScannerHandle && 'Serial scanner connected') ||
     (hidScannerDetected && 'Keyboard scan detected') ||
-    (barcodeEntered && 'Barcode entered') ||
     'Ready to scan';
 
   const trackInputScannerBurst = useCallback((event: ReactKeyboardEvent<HTMLInputElement>) => {
@@ -220,11 +217,11 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
     }
   }, []);
 
-  const flashInputHighlight = useCallback((field: 'barcode' | 'token') => {
-    setHighlightedInput(field);
+  const flashPickupInput = useCallback(() => {
+    setHighlightPickup(true);
     if (highlightTimerRef.current) clearTimeout(highlightTimerRef.current);
     highlightTimerRef.current = setTimeout(() => {
-      setHighlightedInput((current) => (current === field ? null : current));
+      setHighlightPickup(false);
     }, 2000);
   }, []);
 
@@ -325,6 +322,10 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
   const totalProducts = offlineMode ? offlineTotal : searchQuery.data?.total ?? visibleProducts.length;
   const totalProductPages = offlineMode ? offlineTotalPages : searchQuery.data?.totalPages ?? 1;
   const currentProductPage = offlineMode ? safeOfflinePage : Math.min(productPage, totalProductPages);
+
+  useEffect(() => {
+    productListRef.current?.scrollTo({ top: 0 });
+  }, [currentProductPage, debouncedQuery, tab]);
 
   const addProductUnit = useCallback((product: Product, unit: ProductUnit) => {
     const remaining = availableForCart(product, offlineMode ? queuedStock.get(product.id) ?? 0 : 0, usePosStore.getState().cart);
@@ -703,9 +704,6 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
 
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase();
-      const isFocusedBarcodeBox = target === barcodeInputRef.current;
-      if (isFocusedBarcodeBox) return;
-
       const isEditable =
         tag === 'input' || tag === 'textarea' || tag === 'select' || target?.isContentEditable;
       if (isEditable) return;
@@ -756,22 +754,25 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
     };
   }, [serialScannerHandle]);
 
-  function handleBarcodeFormSubmit(e: FormEvent) {
-    e.preventDefault();
-    if (!barcodeInput.trim()) {
-      setFeedback({
-        tone: 'amber',
-        text: t('Scan a barcode, enter a SKU/barcode, or enter a pickup token (ARG-ORD-...) first.'),
-      });
-      flashInputHighlight('barcode');
-      barcodeInputRef.current?.focus();
+  function handleProductSearchKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
+    if (event.key !== 'Enter') {
+      trackInputScannerBurst(event);
       return;
     }
-    setHighlightedInput(null);
-    const code = barcodeInput;
-    setBarcodeInput('');
+
+    const { times, lastAt } = inputBurstRef.current;
+    inputBurstRef.current = { times: [], lastAt: 0 };
+    const code = event.currentTarget.value.trim();
+    if (!code) return;
+
+    const rapidScan = times.length >= 4 && performance.now() - lastAt <= 90 && isRapidScannerBurst(times);
+    const exactProduct = findLocalBarcodeMatch(visibleProducts, code) || findLocalBarcodeMatch(catalog, code);
+    if (!rapidScan && !exactProduct && classifyScannedCode(code)?.kind !== 'order_token') return;
+
+    event.preventDefault();
+    if (rapidScan) setHidScannerDetected(true);
+    setSearchInput('');
     void processScannedBarcode(code);
-    barcodeInputRef.current?.focus();
   }
 
   function handleScanSubmit(e: FormEvent) {
@@ -785,11 +786,11 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
         tone: 'amber',
         text: t('Scan a 1D pre-order barcode or enter a pickup token (e.g. ARG-ORD-8821) first.'),
       });
-      flashInputHighlight('token');
+      flashPickupInput();
       tokenInputRef.current?.focus();
       return;
     }
-    setHighlightedInput(null);
+    setHighlightPickup(false);
     scanMutation.mutate(tokenInput.trim());
   }
 
@@ -896,95 +897,49 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
     <div
       className={
         tab === 'register'
-          ? 'flex flex-col gap-3 lg:h-full lg:min-h-0 lg:overflow-hidden'
+          ? 'flex min-h-0 flex-col lg:flex-1 lg:overflow-hidden'
           : 'space-y-5'
       }
     >
       {tab === 'register' ? (
         <div className="grid grid-cols-1 gap-3 lg:min-h-0 lg:flex-1 lg:grid-cols-[minmax(0,1fr)_328px] lg:overflow-hidden">
-          {/* Left Column: Wired 1D Scanner + Paginated Product Search + Pre-Order Fulfillment */}
+          {/* Pickup and product catalog */}
           <div className="flex min-w-0 flex-col gap-3 lg:min-h-0 lg:overflow-hidden">
-            {/* Wired 1D Barcode Scanner Input Card */}
+            {/* Pre-Order Token Scanner */}
             <div className="shrink-0 rounded-xl border border-[#E2E8E4] bg-white px-3.5 py-3 space-y-2">
-              <div className="flex flex-wrap items-center justify-between gap-2">
-                <div className="flex items-center gap-2 min-w-0">
-                  <ScanBarcode className="h-4 w-4 shrink-0 text-[#15803D]" />
-                  <div className="min-w-0">
-                    <h2 className="font-display text-sm font-semibold leading-tight text-[#0F172A]">
-                      {t('Wired 1D Barcode Scanner')}
-                    </h2>
-                    <p className="truncate text-[11px] text-[#64748B]">
-                      {t('Scan 1D product barcode (e.g. 480001001001) or pickup token (ARG-ORD-...) to auto-add to cart')}
-                    </p>
-                  </div>
+              <div className="flex flex-wrap items-start justify-between gap-2">
+                <div className="min-w-0">
+                  <h2 className="font-display text-sm font-semibold text-[#0F172A]">
+                    {t('Online Pre-Order Token Fulfillment')}
+                  </h2>
+                  <p className="text-[11px] text-[#64748B]">
+                    {t('Scan or enter a shareholder pickup token (e.g. ARG-ORD-8821) to convert an online pre-order into a POS sale')}
+                  </p>
                 </div>
-                <div className="flex flex-wrap items-center gap-1.5">
-                  <span className="rounded-md border border-[#E2E8E4] bg-[#F7F9F8] px-2 py-1 font-mono text-[11px] font-medium text-[#475569]">
-                    {terminalId}
+                {offlineOutbox.length > 0 && (
+                  <span role="status" className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-800">
+                    {isSyncing && <RefreshCw className="h-3 w-3 animate-spin" aria-hidden="true" />}
+                    {offlineOutbox.length} {t(isSyncing ? 'syncing' : 'pending sync')}
                   </span>
-                  {offlineOutbox.length > 0 && (
-                    <span
-                      role="status"
-                      className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-800 whitespace-nowrap"
-                    >
-                      {isSyncing && <RefreshCw className="h-3 w-3 animate-spin" />}
-                      {offlineOutbox.length} {t(isSyncing ? 'syncing' : 'pending sync')}
-                    </span>
-                  )}
-                  <button
-                    type="button"
-                    onClick={() => setHardwareModalOpen(true)}
-                    className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1 text-xs font-medium text-[#334155] transition-colors hover:border-[#15803D] hover:text-[#15803D] whitespace-nowrap"
-                  >
-                    <ScanBarcode className="h-3.5 w-3.5 text-[#15803D]" />
-                    <span>{t('1D Scanner & 80mm Printer')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() =>
-                      updateHardwareSettings({ hidWedgeArmed: !hardwareSettings.hidWedgeArmed })
-                    }
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium whitespace-nowrap ${
-                      hardwareSettings.hidWedgeArmed
-                        ? 'border-emerald-200 bg-emerald-50 text-[#15803D]'
-                        : 'border-[#CBD5E1] bg-[#F7F9F8] text-[#475569]'
-                    }`}
-                  >
-                    <Sliders className="h-3 w-3" />
-                    {t(hardwareSettings.hidWedgeArmed ? 'USB HID Wedge: Armed' : 'Input Focus Only')}
-                  </button>
-                  <span
-                    role="status"
-                    className={`inline-flex items-center gap-1.5 rounded-lg border px-2.5 py-1 text-xs font-medium whitespace-nowrap ${
-                      scannerDetected
-                        ? 'border-emerald-200 bg-emerald-50 text-[#15803D]'
-                        : 'border-[#CBD5E1] bg-[#F7F9F8] text-[#475569]'
-                    }`}
-                  >
-                    {scannerDetected
-                      ? <CheckCircle2 aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />
-                      : <ScanBarcode aria-hidden="true" className="h-3.5 w-3.5 shrink-0" />}
-                    {t(scannerStatus)}
-                  </span>
-                </div>
+                )}
               </div>
 
-              <form onSubmit={handleBarcodeFormSubmit} className="flex gap-2">
-                <div className="relative flex-1">
+              <form onSubmit={handleScanSubmit} className="flex flex-wrap gap-2">
+                <div className="relative min-w-[min(100%,12rem)] flex-1">
                   <ScanBarcode className="pointer-events-none absolute left-3 top-2 h-4 w-4 text-[#64748B]" />
                   <input
-                    ref={barcodeInputRef}
+                    ref={tokenInputRef}
                     type="text"
-                    aria-label={t('Wired 1D barcode scanner input')}
-                    value={barcodeInput}
+                    aria-label={t('Pre-order fulfillment token')}
+                    value={tokenInput}
                     onKeyDown={trackInputScannerBurst}
                     onChange={(e) => {
-                      setBarcodeInput(e.target.value);
-                      if (highlightedInput === 'barcode') setHighlightedInput(null);
+                      setTokenInput(e.target.value);
+                      setHighlightPickup(false);
                     }}
-                    placeholder={t('Focus here or pull wired 1D scanner trigger (480001001001)...')}
+                    placeholder={t('Scan 1D barcode or enter token code (e.g. ARG-ORD-8821)')}
                     className={`w-full rounded-lg border py-1.5 pl-9 pr-3 font-mono text-sm transition-colors focus:outline-none focus:ring-2 ${
-                      highlightedInput === 'barcode'
+                      highlightPickup
                         ? 'border-amber-500 bg-amber-50/50 ring-2 ring-amber-400/50 focus:border-amber-500 focus:ring-amber-400/50'
                         : 'border-[#CBD5E1] bg-white focus:border-[#15803D] focus:ring-[#15803D]/20'
                     }`}
@@ -992,38 +947,105 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
                 </div>
                 <button
                   type="submit"
-                  className="rounded-lg bg-[#15803D] px-4 py-1.5 text-xs font-semibold text-white hover:bg-[#166534] whitespace-nowrap shrink-0"
+                  disabled={scanMutation.isPending}
+                  className="rounded-lg border border-[#15803D] bg-white px-4 py-1.5 text-xs font-medium text-[#15803D] hover:bg-[#F0FDF4] whitespace-nowrap shrink-0"
                 >
-                  {t('Scan / Add')}
+                  {scanMutation.isPending ? t('Checking...') : t('Retrieve Order')}
                 </button>
               </form>
+
+              {scannedOrder ? (
+                <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-3 space-y-2">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div>
+                      <div className="font-mono text-xs font-semibold text-[#0F172A]">
+                        {scannedOrder.order_number} · {scannedOrder.token_code}
+                      </div>
+                      <div className="text-[11px] text-[#475569]">
+                        {t('Shareholder')}: {scannedOrder.shareholder_name} ({scannedOrder.membership_number})
+                      </div>
+                    </div>
+                    <div className="font-mono text-sm font-bold text-[#15803D] tabular-nums">
+                      {formatPHP(scannedOrder.total)}
+                    </div>
+                  </div>
+                  <div className="max-h-24 divide-y divide-emerald-200/70 overflow-y-auto border-t border-emerald-200 pt-1.5 text-xs">
+                    {scannedOrder.items.map((item) => (
+                      <div key={item.id} className="flex justify-between py-1">
+                        <span>
+                          {item.product_name} · {item.quantity} × {item.unit_name}
+                        </span>
+                        <span className="font-mono tabular-nums">{formatPHP(item.line_total)}</span>
+                      </div>
+                    ))}
+                  </div>
+                  <div className="flex justify-end gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setScannedOrder(null)}
+                      className="rounded-lg border border-[#CBD5E1] bg-white px-3 py-1 text-xs font-medium text-[#334155]"
+                    >
+                      {t('Clear')}
+                    </button>
+                    <button
+                      type="button"
+                      disabled={fulfillMutation.isPending}
+                      onClick={() => setPendingConfirm({ kind: 'fulfill', order: scannedOrder })}
+                      className="rounded-lg bg-[#15803D] px-3.5 py-1 text-xs font-medium text-white hover:bg-[#166534]"
+                    >
+                      {fulfillMutation.isPending ? t('Fulfilling...') : t('Fulfill & Deduct Stock')}
+                    </button>
+                  </div>
+                </div>
+              ) : null}
             </div>
 
             {/* Indexed Search Card (10 per page with on-demand pagination) */}
             <div className="flex min-h-0 flex-1 flex-col overflow-hidden rounded-xl border border-[#E2E8E4] bg-white">
               <div className="flex shrink-0 flex-wrap items-center justify-between gap-2 border-b border-[#F1F5F9] px-3.5 py-2.5">
                 <div className="min-w-0">
-                  <h2 className="font-display text-sm font-semibold leading-tight text-[#0F172A]">
+                  <h2 id="pos-product-catalog-heading" className="font-display text-sm font-semibold leading-tight text-[#0F172A]">
                     {t('Product & Barcode Search')}
                   </h2>
-                  <p className="truncate text-[11px] text-[#64748B]">
+                  <p className="text-[11px] text-[#64748B]">
                     {t('Browse all active items or search by SKU prefix, exact barcode, or product name (10 per page)')}
                   </p>
                 </div>
-                <div className="relative w-full sm:w-72 md:w-80">
-                  <Search className="pointer-events-none absolute left-3 top-2 h-3.5 w-3.5 text-[#64748B]" />
-                  <input
-                    type="search"
-                    aria-label={t('Search POS products by name, SKU, or barcode')}
-                    value={searchInput}
-                    onChange={(e) => setSearchInput(e.target.value)}
-                    placeholder={t('Search SKU (AGR-FERT), barcode (480001001001), or product name...')}
-                    className="w-full rounded-lg border border-[#CBD5E1] bg-white py-1.5 pl-8 pr-3 text-xs focus:border-[#15803D] focus:outline-none focus:ring-2 focus:ring-[#15803D]/20"
-                  />
+                <div className="flex w-full min-w-0 max-w-full items-center gap-2 sm:w-auto">
+                  <div className="relative min-w-0 w-full sm:w-72 md:w-80">
+                    <Search className="pointer-events-none absolute left-3 top-2 h-3.5 w-3.5 text-[#64748B]" />
+                    <input
+                      type="search"
+                      aria-label={t('Search POS products by name, SKU, or barcode')}
+                      value={searchInput}
+                      onFocus={() => { inputBurstRef.current = { times: [], lastAt: 0 }; }}
+                      onKeyDown={handleProductSearchKeyDown}
+                      onChange={(e) => setSearchInput(e.target.value)}
+                      placeholder={t('Search SKU (AGR-FERT), barcode (480001001001), or product name...')}
+                      className="w-full rounded-lg border border-[#CBD5E1] bg-white py-1.5 pl-8 pr-3 text-xs focus:border-[#15803D] focus:outline-none focus:ring-2 focus:ring-[#15803D]/20"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => setHardwareModalOpen(true)}
+                    aria-label={t('1D Scanner & 80mm Printer')}
+                    title={t('1D Scanner & 80mm Printer') + ' · ' + t(scannerStatus)}
+                    className={`inline-flex h-8 w-8 shrink-0 items-center justify-center rounded-lg border hover:border-[#15803D] focus-visible:outline focus-visible:outline-2 focus-visible:outline-emerald-600 ${
+                      scannerDetected ? 'border-emerald-200 bg-emerald-50 text-[#15803D]' : 'border-[#CBD5E1] text-[#475569]'
+                    }`}
+                  >
+                    <Sliders className="h-4 w-4" aria-hidden="true" />
+                  </button>
                 </div>
               </div>
 
-              <div className="min-h-0 flex-1 overflow-y-auto p-3.5">
+              <div
+                ref={productListRef}
+                role="region"
+                aria-labelledby="pos-product-catalog-heading"
+                tabIndex={0}
+                className="min-h-0 max-h-[48dvh] overflow-y-auto overscroll-contain p-3.5 focus-visible:outline focus-visible:outline-2 focus-visible:-outline-offset-2 focus-visible:outline-emerald-600 lg:max-h-none lg:flex-1"
+              >
                 {!offlineMode && searchQuery.isLoading && !searchQuery.data ? (
                   <LoadingSkeleton rows={3} />
                 ) : !offlineMode && searchQuery.isError ? (
@@ -1115,93 +1137,6 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
                   onPageChange={setProductPage}
                 />
               </div>
-            </div>
-
-            {/* Pre-Order Token Scanner */}
-            <div className="shrink-0 rounded-xl border border-[#E2E8E4] bg-white px-3.5 py-3 space-y-2">
-              <div className="flex flex-wrap items-baseline justify-between gap-x-3 gap-y-0.5">
-                <h2 className="font-display text-sm font-semibold text-[#0F172A]">
-                  {t('Online Pre-Order Token Fulfillment')}
-                </h2>
-                <p className="text-[11px] text-[#64748B]">
-                  {t('Scan or enter a shareholder pickup token (e.g. ARG-ORD-8821) to convert an online pre-order into a POS sale')}
-                </p>
-              </div>
-
-              <form onSubmit={handleScanSubmit} className="flex gap-2">
-                <div className="relative flex-1">
-                  <ScanBarcode className="pointer-events-none absolute left-3 top-2 h-4 w-4 text-[#64748B]" />
-                  <input
-                    ref={tokenInputRef}
-                    type="text"
-                    aria-label={t('Pre-order fulfillment token')}
-                    value={tokenInput}
-                    onKeyDown={trackInputScannerBurst}
-                    onChange={(e) => {
-                      setTokenInput(e.target.value);
-                      if (highlightedInput === 'token') setHighlightedInput(null);
-                    }}
-                    placeholder={t('Scan 1D barcode or enter token code (e.g. ARG-ORD-8821)')}
-                    className={`w-full rounded-lg border py-1.5 pl-9 pr-3 font-mono text-sm transition-colors focus:outline-none focus:ring-2 ${
-                      highlightedInput === 'token'
-                        ? 'border-amber-500 bg-amber-50/50 ring-2 ring-amber-400/50 focus:border-amber-500 focus:ring-amber-400/50'
-                        : 'border-[#CBD5E1] bg-white focus:border-[#15803D] focus:ring-[#15803D]/20'
-                    }`}
-                  />
-                </div>
-                <button
-                  type="submit"
-                  disabled={scanMutation.isPending}
-                  className="rounded-lg border border-[#15803D] bg-white px-4 py-1.5 text-xs font-medium text-[#15803D] hover:bg-[#F0FDF4] whitespace-nowrap shrink-0"
-                >
-                  {scanMutation.isPending ? t('Checking...') : t('Retrieve Order')}
-                </button>
-              </form>
-
-              {scannedOrder ? (
-                <div className="rounded-lg border border-emerald-200 bg-emerald-50/50 p-3 space-y-2">
-                  <div className="flex flex-wrap items-center justify-between gap-2">
-                    <div>
-                      <div className="font-mono text-xs font-semibold text-[#0F172A]">
-                        {scannedOrder.order_number} · {scannedOrder.token_code}
-                      </div>
-                      <div className="text-[11px] text-[#475569]">
-                        {t('Shareholder')}: {scannedOrder.shareholder_name} ({scannedOrder.membership_number})
-                      </div>
-                    </div>
-                    <div className="font-mono text-sm font-bold text-[#15803D] tabular-nums">
-                      {formatPHP(scannedOrder.total)}
-                    </div>
-                  </div>
-                  <div className="max-h-24 divide-y divide-emerald-200/70 overflow-y-auto border-t border-emerald-200 pt-1.5 text-xs">
-                    {scannedOrder.items.map((item) => (
-                      <div key={item.id} className="flex justify-between py-1">
-                        <span>
-                          {item.product_name} · {item.quantity} × {item.unit_name}
-                        </span>
-                        <span className="font-mono tabular-nums">{formatPHP(item.line_total)}</span>
-                      </div>
-                    ))}
-                  </div>
-                  <div className="flex justify-end gap-2">
-                    <button
-                      type="button"
-                      onClick={() => setScannedOrder(null)}
-                      className="rounded-lg border border-[#CBD5E1] bg-white px-3 py-1 text-xs font-medium text-[#334155]"
-                    >
-                      {t('Clear')}
-                    </button>
-                    <button
-                      type="button"
-                      disabled={fulfillMutation.isPending}
-                      onClick={() => setPendingConfirm({ kind: 'fulfill', order: scannedOrder })}
-                      className="rounded-lg bg-[#15803D] px-3.5 py-1 text-xs font-medium text-white hover:bg-[#166534]"
-                    >
-                      {fulfillMutation.isPending ? t('Fulfilling...') : t('Fulfill & Deduct Stock')}
-                    </button>
-                  </div>
-                </div>
-              ) : null}
             </div>
           </div>
 

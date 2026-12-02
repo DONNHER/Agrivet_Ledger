@@ -149,7 +149,7 @@ export function LoansView() {
     },
   });
 
-  if (isManager && loanTab === 'interest') return <LoanInterestView />;
+  if (role === 'admin' && loanTab === 'interest') return <LoanInterestView />;
   if (dashboardQuery.isLoading) return <LoadingSkeleton rows={6} />;
   if (dashboardQuery.isError) {
     return (

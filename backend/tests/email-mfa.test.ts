@@ -237,9 +237,9 @@ test('Laravel emails one-time codes before issuing login and registration sessio
 
     const adminReset = '/admin/users/' + member.data.user.id + '/password-reset';
     assert.equal((await request(adminReset, {}, member.data.token)).status, 403);
-    assert.equal((await request('/admin/users/' + admin.data.user.id + '/password-reset', {}, verified.data.token)).status, 403);
+    assert.equal((await request(adminReset, {}, verified.data.token)).status, 403);
     const beforeAdminMail = inbox.length;
-    assert.equal((await request(adminReset, {}, verified.data.token)).status, 202);
+    assert.equal((await request(adminReset, {}, admin.data.token)).status, 202);
     const token = await openLink(beforeAdminMail);
     assert.notEqual(token, expiredLink);
     assert.equal((await reset(token)).status, 200);

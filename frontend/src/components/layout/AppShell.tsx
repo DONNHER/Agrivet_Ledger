@@ -95,8 +95,8 @@ const NAV_ITEMS: NavItem[] = [
   {
     id: 'loans', label: 'Loan Management', icon: Landmark,
     subItems: [
-      { id: 'list', label: 'Loans Management', roles: ['admin', 'manager'] },
-      { id: 'interest', label: 'Interest Rates', roles: ['admin', 'manager'] },
+      { id: 'list', label: 'Loans Management', roles: ['admin'] },
+      { id: 'interest', label: 'Interest Rates', roles: ['admin'] },
     ],
   },
   { id: 'reports', label: 'Reports', icon: BarChart3 },
@@ -772,7 +772,7 @@ export function AppShell({
   return (
     <div
       className={`flex min-h-screen bg-[#F7F9F8] text-[#0F172A] ${
-        isPosRegisterViewportLocked ? 'lg:h-screen lg:overflow-hidden' : ''
+        isPosRegisterViewportLocked ? 'lg:h-dvh lg:min-h-[42rem] lg:overflow-hidden' : ''
       }`}
     >
       {/* Wide & Landscape Persistent Sidebar (Icon Rail by default; expandable) */}
