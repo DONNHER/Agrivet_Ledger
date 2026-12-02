@@ -24,26 +24,27 @@ class ShareholdersController extends Controller
         $bindings = [];
         $status = trim((string) $request->query('status', ''));
         if ($status !== '') {
-            $clauses[] = 'sp.status = ?';
-            $bindings[] = $status;
+            $clauses[] = 'sp.verification_status = ?';
+            $bindings[] = $status === 'verified' ? 'approved' : $status;
         }
         $verification = $request->validate(['verification_status' => 'nullable|in:incomplete,pending_review,approved,rejected'])['verification_status'] ?? null;
         if ($verification !== null) {
             $clauses[] = 'sp.verification_status = ?';
             $bindings[] = $verification;
         }
+        $fullName = "sp.first_name || ' ' || sp.last_name";
         $q = trim((string) $request->query('q', ''));
         if ($q !== '') {
             $like = '%'.mb_strtolower($q).'%';
-            $clauses[] = "(lower(sp.full_name) LIKE ? OR lower(sp.first_name || ' ' || sp.last_name) LIKE ? OR lower(sp.membership_number) LIKE ? OR lower(u.email) LIKE ? OR lower(u.name) LIKE ?)";
-            array_push($bindings, $like, $like, $like, $like, $like);
+            $clauses[] = "(lower({$fullName}) LIKE ? OR lower(sp.membership_number) LIKE ? OR lower(u.email) LIKE ? OR lower(u.name) LIKE ?)";
+            array_push($bindings, $like, $like, $like, $like);
         }
         $where = $clauses === [] ? '' : ' WHERE '.implode(' AND ', $clauses);
         $orderBy = Api::resolveOrderBy($request, [
             'created_at' => 'sp.created_at',
-            'full_name' => 'sp.full_name',
+            'full_name' => $fullName,
             'membership_number' => 'sp.membership_number',
-            'status' => 'sp.status',
+            'status' => 'sp.verification_status',
         ], 'sp.created_at DESC, sp.id DESC');
 
         $base = "SELECT sp.*, u.email, u.name AS user_name FROM shareholder_profiles sp JOIN users u ON u.id = sp.user_id{$where} ORDER BY {$orderBy}";
