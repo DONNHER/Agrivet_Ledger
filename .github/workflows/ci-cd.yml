@@ -98,41 +98,42 @@ jobs:
     concurrency:
       group: agrivet-production
       cancel-in-progress: false
-    timeout-minutes: 30
+    timeout-minutes: 60
     env:
       RELEASE_SHA256: ${{ needs.test.outputs.release_sha256 }}
     steps:
       - uses: actions/checkout@v7
         with:
           persist-credentials: false
-      - uses: actions/download-artifact@v4
+      - name: Download the release images
+        uses: actions/download-artifact@v4
         id: download_release
+        timeout-minutes: 10
         continue-on-error: true
         with:
           name: agrivet-images
           path: ${{ runner.temp }}/agrivet-${{ github.run_id }}-${{ github.run_attempt }}/download
-      - name: Check the downloaded archive
-        id: verify_release
+      - name: Verify and load the release images
+        id: load_release
         if: steps.download_release.outcome == 'success'
+        timeout-minutes: 8
         continue-on-error: true
         working-directory: ${{ steps.download_release.outputs.download-path }}
-        run: |
-          printf '%s  agrivet-images.tar.gz\n' "$RELEASE_SHA256" | sha256sum --check --strict
-      - name: Download the release archive again
-        id: retry_release
-        if: steps.verify_release.outcome != 'success'
-        uses: actions/download-artifact@v4
-        with:
-          name: agrivet-images
-          path: ${{ runner.temp }}/agrivet-${{ github.run_id }}-${{ github.run_attempt }}/retry
-      - name: Load the checked release images
-        working-directory: ${{ steps.retry_release.outputs.download-path || steps.download_release.outputs.download-path }}
         run: |
           set -Eeuo pipefail
           printf '%s  agrivet-images.tar.gz\n' "$RELEASE_SHA256" | sha256sum --check --strict
           docker load -i agrivet-images.tar.gz
       - name: Deploy and verify exact commit on both entry points
-        run: bash backend/deploy/deploy.sh "$GITHUB_SHA" prebuilt
+        env:
+          IMAGE_LOAD_OUTCOME: ${{ steps.load_release.outcome }}
+        run: |
+          set -Eeuo pipefail
+          if [[ "$IMAGE_LOAD_OUTCOME" == success ]]; then
+            bash backend/deploy/deploy.sh "$GITHUB_SHA" prebuilt
+          else
+            echo "::warning::Release archive unavailable or unusable. Building commit $GITHUB_SHA on Kali."
+            bash backend/deploy/deploy.sh "$GITHUB_SHA"
+          fi
       - name: Sync Kali checkout and restart frontend
         run: |
           set -Eeuo pipefail

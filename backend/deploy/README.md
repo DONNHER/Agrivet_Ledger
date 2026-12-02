@@ -14,7 +14,7 @@ From a checkout of the approved commit, run:
 bash backend/deploy/deploy.sh "$(git rev-parse HEAD)"
 ```
 
-GitHub builds and uploads the commit-tagged images after the test gate. The Kali runner loads those images, applies Laravel migrations, seeds reference data, and checks the version reported by both Laravel instances and the loan gateway. A manual deploy builds the same images from the checkout. PostgreSQL runs on the private Compose network. The stack also runs one Laravel scheduler and shares persistent private storage between the two API containers.
+GitHub builds and uploads the commit-tagged images after the test gate. The Kali runner has 10 minutes to download the archive and 8 minutes to verify its SHA-256 checksum and load the images. If either step fails, Kali builds from the same tested commit using its Docker cache where available. Both paths apply Laravel migrations, seed reference data, and verify the version on both Laravel instances and the loan gateway. A manual deploy builds from the checkout. PostgreSQL runs on the private Compose network. The stack also runs one Laravel scheduler and shares persistent private storage between the two API containers.
 
 ## Endpoints
 
