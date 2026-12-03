@@ -36,6 +36,8 @@ Route::middleware('argivit.auth')->group(function (): void {
     });
 
     Route::middleware('argivit.role:admin')->group(function (): void {
+        Route::post('/inventory/branches', [InventoryController::class, 'createBranch']);
+        Route::patch('/inventory/branches/{id}', [InventoryController::class, 'updateBranch']);
         Route::post('/products/{id}/restore', [InventoryController::class, 'restore']);
         Route::get('/reports/system-usage', [ReportsController::class, 'systemUsage']);
         Route::get('/reports/schedules', [ReportsController::class, 'schedules']);

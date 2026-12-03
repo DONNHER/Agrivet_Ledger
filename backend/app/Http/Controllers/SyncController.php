@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Support\Api;
+use App\Support\BranchStaff;
 use App\Support\OfflineSales;
 use App\Support\LegacyPassword;
 use App\Support\Sales;
@@ -33,14 +34,35 @@ final class SyncController
             'token_digest' => hash('sha256', $token),
             'user_id' => $actor['id'],
             'password_version' => hash('sha256', $hash),
-            'terminal_id' => 'TERMINAL-001',
+            'terminal_id' => $actor['terminal_id'] ?? Sales::DEFAULT_TERMINAL,
             'expires_at' => \Carbon\CarbonImmutable::now('UTC')->addDays(30)->format('Y-m-d\TH:i:s.v\Z'),
         ]);
 
         return Api::ok('Cashier sync credential issued.', [
             'token' => $token,
-            'user' => array_intersect_key($actor, array_flip(['id', 'auth_user_id', 'name', 'email', 'role', 'account_status', 'created_at'])),
+            'user' => array_intersect_key($actor, array_flip(['id', 'auth_user_id', 'name', 'email', 'role', 'account_status', 'created_at', 'location_id', 'terminal_id'])),
         ])->header('Cache-Control', 'no-store');
+    }
+
+    public function recentReceipts(Request $request): JsonResponse
+    {
+        $terminal = $request->attributes->get('argivit.register_terminal');
+        if (!is_string($terminal) || $terminal === '') {
+            return Api::fail('Register enrollment is required to download receipts.', 403);
+        }
+
+        $actor = Api::actor($request);
+        $sales = Sql::all(<<<'SQL'
+            SELECT s.id, s.sale_number, s.terminal_id, s.cashier_id, u.name AS cashier_name,
+                   s.total, s.payment_method, s.status, s.source, s.created_at
+            FROM sales s JOIN users u ON u.id = s.cashier_id
+            WHERE s.terminal_id = ? AND s.cashier_id = ?
+            ORDER BY s.created_at DESC, s.id DESC
+            LIMIT 50
+            SQL, [$terminal, $actor['id']]);
+
+        return Api::ok('Register receipts retrieved.', array_map([Sales::class, 'withItems'], $sales))
+            ->header('Cache-Control', 'private, no-store');
     }
 
     private const EVENT_RULES = [
@@ -82,6 +104,7 @@ final class SyncController
         }
         $data = $validator->validated();
         $actor = Api::actor($request);
+        BranchStaff::terminalForSale($actor, $data['terminal_id']);
         $events = [];
         foreach ($data['events'] as $event) {
             $event['payload']['payment_method'] ??= 'cash';
@@ -127,6 +150,7 @@ final class SyncController
         if (($event['cashier_id'] ?? $actor['id']) !== $actor['id']) {
             return Api::fail('Sync events must belong to the signed-in cashier.', 403);
         }
+        BranchStaff::terminalForSale($actor, $event['terminal_id']);
         $result = OfflineSales::process($actor, $event['terminal_id'], [$event], null);
         $single = $result['results'][0];
 
@@ -142,6 +166,11 @@ final class SyncController
         foreach (['cursor', 'terminal_id', 'device_id'] as $field) {
             $raw = $request->query($field);
             $values[] = is_string($raw) && trim($raw) !== '' ? trim($raw) : null;
+        }
+
+        $actor = Api::actor($request);
+        if ($actor['role'] === 'cashier') {
+            $values[1] = BranchStaff::terminalForSale($actor, $values[1]);
         }
 
         return Api::ok('Synchronization changes retrieved.', OfflineSales::changes(...$values));

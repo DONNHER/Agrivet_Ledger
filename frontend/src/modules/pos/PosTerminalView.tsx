@@ -4,7 +4,6 @@ import {
   CheckCircle2,
   Plus,
   Receipt,
-  RefreshCw,
   ScanBarcode,
   Search,
   Sliders,
@@ -12,9 +11,8 @@ import {
 } from 'lucide-react';
 import { apiRequest, ApiError } from '../../lib/api';
 import { useTranslate } from '../../lib/language';
-import { convertToBaseUnit, roundCurrency, roundQuantity } from '../../lib/domainRules';
-import { createPosSaleId, getDesktopPosBridge, isPosConnectionError, loadPosCatalog, savePosCatalog, type PickupCheckout } from '../../lib/posOffline';
-import { fetchOnlinePosCatalog } from '../../lib/posCatalog';
+import { convertToBaseUnit, roundCurrency, roundQuantity, wholeSellingUnits } from '../../lib/domainRules';
+import { createPosSaleId, getDesktopPosBridge, isPosConnectionError, type PickupCheckout, type RegisterReceiptHistory } from '../../lib/posOffline';
 import {
   classifyScannedCode,
   connectSerialBarcodeScanner,
@@ -36,7 +34,6 @@ import {
 } from '../../components/pos/PosHardwareModal';
 import { ThermalReceiptModal } from '../../components/pos/ThermalReceipt80mm';
 import { PosSalesReturnsLedger } from './PosSalesReturnsLedger';
-import { PosSavedSales } from './PosSavedSales';
 import { ConfirmDialog, type ConfirmDetailRow } from '../../components/ui/ConfirmDialog';
 import { PaginationBar, type PaginationMeta } from '../../components/ui/PaginationBar';
 import { ProductSelectionDialog } from '../../components/ui/ProductSelectionDialog';
@@ -114,12 +111,12 @@ function cartLineKey(line: { product_id: string; unit_id: string }): string {
 }
 
 interface PosTerminalViewProps {
-  isSyncing: boolean;
-  paused?: boolean;
-  syncMessage: { tone: 'green' | 'amber' | 'red'; text: string } | null;
+  catalogData: Product[] | undefined;
+  catalogLoading: boolean;
+  receiptHistory?: RegisterReceiptHistory | null;
 }
 
-export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewProps) {
+export function PosTerminalView({ catalogData, catalogLoading, receiptHistory }: PosTerminalViewProps) {
   const queryClient = useQueryClient();
   const t = useTranslate();
   const {
@@ -177,6 +174,7 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
   const transactionHeadingRef = useRef<HTMLHeadingElement>(null);
   const productListRef = useRef<HTMLDivElement | null>(null);
   const tokenInputRef = useRef<HTMLInputElement | null>(null);
+  const productSearchRef = useRef<HTMLInputElement | null>(null);
   const highlightTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
   const inputBurstRef = useRef<{ times: number[]; lastAt: number }>({ times: [], lastAt: 0 });
   const hidBufferRef = useRef<{ chars: string; times: number[]; lastAt: number }>({
@@ -243,23 +241,7 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
     return () => clearTimeout(timer);
   }, [searchInput]);
 
-  // Cached active catalog for instant 1D barcode resolution (online + offline POS mode)
-  const catalogCacheQuery = useQuery({
-    queryKey: ['pos-catalog-cache'],
-    enabled: !serverOffline,
-    initialData: loadPosCatalog,
-    initialDataUpdatedAt: 0,
-    staleTime: 60_000,
-    refetchInterval: 60_000,
-    queryFn: async ({ signal }) => {
-      const desktop = getDesktopPosBridge();
-      const products = localCashier && desktop ? await desktop.syncCatalog() : await fetchOnlinePosCatalog(signal);
-      await savePosCatalog(products);
-      return products;
-    },
-  });
-
-  const catalogById = useMemo(() => new Map((catalogCacheQuery.data ?? []).map((product) => [product.id, product])), [catalogCacheQuery.data]);
+  const catalogById = useMemo(() => new Map((catalogData ?? []).map((product) => [product.id, product])), [catalogData]);
   const queuedStock = useMemo(() => {
     const stock = new Map<string, number>();
     for (const event of offlineOutbox) {
@@ -284,19 +266,19 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
   const reservedStock = (productId: string) =>
     (offlineMode ? queuedStock.get(productId) ?? 0 : 0) + (pickupStock.get(productId) ?? 0);
   const PRODUCTS_PER_PAGE = 10;
-  const catalog = catalogCacheQuery.data ?? [];
-  const offlineFiltered = offlineMode
-    ? catalog.filter((p) => {
-        if (p.status !== 'active') return false;
-        if (!debouncedQuery) return true;
-        const lower = debouncedQuery.toLowerCase();
-        return (
-          p.barcode === debouncedQuery ||
-          p.sku.toLowerCase().startsWith(lower) ||
-          p.name.toLowerCase().includes(lower)
-        );
-      })
-    : [];
+  const catalog = catalogData ?? [];
+  const offlineFiltered = useMemo(() => {
+    if (!offlineMode || !catalogData) return [];
+    const lower = debouncedQuery.toLowerCase();
+    return catalogData.filter((product) => product.status === 'active' && !product.deleted_at && (
+      !lower || product.barcode === debouncedQuery ||
+      product.sku.toLowerCase().startsWith(lower) ||
+      product.name.toLowerCase().includes(lower)
+    ));
+  }, [offlineMode, catalogData, debouncedQuery]);
+  const pendingSaleCount = offlineOutbox.filter((event) =>
+    event.terminal_id === terminalId && (!event.cashier_id || event.cashier_id === session?.user.id)
+  ).length;
   const offlineTotal = offlineFiltered.length;
   const offlineTotalPages = Math.max(1, Math.ceil(offlineTotal / PRODUCTS_PER_PAGE));
   const safeOfflinePage = Math.min(productPage, offlineTotalPages);
@@ -307,9 +289,9 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
 
   // Indexed paginated search endpoint: fetches only 10 products per page on demand
   const searchQuery = useQuery({
-    queryKey: ['pos-product-search', debouncedQuery, productPage],
+    queryKey: ['pos-product-search', terminalId, debouncedQuery, productPage],
     enabled: tab === 'register' && !offlineMode,
-    placeholderData: (prev) => prev,
+    placeholderData: (prev, query) => query?.queryKey[1] === terminalId ? prev : undefined,
     queryFn: async () => {
       const params = new URLSearchParams({
         page: String(productPage),
@@ -523,7 +505,7 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
       setLastReceipt(sale);
       setPreviewReceiptSale(sale);
       setFeedback({ tone: 'green', text: t('Pre-order fulfilled as POS sale {sale}.', { sale: sale.sale_number }) });
-      for (const key of ['pos-product-search', 'pos-catalog-cache', 'pos-sales', 'reports-overview', 'orders']) {
+      for (const key of ['pos-product-search', 'pos-catalog-cache', 'pos-sales', 'pos-receipt-sync', 'reports-overview', 'orders']) {
         void queryClient.invalidateQueries({ queryKey: [key] });
       }
     },
@@ -711,9 +693,7 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
 
   const processScannedBarcode = useCallback(
     async (rawCode: string) => {
-      const state = useAppStore.getState();
       if (pendingConfirm || productSelection || hardwareModalOpen || previewReceiptSale || checkoutBusy || scanMutation.isPending) return;
-      if (getDesktopPosBridge() && state.offlineMode && !state.session?.local_cashier) return;
       const classified = classifyScannedCode(rawCode);
       if (!classified) return;
 
@@ -725,7 +705,7 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
       }
 
       const code = classified.normalized;
-      const localPool = catalogCacheQuery.data ?? [];
+      const localPool = catalogData ?? [];
       let matched = findLocalBarcodeMatch(visibleProducts, code) ?? findLocalBarcodeMatch(localPool, code);
 
       if (!matched && !offlineMode) {
@@ -752,7 +732,7 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
       if (hardwareSettings.scannerSound) playScannerBeep(true);
     },
     [
-      catalogCacheQuery.data,
+      catalogData,
       checkoutBusy,
       hardwareModalOpen,
       hardwareSettings.scannerSound,
@@ -770,9 +750,29 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
   const processLatestScan = useRef(processScannedBarcode);
   useEffect(() => { processLatestScan.current = processScannedBarcode; }, [processScannedBarcode]);
 
+  useEffect(() => {
+    if (tab !== 'register' || pendingConfirm || productSelection || hardwareModalOpen ||
+        previewReceiptSale || checkoutBusy || scanMutation.isPending) return;
+
+    function registerShortcut(event: KeyboardEvent) {
+      if (event.defaultPrevented || event.repeat || event.altKey || event.ctrlKey || event.metaKey || document.querySelector('dialog[open], [role="dialog"][aria-modal="true"]')) return;
+      if (event.key === 'F2') {
+        event.preventDefault();
+        productSearchRef.current?.focus();
+        productSearchRef.current?.select();
+      } else if (event.key === 'F8' && transactionLineCount > 0) {
+        event.preventDefault();
+        setPendingConfirm({ kind: 'checkout' });
+      }
+    }
+
+    window.addEventListener('keydown', registerShortcut);
+    return () => window.removeEventListener('keydown', registerShortcut);
+  }, [tab, pendingConfirm, productSelection, hardwareModalOpen, previewReceiptSale, checkoutBusy, scanMutation.isPending, transactionLineCount]);
+
   // Global USB HID Keyboard Wedge listener for wired 1D barcode scanners
   useEffect(() => {
-    if (paused || tab !== 'register' || !hardwareSettings.hidWedgeArmed) return;
+    if (tab !== 'register' || !hardwareSettings.hidWedgeArmed) return;
 
     function onWindowKeyDown(e: KeyboardEvent) {
       if (pendingConfirm || productSelection || hardwareModalOpen || previewReceiptSale || checkoutBusy || scanMutation.isPending) return;
@@ -814,7 +814,6 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
   }, [
     hardwareModalOpen,
     hardwareSettings.hidWedgeArmed,
-    paused,
     pendingConfirm,
     previewReceiptSale,
     productSelection,
@@ -970,14 +969,14 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
 
   const offlineCatalogWarnedRef = useRef(false);
   useEffect(() => {
-    const needsCatalog = Boolean(offlineMode && !catalogCacheQuery.data && !catalogCacheQuery.isLoading);
+    const needsCatalog = Boolean(offlineMode && !catalogData && !catalogLoading);
     if (needsCatalog && !offlineCatalogWarnedRef.current) {
       offlineCatalogWarnedRef.current = true;
       toast.warning(t('Connect once to download the product catalog before taking offline sales.'));
     } else if (!needsCatalog) {
       offlineCatalogWarnedRef.current = false;
     }
-  }, [offlineMode, catalogCacheQuery.data, catalogCacheQuery.isLoading, t]);
+  }, [offlineMode, catalogData, catalogLoading, t]);
 
   return (
     <div
@@ -1002,12 +1001,14 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
                     {t('Scan or enter a shareholder pickup token (e.g. ARG-ORD-8821) to convert an online pre-order into a POS sale')}
                   </p>
                 </div>
-                {offlineOutbox.length > 0 && (
-                  <span role="status" className="inline-flex items-center gap-1 rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-800">
-                    {isSyncing && <RefreshCw className="h-3 w-3 animate-spin" aria-hidden="true" />}
-                    {offlineOutbox.length} {t(isSyncing ? 'syncing' : 'pending sync')}
-                  </span>
-                )}
+                <div className="flex flex-wrap gap-1.5">
+                  <span className="rounded-md border border-slate-200 bg-slate-50 px-2 py-1 font-mono text-[11px] text-slate-700">{terminalId}</span>
+                  {pendingSaleCount > 0 && (
+                    <span role="status" className="rounded-md border border-amber-200 bg-amber-50 px-2 py-1 text-[11px] font-medium text-amber-800">
+                      {pendingSaleCount} {t('pending sync')}
+                    </span>
+                  )}
+                </div>
               </div>
 
               <form onSubmit={handleScanSubmit} className="flex flex-wrap gap-2">
@@ -1057,7 +1058,10 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
                   <div className="relative min-w-0 w-full sm:w-72 md:w-80">
                     <Search className="pointer-events-none absolute left-3 top-2 h-3.5 w-3.5 text-[#64748B]" />
                     <input
+                      ref={productSearchRef}
                       type="search"
+                      aria-keyshortcuts="F2"
+                      title={t('Search POS products by name, SKU, or barcode') + ' (F2)'}
                       aria-label={t('Search POS products by name, SKU, or barcode')}
                       value={searchInput}
                       onFocus={() => { inputBurstRef.current = { times: [], lastAt: 0 }; }}
@@ -1125,7 +1129,7 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
                               <p className="mt-1 break-words font-mono text-[11px] text-[#64748B]">{product.sku}</p>
                               <p className="mt-1 text-xs font-medium text-[#334155] tabular-nums">
                                 {t('{stock} {unit} in stock', {
-                                  stock: Math.max(0, product.stock_base - queued).toLocaleString(),
+                                  stock: Math.max(0, product.stock_base - queued).toLocaleString('en-PH', { maximumFractionDigits: 4 }),
                                   unit: product.base_unit,
                                 })}
                               </p>
@@ -1134,7 +1138,7 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
 
                           <ul className="mt-auto space-y-2 border-t border-[#E2E8E4] pt-3">
                             {product.units.map((unit) => {
-                              const unavailable = remaining < unit.conversion_factor;
+                              const sellableUnits = wholeSellingUnits(remaining, unit.conversion_factor);
                               return (
                                 <li key={unit.id} className="flex flex-wrap items-center justify-between gap-2 rounded-md bg-[#F7F9F8] px-2.5 py-2">
                                   <div className="min-w-0 flex-auto">
@@ -1142,8 +1146,11 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
                                     <p className="mt-0.5 font-mono text-xs font-semibold text-[#15803D] tabular-nums">
                                       {formatPHP(unit.selling_price)}
                                     </p>
+                                    {sellableUnits > 0 && <p className="mt-0.5 text-[11px] text-slate-600">
+                                      {t('{count} available', { count: sellableUnits.toLocaleString('en-PH') })}
+                                    </p>}
                                   </div>
-                                  {unavailable ? (
+                                  {sellableUnits === 0 ? (
                                     <span className="text-xs text-[#64748B]">{t('Unavailable')}</span>
                                   ) : (
                                     <button
@@ -1281,7 +1288,7 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
                       const isSelected = selectedCartKeys.includes(key);
                       const product = (offlineMode ? undefined : visibleProducts.find((item) => item.id === line.product_id)) ?? catalogById.get(line.product_id);
                       const factor = product?.units.find((unit) => unit.id === line.unit_id)?.conversion_factor ?? line.conversion_factor;
-                      const maxQty = product ? Math.floor(availableForCart(product, reservedStock(product.id), cart, line.unit_id) / factor) : undefined;
+                      const maxQty = product ? wholeSellingUnits(availableForCart(product, reservedStock(product.id), cart, line.unit_id), factor) : undefined;
                       return (
                         <div
                           key={key}
@@ -1346,6 +1353,8 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
 
                 <button
                   type="button"
+                  aria-keyshortcuts="F8"
+                  title={t('Review checkout') + ' (F8)'}
                   disabled={!transactionLineCount || checkoutBusy || scanMutation.isPending}
                   onClick={() => setPendingConfirm({ kind: 'checkout' })}
                   className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#15803D] px-4 py-2.5 text-sm font-semibold text-white transition-colors hover:bg-[#166534] disabled:opacity-50"
@@ -1365,17 +1374,23 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
             </div>
           </div>
         </div>
-      ) : serverOffline || !session?.token ? (
-        <PosSavedSales
-          sales={offlineOutbox
-            .filter((event) => event.terminal_id === terminalId && event.cashier_id === session?.user.id)
-            .map((event) => savedCashSale(event, cashierName))}
-          lastReceipt={lastReceipt?.cashier_id === session?.user.id && lastReceipt?.terminal_id === terminalId ? lastReceipt : null}
-          offline={serverOffline}
-          onPreviewReceipt={setPreviewReceiptSale}
-        />
       ) : (
-        <PosSalesReturnsLedger offlineMode={serverOffline} onPreviewReceipt={setPreviewReceiptSale} />
+        <PosSalesReturnsLedger
+          offlineMode={!localCashier && (serverOffline || !session?.token)}
+          onPreviewReceipt={setPreviewReceiptSale}
+          savedSales={session?.user.role === 'cashier' ? {
+            receipts: receiptHistory?.receipts ?? [],
+            originals: (receiptHistory?.originals ?? [])
+              .filter((event) => event.terminal_id === terminalId && event.cashier_id === session.user.id)
+              .map((event) => savedCashSale(event, cashierName)),
+            queued: offlineOutbox
+              .filter((event) => event.terminal_id === terminalId && event.cashier_id === session.user.id)
+              .map((event) => savedCashSale(event, cashierName)),
+            lastReceipt: lastReceipt?.cashier_id === session.user.id && lastReceipt.terminal_id === terminalId
+              ? lastReceipt
+              : null,
+          } : undefined}
+        />
       )}
 
       {productSelection && (
@@ -1385,6 +1400,7 @@ export function PosTerminalView({ isSyncing, paused = false }: PosTerminalViewPr
           initialUnitId={productSelection.unitId}
           availableStock={availableForCart(productSelection.product, reservedStock(productSelection.product.id), cart)}
           addLabel={t('Add to Transaction')}
+          keyboardCheckout
           onAdd={(unit, quantity) => addProductUnit(productSelection.product, unit, quantity)}
           onClose={() => setProductSelection(null)}
         />

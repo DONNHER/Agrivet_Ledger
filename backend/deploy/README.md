@@ -37,7 +37,7 @@ From the other laptop, open `https://pos-api.example.com/api/v1/health` using yo
 
 ### Windows POS on workers.dev
 
-The separate `agrivet-pos-api` Worker forwards health checks, catalog downloads, and sales batch uploads to the POS sync gateway through a Quick Tunnel. The gateway allows the same routes. Sync requires a cashier credential issued during enrollment.
+The separate `agrivet-pos-api` Worker forwards health checks, catalog and recent receipt downloads, and sales batch uploads to the POS sync gateway through a Quick Tunnel. The gateway allows the same routes. Sync requires a cashier credential issued during enrollment.
 
 From the deployed checkout on Kali, start the POS Quick Tunnel and find its current URL.
 
@@ -55,7 +55,16 @@ npx.cmd wrangler deploy --config backend/deploy/pos-worker/wrangler.toml
 npx.cmd wrangler secret put POS_TUNNEL_ORIGIN --config backend/deploy/pos-worker/wrangler.toml
 ```
 
-Open `/api/v1/health` on the `workers.dev` URL printed by Wrangler. In **Register → Server connection**, enter the Kali LAN address for enrollment and the Worker origin in **Online sync URL**. While connected to Kali's LAN, sign in on the cashier portal once to enroll and download the catalog. Subsequent sign-ins and cash sales use local SQLite. The register uploads queued sales and downloads catalog updates when the Worker is reachable.
+Open `/api/v1/health` on the `workers.dev` URL printed by Wrangler. In **Register → Server connection**, enter the Kali LAN address for enrollment and the Worker origin in **Online sync URL**. While connected to Kali's LAN, sign in on the cashier portal once to enroll and download the catalog. Subsequent sign-ins and cash sales use local SQLite. The register uploads queued sales and downloads catalog updates and its 50 most recent receipts when the Worker is reachable.
+
+After deploying a release with new POS sync routes, recreate the POS sync gateway from the deployed Kali checkout so Nginx reads the updated configuration. Deploy the Worker again from the Windows checkout with the command above. The POS Quick Tunnel can continue to use its current URL.
+
+```sh
+export APP_VERSION="$(cat ~/.config/argivet-ledger/current-release)"
+docker compose --env-file ~/.config/argivet-ledger/server.env -f backend/deploy/compose.yaml --profile pos-worker up -d --no-deps --force-recreate pos_sync_gateway
+```
+
+On the Windows register, **Sales & Returns** opens the live ledger through the enrolled server address. The online sync URL only carries background sync requests. Cashiers request a return there, an administrator approves it in the admin workspace, and the cashier finishes the refund through the live ledger. The register keeps downloaded receipts and acknowledges uploads without discarding the local sale payload.
 
 Sync authorization expires after 30 days. Use **Enroll or renew on the local network** to renew it. If the POS Quick Tunnel URL changes, repeat the secret update with the new origin. The Worker URL stays the same.
 

@@ -416,7 +416,7 @@ final class AdditionalSuppliesSeeder extends Seeder
                            WHERE u.product_id = p.id
                        ), 1) AS max_factor
                 FROM products p
-                LEFT JOIN inventory_balances ib ON ib.product_id = p.id
+                LEFT JOIN inventory_balances ib ON ib.product_id = p.id AND ib.location_id = 'loc-main'
                 WHERE p.deleted_at IS NULL
                   AND p.status = 'active'
                   AND COALESCE(ib.quantity_base, 0) <= 0
@@ -434,7 +434,7 @@ final class AdditionalSuppliesSeeder extends Seeder
                 }
 
                 $updated = Sql::run(
-                    'UPDATE inventory_balances SET quantity_base = ? WHERE product_id = ?',
+                    "UPDATE inventory_balances SET quantity_base = ? WHERE product_id = ? AND location_id = 'loc-main'",
                     [$qty, $row['id']]
                 );
                 if ($updated === 0) {

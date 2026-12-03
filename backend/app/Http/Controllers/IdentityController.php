@@ -50,7 +50,7 @@ final class IdentityController extends Controller
             'email' => 'required|email|max:254',
             'password' => 'required|string',
             'remember' => 'sometimes|boolean',
-            'portal_role' => 'sometimes|in:cashier,admin',
+            'portal_role' => 'sometimes|in:cashier,admin,branch_manager',
             'captcha_token' => 'sometimes|nullable|string|max:512',
             'captcha_answer' => 'sometimes|nullable',
         ]);
@@ -303,6 +303,9 @@ final class IdentityController extends Controller
             }
             if ($actor['role'] !== 'admin' && $target['role'] === 'admin') {
                 return Api::fail('Loan Processors cannot modify Administrator accounts.', 403);
+            }
+            if (isset($target['location_id']) && $role !== $target['role']) {
+                return Api::fail('Branch staff accounts keep their assigned role.', 422);
             }
             Sql::run('UPDATE users SET role = ?, version = COALESCE(version, 1) + 1, updated_at = ? WHERE id = ?', [$role, Api::now(), $id]);
             Sql::run('DELETE FROM role_user WHERE user_id = ?', [$id]);

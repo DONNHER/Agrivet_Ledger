@@ -7,7 +7,7 @@ import { AuthShowcasePanel } from './AuthShowcasePanel';
 import { PasswordRecoveryView } from './PasswordRecoveryView';
 import { getDesktopPosBridge } from '../../lib/posOffline';
 
-export type AuthPortal = 'admin' | 'manager' | 'cashier' | 'online-shop';
+export type AuthPortal = 'admin' | 'manager' | 'branch_manager' | 'cashier' | 'online-shop';
 
 const DEMO_ACCOUNTS: Array<{
   portal: AuthPortal;
@@ -77,8 +77,9 @@ export function AuthScreen({
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const desktopRegister = Boolean(getDesktopPosBridge());
-  const desktopPortalRole = desktopRegister && (portal === 'cashier' || portal === 'admin') ? portal : undefined;
-  const rememberCashier = desktopPortalRole === 'cashier';
+  const portalRole = portal === 'branch_manager' || (desktopRegister && (portal === 'cashier' || portal === 'admin'))
+    ? portal : undefined;
+  const rememberCashier = desktopRegister && portalRole === 'cashier';
   const enrollmentPassword = useRef('');
   const [remember, setRemember] = useState(false);
   const [recoveryAvailable, setRecoveryAvailable] = useState(false);
@@ -96,7 +97,7 @@ export function AuthScreen({
   const [code, setCode] = useState('');
   const [captcha, setCaptcha] = useState<CaptchaChallenge | null>(null);
   const [captchaAnswer, setCaptchaAnswer] = useState('');
-  const sampleAccounts = desktopPortalRole ? DEMO_ACCOUNTS.filter((account) => account.portal === portal) : [
+  const sampleAccounts = portalRole ? DEMO_ACCOUNTS.filter((account) => account.portal === portal) : [
     ...DEMO_ACCOUNTS.filter((account) => account.portal === portal),
     ...DEMO_ACCOUNTS.filter((account) => account.portal !== portal),
   ];
@@ -233,7 +234,7 @@ export function AuthScreen({
           email: targetEmail,
           password: targetPassword,
           remember: rememberCashier || remember,
-          ...(desktopPortalRole ? { portal_role: desktopPortalRole } : {}),
+          ...(portalRole ? { portal_role: portalRole } : {}),
           ...(captcha ? { captcha_token: captcha.challenge_token, captcha_answer: captchaAnswer.trim() } : {}),
         }),
       });
@@ -316,6 +317,10 @@ export function AuthScreen({
     manager: {
       title: 'Loan Processor login',
       subtitle: 'Sign in to access the cooperative Loan Ledger, approvals, disbursements, and repayments.',
+    },
+    branch_manager: {
+      title: 'Branch Manager login',
+      subtitle: 'Sign in to manage cashier accounts at your branch.',
     },
     cashier: {
       title: 'Cashier POS login',
@@ -620,7 +625,7 @@ export function AuthScreen({
             )}
           </form>
 
-          {mode === 'login' ? (
+          {mode === 'login' && sampleAccounts.length > 0 ? (
             <div className="border-t border-[#E2E8E4] pt-5">
               <div className="mb-2.5 flex items-center justify-between gap-2">
                 <span className="text-xs font-semibold text-[#334155]">

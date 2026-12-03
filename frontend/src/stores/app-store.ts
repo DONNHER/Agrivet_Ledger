@@ -14,6 +14,7 @@ export type WorkspaceId =
   | 'loans'
   | 'reports'
   | 'settings'
+  | 'branch-staff'
   | 'notification'
   | 'profile';
 
@@ -21,6 +22,8 @@ export function getDefaultWorkspaceForRole(role: UserRole): WorkspaceId {
   switch (role) {
     case 'cashier':
       return 'pos';
+    case 'branch_manager':
+      return 'branch-staff';
     case 'shareholder':
       return 'shop';
     case 'manager':
@@ -36,6 +39,7 @@ export function canAccessWorkspace(role: UserRole, workspace: WorkspaceId): bool
   const matrix: Record<UserRole, WorkspaceId[]> = {
     admin: ['dashboard', 'pos', 'shop', 'orders', 'inventory', 'shareholders', 'loans', 'reports', 'settings', 'profile'],
     manager: ['loans', 'shareholders', 'profile'],
+    branch_manager: ['branch-staff', 'profile'],
     cashier: ['pos', 'inventory', 'profile'],
     shareholder: ['shop', 'orders', 'shareholders', 'loans', 'profile'],
   };
@@ -169,6 +173,7 @@ export const useAppStore = create<AppState>((set) => ({
       if (!session) {
         return {
           session: null,
+          terminalId: 'TERMINAL-001',
           activeWorkspace: 'dashboard',
           adminMode: 'pos',
           subTabs: { ...DEFAULT_SUB_TABS },
@@ -185,6 +190,7 @@ export const useAppStore = create<AppState>((set) => ({
       };
       return {
         session,
+        terminalId: session.user.terminal_id ?? 'TERMINAL-001',
         activeWorkspace: nextWorkspace,
         ...(isSameUser ? {} : { adminMode: 'pos', subTabs: defaultSubTabs }),
       };

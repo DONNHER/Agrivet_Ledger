@@ -2,6 +2,7 @@ import { useEffect, useState } from 'react';
 import { useQuery } from '@tanstack/react-query';
 import { ArrowLeft } from 'lucide-react';
 import { apiRequest } from '../../lib/api';
+import { installmentBalance, outstandingInstallments } from '../../lib/loanHistory';
 import { formatInterestRate, formatPHP, formatShortDate } from '../../lib/productAssets';
 import { useAppStore } from '../../stores/app-store';
 import { PaginationBar } from '../../components/ui/PaginationBar';
@@ -141,8 +142,8 @@ export function LoanManagement({ applications, loans, busy, onReview, onDisburse
 
   if (detailsOpen || tab === 'payments') {
     if (!selected) return <div className="space-y-4">{back}<EmptyState title="Loan unavailable" description="Return to Loan Management and select an application or loan account." /></div>;
-    const nextDue = loan?.installments.find((installment) => installment.status !== 'paid');
-    const defaultPayment = nextDue ? String(Math.max(0, nextDue.amount_due - nextDue.amount_paid)) : '';
+    const nextDue = loan ? outstandingInstallments(loan)[0] : undefined;
+    const defaultPayment = nextDue ? String(installmentBalance(nextDue)) : '';
     const paymentValue = paymentDraft?.loanId === loan?.id ? paymentDraft?.value || '' : defaultPayment;
     const paymentAmount = Number(paymentValue);
     const validPayment = Boolean(loan) && Number.isFinite(paymentAmount) && paymentAmount > 0 && paymentAmount <= loan!.computed_balance;
@@ -218,7 +219,7 @@ export function LoanManagement({ applications, loans, busy, onReview, onDisburse
                 <tbody className="divide-y divide-[#E2E8E4]">{loan.installments.map((installment) => <tr key={installment.id}>
                   <th scope="row" className="px-3 py-3 font-normal">{installment.installment_number}</th>
                   <td className="px-3 py-3">{formatShortDate(installment.due_date)}</td>
-                  {[installment.principal_due, installment.interest_due, installment.fees_due, installment.amount_due, installment.amount_paid, Math.max(0, installment.amount_due - installment.amount_paid)].map((amount, index) => <td key={index} className="px-3 py-3 tabular-nums">{formatPHP(amount)}</td>)}
+                  {[installment.principal_due, installment.interest_due, installment.fees_due, installment.amount_due, installment.amount_paid, installmentBalance(installment)].map((amount, index) => <td key={index} className="px-3 py-3 tabular-nums">{formatPHP(amount)}</td>)}
                   <td className="px-3 py-3"><StatusLabel tone={installment.status === 'overdue' ? 'red' : installment.status === 'paid' ? 'green' : 'amber'} label={installment.status} /></td>
                 </tr>)}</tbody>
               </table>
@@ -226,7 +227,10 @@ export function LoanManagement({ applications, loans, busy, onReview, onDisburse
             {(loan.status === 'active' || loan.status === 'overdue' || loan.status === 'disbursed') && session?.user.role === 'manager' && !session.impersonated_by && <form
               className="mt-5 flex flex-wrap items-end gap-3 border-t border-[#E2E8E4] pt-4"
               onSubmit={(event) => { event.preventDefault(); if (!busy && validPayment) onRepay(loan, paymentAmount); }}>
-              <label className="space-y-1 text-sm text-slate-700"><span className="block">Repayment amount</span>
+              {nextDue && <p className="w-full text-sm text-slate-600">
+                {nextDue.status === 'overdue' ? 'Oldest overdue installment' : 'Next installment'} · {formatShortDate(nextDue.due_date)} · {formatPHP(installmentBalance(nextDue))} remaining
+              </p>}
+              <label className="space-y-1 text-sm text-slate-700"><span className="block">Repayment amount (₱)</span>
                 <input type="number" min="0.01" max={loan.computed_balance} step="0.01" value={paymentValue}
                   onChange={(event) => setPaymentDraft({ loanId: loan.id, value: event.target.value })} className={INPUT} required />
               </label>

@@ -1,4 +1,4 @@
-export type UserRole = 'admin' | 'manager' | 'cashier' | 'shareholder';
+export type UserRole = 'admin' | 'manager' | 'branch_manager' | 'cashier' | 'shareholder';
 export type AccountStatus = 'active' | 'disabled';
 export type VerificationStatus = 'incomplete' | 'pending_review' | 'approved' | 'rejected';
 export type CapitalStatus = 'unpaid' | 'partial' | 'paid';
@@ -11,6 +11,8 @@ export interface User {
   email: string;
   phone?: string | null;
   role: UserRole;
+  location_id?: string | null;
+  terminal_id?: string;
   account_status: AccountStatus;
   permissions?: string[];
   version?: number;
@@ -151,7 +153,7 @@ export interface InventoryMovement {
   product_name?: string;
   product_sku?: string;
   base_unit?: string;
-  movement_type: 'receipt' | 'sale' | 'return' | 'adjustment_in' | 'adjustment_out' | 'sync_sale';
+  movement_type: 'receipt' | 'sale' | 'return' | 'adjustment_in' | 'adjustment_out' | 'sync_sale' | 'damaged' | 'expired';
   quantity_base: number;
   reference_type: string;
   reference_id: string;

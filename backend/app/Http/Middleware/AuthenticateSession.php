@@ -2,7 +2,9 @@
 
 namespace App\Http\Middleware;
 
+use App\Http\Controllers\CommerceController;
 use App\Support\Api;
+use App\Support\Sales;
 use App\Support\Sessions;
 use App\Support\Sql;
 use Closure;
@@ -22,11 +24,21 @@ final class AuthenticateSession
         if (str_starts_with($token, 'pos-sync-')) {
             $isBatch = $request->isMethod('POST') && $request->is('api/v1/sync/batches');
             $isCatalog = $request->isMethod('GET') && $request->is('api/v1/pos/sync/catalog');
+            $isReceiptHistory = $request->isMethod('GET') && $request->is('api/v1/pos/sync/receipts');
             $isPickupLookup = config('argivit.pos_device_pickup')
                 && $request->isMethod('GET') && $request->is('api/v1/pos/orders/scan/*');
             $isPickupCheckout = config('argivit.pos_device_pickup')
                 && $request->isMethod('POST') && $request->is('api/v1/pos/orders/*/fulfill');
-            if (!$isBatch && !$isCatalog && !$isPickupLookup && !$isPickupCheckout) {
+            $registerLedgerActions = match ($request->method()) {
+                'GET' => ['sales', 'returns', 'showReturnApproval'],
+                'POST' => ['createReturnApproval', 'cancelReturnApproval', 'returnSale'],
+                default => [],
+            };
+            $route = $request->route();
+            $isRegisterLedger = config('argivit.pos_device_pickup')
+                && $route?->getControllerClass() === CommerceController::class
+                && in_array($route->getActionMethod(), $registerLedgerActions, true);
+            if (!$isBatch && !$isCatalog && !$isReceiptHistory && !$isPickupLookup && !$isPickupCheckout && !$isRegisterLedger) {
                 return Api::fail('This credential is limited to enrolled register operations.', 403);
             }
             $credential = DB::table('cashier_sync_credentials')->where('token_digest', hash('sha256', $token))
@@ -37,11 +49,17 @@ final class AuthenticateSession
                 || !hash_equals($credential->password_version, hash('sha256', $passwordHash))) {
                 return Api::fail('Register enrollment is expired or unavailable.', 401);
             }
+            if ($credential->terminal_id !== ($actor['terminal_id'] ?? Sales::DEFAULT_TERMINAL)) {
+                return Api::fail('Renew register enrollment for the assigned terminal.', 401);
+            }
             if (($isBatch || $isPickupCheckout) && $request->input('terminal_id') !== $credential->terminal_id) {
                 return Api::fail('This credential belongs to another terminal.', 403);
             }
             if ($isPickupCheckout && $request->input('payment_method', 'cash') !== 'cash') {
                 return Api::fail('Enrolled registers can only record cash payments.', 403);
+            }
+            if ($isReceiptHistory || $isRegisterLedger) {
+                $request->attributes->set('argivit.register_terminal', $credential->terminal_id);
             }
         } elseif ($claims = Sessions::internal($token)) {
             $session = Sql::one('SELECT id, expires_at, revoked_at, remembered, last_active_at FROM user_sessions WHERE id = ? AND user_id = ?',
@@ -99,6 +117,9 @@ final class AuthenticateSession
                     503
                 );
             }
+        }
+        if ($actor['role'] === 'cashier' && isset($actor['terminal_id'])) {
+            $request->attributes->set('argivit.register_terminal', $actor['terminal_id']);
         }
         $request->attributes->set('argivit.actor', $actor);
 

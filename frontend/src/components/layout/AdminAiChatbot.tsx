@@ -206,13 +206,9 @@ export function AdminAiChatbot() {
         type="button"
         onClick={() => setOpen(true)}
         aria-label="Open Admin AI Analyst Chatbot"
-        className="fixed right-5 bottom-5 z-50 flex items-center gap-2.5 rounded-full bg-[#14532D] px-4 py-3 text-sm font-semibold text-white shadow-xl ring-2 ring-emerald-400/40 transition-all hover:scale-[1.02] hover:bg-[#166534] focus:outline-none focus:ring-4 focus:ring-emerald-500/30"
+        className="fixed right-5 bottom-5 z-50 flex h-12 w-12 items-center justify-center rounded-full bg-[#14532D] shadow-xl ring-2 ring-emerald-400/40 transition-all hover:scale-[1.02] hover:bg-[#166534] focus:outline-none focus:ring-4 focus:ring-emerald-500/30"
       >
-        <span className="relative flex h-7 w-7 items-center justify-center rounded-full bg-white/15">
-          <Sparkles className="h-4 w-4 text-emerald-200" />
-          <span className="absolute -top-0.5 -right-0.5 h-2.5 w-2.5 rounded-full border-2 border-[#14532D] bg-emerald-400" />
-        </span>
-        <span className="hidden sm:inline">Admin AI Analyst</span>
+        <Sparkles aria-hidden="true" className="h-5 w-5 text-emerald-200" />
       </button>
     );
   }

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react';
-import { QueryClient, QueryClientProvider, useIsFetching, useQuery } from '@tanstack/react-query';
+import { QueryClient, QueryClientProvider, useQuery } from '@tanstack/react-query';
 import { AppShell } from './components/layout/AppShell';
 import { EmptyState, LoadingSkeleton } from './components/ui/StateViews';
 import { ToastViewport } from './components/ui/ToastViewport';
@@ -12,6 +12,7 @@ import { PortalScreen, type PortalRoute } from './modules/auth/PortalScreen';
 import { SessionGuard } from './modules/auth/SessionGuard';
 import { DashboardView } from './modules/dashboard/DashboardView';
 import { InventoryView } from './modules/inventory/InventoryView';
+import { BranchStaffView } from './modules/inventory/BranchStaffView';
 import { LoansView } from './modules/loans/LoansView';
 import { NotificationDetailView } from './modules/notifications/NotificationDetailView';
 import { OrdersView } from './modules/orders/OrdersView';
@@ -42,6 +43,7 @@ const queryClient = new QueryClient({
 const ROUTE_PORTALS: Record<string, AuthPortal> = {
   '/admin-login': 'admin',
   '/manager': 'manager',
+  '/branch-manager': 'branch_manager',
   '/cashier': 'cashier',
   '/online-shop': 'online-shop',
   '/login': 'online-shop',
@@ -77,7 +79,6 @@ function ArgivitRouter() {
     setResetToken(null);
   }
   const sync = usePosSync();
-  const catalogSyncing = useIsFetching({ queryKey: ['pos-catalog-cache'], exact: true }) > 0;
   const membership = useQuery({
     ...membershipQuery(session?.user.role === 'shareholder' ? session.user.id : undefined),
     refetchInterval: 15_000,
@@ -203,7 +204,7 @@ function ArgivitRouter() {
 
   if (!session) {
     const desktop = Boolean(getDesktopPosBridge());
-    const selectedPortal = !desktop || pathname === '/cashier' || pathname === '/admin-login'
+    const selectedPortal = !desktop || pathname === '/cashier' || pathname === '/admin-login' || pathname === '/branch-manager'
       ? ROUTE_PORTALS[pathname]
       : undefined;
     if (!selectedPortal) {
@@ -217,12 +218,12 @@ function ArgivitRouter() {
     session.user.role === 'shareholder' &&
     (!loanAccess || membership.data?.profile?.verification_status !== 'approved');
   const loanPortal = import.meta.env.VITE_ARGIVET_ENTRY === 'loan';
-  const desktop = Boolean(getDesktopPosBridge());
-  let workspace = offlineMode && session.user.role === 'cashier' ? 'pos' : activeWorkspace;
+  const restrictCashierWorkspace = session.local_cashier || (offlineMode && session.user.role === 'cashier');
+  let workspace = restrictCashierWorkspace && activeWorkspace !== 'profile' ? 'pos' : activeWorkspace;
   if (!canAccessWorkspace(session.user.role, workspace)) {
     workspace = getDefaultWorkspaceForRole(session.user.role);
   }
-  if (loanPortal && session.user.role !== 'shareholder' && !['loans', 'shareholders', 'settings', 'profile', 'notification'].includes(workspace)) {
+  if (loanPortal && !session.local_cashier && session.user.role !== 'shareholder' && session.user.role !== 'branch_manager' && !['loans', 'shareholders', 'settings', 'profile', 'notification'].includes(workspace)) {
     workspace = session.user.role === 'cashier' ? 'profile' : session.user.role === 'manager' ? 'loans' : 'shareholders';
   }
   if (workspace === 'loans' && !loanAccess) workspace = 'shareholders';
@@ -251,26 +252,28 @@ function ArgivitRouter() {
     );
   }
 
-  if (session.local_cashier) workspace = 'pos';
-  const desktopPosPaused = desktop && !session.local_cashier && (offlineMode || sync.isCheckingServer) && workspace === 'pos';
-
   return (
     <AppShell activeWorkspace={workspace} loanAccess={loanAccess} membershipPending={membershipPending}
       checkingServer={sync.isCheckingConnection} internetOffline={sync.internetOffline}
-      syncing={workspace === 'pos' && (sync.isSyncing || catalogSyncing)}>
+      syncing={sync.isSyncing}>
       {session.session && (
         <SessionGuard key={session.session.id} token={session.token} initial={session.session}
           offline={offlineMode} onExpired={expireSession} />
       )}
       {workspace === 'dashboard' && <DashboardView />}
       {workspace === 'pos' && (
-        <div inert={desktopPosPaused} className={`flex min-h-0 flex-1 flex-col${desktopPosPaused ? ' opacity-60' : ''}`}>
-          <PosTerminalView {...sync} paused={desktopPosPaused} />
+        <div className="flex min-h-0 flex-1 flex-col">
+          <PosTerminalView
+            catalogData={sync.catalog}
+            catalogLoading={sync.catalogLoading}
+            receiptHistory={sync.receiptHistory}
+          />
         </div>
       )}
       {workspace === 'shop' && <OnlineShopView />}
       {workspace === 'orders' && <OrdersView />}
       {workspace === 'inventory' && <InventoryView />}
+      {workspace === 'branch-staff' && <BranchStaffView />}
       {workspace === 'shareholders' && <ShareholdersView />}
       {workspace === 'loans' && (offlineMode
         ? <EmptyState title="Loans require a connection" description="Reconnect to view loans, submit applications, or record repayments." />

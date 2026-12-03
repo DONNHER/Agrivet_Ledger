@@ -1,5 +1,6 @@
 import { useEffect, useId, useRef, useState } from 'react';
 import { CheckCircle2, X } from 'lucide-react';
+import { wholeSellingUnits } from '../../lib/domainRules';
 import { formatPHP, resolveProductImage } from '../../lib/productAssets';
 import type { Product, ProductUnit } from '../../types/domain';
 import { QuantityStepper } from './QuantityStepper';
@@ -10,12 +11,13 @@ interface ProductSelectionDialogProps {
   availableStock: number;
   addLabel: string;
   addedLabel?: string;
+  keyboardCheckout?: boolean;
   onAdd: (unit: ProductUnit, quantity: number) => void;
   onClose: () => void;
 }
 
 export function ProductSelectionDialog({
-  product, initialUnitId, availableStock, addLabel, addedLabel, onAdd, onClose,
+  product, initialUnitId, availableStock, addLabel, addedLabel, keyboardCheckout = false, onAdd, onClose,
 }: ProductSelectionDialogProps) {
   const [unitId, setUnitId] = useState(initialUnitId);
   const [quantity, setQuantity] = useState(1);
@@ -34,13 +36,29 @@ export function ProductSelectionDialog({
     ?? (defaultUnit && defaultUnit.conversion_factor <= availableStock
       ? defaultUnit
       : product.units.find((unit) => unit.conversion_factor <= availableStock) ?? defaultUnit);
-  const maxQty = activeUnit ? Math.floor(availableStock / activeUnit.conversion_factor) : 0;
+  const maxQty = activeUnit ? wholeSellingUnits(availableStock, activeUnit.conversion_factor) : 0;
+
+  function addQuantity(nextQuantity: number) {
+    if (!activeUnit || !Number.isSafeInteger(nextQuantity) || nextQuantity < 1 || nextQuantity > maxQty) return;
+    onAdd(activeUnit, nextQuantity);
+    if (addedLabel) {
+      setUnitId(activeUnit.id);
+      setAdded(true);
+    }
+  }
 
   return (
     <dialog
       ref={dialogRef}
       aria-labelledby={titleId}
       onCancel={(event) => { event.preventDefault(); onClose(); }}
+      onKeyDown={(event) => {
+        if (keyboardCheckout && event.key === 'F4' && !event.repeat && !event.altKey && !event.ctrlKey && !event.metaKey) {
+          event.preventDefault();
+          const target = event.target;
+          addQuantity(target instanceof HTMLInputElement && target.type === 'number' ? Number(target.value) : quantity);
+        }
+      }}
       onClick={(event) => { if (event.target === event.currentTarget) onClose(); }}
       className="m-auto max-h-[calc(100dvh-2rem)] w-[calc(100%_-_2rem)] max-w-lg overflow-y-auto rounded-xl border border-[#E2E8E4] bg-white shadow-xl backdrop:bg-slate-900/50"
     >
@@ -75,7 +93,7 @@ export function ProductSelectionDialog({
                       : 'border-[#E2E8E4] bg-white text-slate-600 hover:bg-[#F7F9F8]')}>
                   <span className="block font-semibold">{unit.unit_name}</span>
                   <span className="block">{formatPHP(unit.selling_price)}</span>
-                  <span className="block text-slate-600">{Math.floor(availableStock / unit.conversion_factor).toLocaleString('en-PH')} available</span>
+                  <span className="block text-slate-600">{wholeSellingUnits(availableStock, unit.conversion_factor).toLocaleString('en-PH')} available</span>
                 </button>
               ))}
             </div>
@@ -88,17 +106,13 @@ export function ProductSelectionDialog({
               </div>
               <QuantityStepper key={activeUnit?.id} value={quantity} max={maxQty}
                 label="Quantity to add" decreaseLabel="Decrease quantity" increaseLabel="Increase quantity"
-                onChange={(value) => { setQuantity(value); setAdded(false); }} />
+                onChange={(value) => { setQuantity(value); setAdded(false); }}
+                onQuantityEnter={keyboardCheckout ? addQuantity : undefined} />
             </div>
             <button type="button" disabled={!activeUnit || quantity < 1 || quantity > maxQty}
-              onClick={() => {
-                if (!activeUnit) return;
-                onAdd(activeUnit, quantity);
-                if (addedLabel) {
-                  setUnitId(activeUnit.id);
-                  setAdded(true);
-                }
-              }}
+              onClick={() => addQuantity(quantity)}
+              aria-keyshortcuts={keyboardCheckout ? 'F4' : undefined}
+              title={keyboardCheckout ? addLabel + ' (F4)' : undefined}
               className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#15803D] px-4 py-2.5 text-sm font-semibold text-white hover:bg-[#166534] disabled:opacity-40">
               {added && <CheckCircle2 className="h-4 w-4" />}
               {added ? addedLabel : addLabel}

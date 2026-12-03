@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Support\Api;
+use App\Support\BranchStaff;
 use App\Support\Catalog;
 use App\Support\ProductBarcode;
 use App\Support\Sql;
@@ -15,10 +16,9 @@ use Symfony\Component\HttpFoundation\Response;
 
 final class InventoryController
 {
-    private const WAREHOUSE = 'Main Cooperative Warehouse';
-
     public function search(Request $request): JsonResponse
     {
+        $location = $this->locationId($request);
         $rawQuery = $request->query('q');
         $query = is_string($rawQuery) ? trim($rawQuery) : '';
         $perPage = Api::resolveLimit($request, 10, 30);
@@ -32,11 +32,11 @@ final class InventoryController
                 WHERE p.status = 'active' AND p.deleted_at IS NULL
                 SQL)['count'] ?? 0);
 
-            $rows = Sql::all(Catalog::SELECT_WITH_STOCK.' '.<<<'SQL'
+            $rows = Sql::all(Catalog::SELECT_WITH_LOCATION_STOCK.' '.<<<'SQL'
                 WHERE p.status = 'active' AND p.deleted_at IS NULL
                 ORDER BY p.name ASC, p.id ASC
                 LIMIT ? OFFSET ?
-                SQL, [$perPage, $offset]);
+                SQL, [$location, $perPage, $offset]);
         } else {
             $prefix = $query.'%';
             $contains = '%'.$query.'%';
@@ -48,13 +48,13 @@ final class InventoryController
                   AND (p.barcode = ? OR lower(p.sku) LIKE lower(?) OR lower(p.name) LIKE lower(?))
                 SQL, [$query, $prefix, $contains])['count'] ?? 0);
 
-            $rows = Sql::all(Catalog::SELECT_WITH_STOCK.' '.<<<'SQL'
+            $rows = Sql::all(Catalog::SELECT_WITH_LOCATION_STOCK.' '.<<<'SQL'
                 WHERE p.status = 'active' AND p.deleted_at IS NULL
                   AND (p.barcode = ? OR lower(p.sku) LIKE lower(?) OR lower(p.name) LIKE lower(?))
                 ORDER BY CASE WHEN p.barcode = ? THEN 0 WHEN lower(p.sku) LIKE lower(?) THEN 1 ELSE 2 END,
                   p.name ASC, p.id ASC
                 LIMIT ? OFFSET ?
-                SQL, [$query, $prefix, $contains, $query, $prefix, $perPage, $offset]);
+                SQL, [$location, $query, $prefix, $contains, $query, $prefix, $perPage, $offset]);
         }
 
         $totalPages = max(1, (int) ceil($total / $perPage));
@@ -73,9 +73,10 @@ final class InventoryController
 
     public function index(Request $request): JsonResponse
     {
+        $location = $this->locationId($request);
         $includeDeleted = $request->boolean('include_deleted') && (Api::actor($request)['role'] ?? '') === 'admin';
         $clauses = [];
-        $bindings = [];
+        $bindings = [$location];
         if (!$includeDeleted) {
             $clauses[] = 'p.deleted_at IS NULL';
         }
@@ -107,13 +108,13 @@ final class InventoryController
             'created_at' => 'p.created_at',
             'updated_at' => 'p.updated_at',
         ], 'p.name ASC, p.id ASC');
-        $query = Catalog::SELECT_WITH_STOCK.$where.' ORDER BY '.$orderBy;
+        $query = Catalog::SELECT_WITH_LOCATION_STOCK.$where.' ORDER BY '.$orderBy;
 
         if (!$hasPagination) {
             return Api::ok('Products retrieved.', Catalog::hydrate(Sql::all($query, $bindings)));
         }
 
-        $total = (int) (Sql::one('SELECT COUNT(*) AS count FROM products p JOIN categories c ON c.id = p.category_id LEFT JOIN inventory_balances ib ON ib.product_id = p.id'.$where, $bindings)['count'] ?? 0);
+        $total = (int) (Sql::one('SELECT COUNT(*) AS count FROM products p JOIN categories c ON c.id = p.category_id LEFT JOIN inventory_balances ib ON ib.product_id = p.id AND ib.location_id = ?'.$where, $bindings)['count'] ?? 0);
         $perPage = Api::resolveLimit($request, 10, 100);
         $page = max(1, (int) $request->query('page', 1));
         $offset = ($page - 1) * $perPage;
@@ -122,18 +123,18 @@ final class InventoryController
         return Api::ok('Products retrieved.', Catalog::hydrate($rows), Api::paginationMeta($page, $perPage, $total, count($rows)));
     }
 
-    public function show(string $id): JsonResponse
+    public function show(Request $request, string $id): JsonResponse
     {
-        $row = $this->product($id);
+        $row = $this->product($id, $this->locationId($request));
 
         return $row === null
             ? Api::fail('Product not found.', 404)
             : Api::ok('Product retrieved successfully.', $row);
     }
 
-    public function history(string $id): JsonResponse
+    public function history(Request $request, string $id): JsonResponse
     {
-        $row = $this->product($id);
+        $row = $this->product($id, $this->locationId($request));
         if ($row === null) {
             return Api::fail('Product not found.', 404);
         }
@@ -265,6 +266,7 @@ final class InventoryController
 
     public function create(Request $request): JsonResponse
     {
+        $location = $this->locationId($request);
         $input = $request->validate([
             'category_id' => ['required', 'string', 'exists:categories,id'],
             'sku' => ['required', 'string', 'min:2'],
@@ -288,7 +290,7 @@ final class InventoryController
         $now = Api::now();
 
         try {
-            return Sql::serialized(Sql::REGISTER_WRITES, function () use ($input, $actor, $sku, $barcode, $id, $now): JsonResponse {
+            return Sql::serialized(Sql::REGISTER_WRITES, function () use ($input, $actor, $sku, $barcode, $id, $now, $location): JsonResponse {
                 if (Sql::one('SELECT id FROM products WHERE lower(sku) = lower(?)', [$sku])) {
                     return Api::fail('The submitted data is invalid.', 422, ['sku' => ['SKU already exists.']]);
                 }
@@ -302,13 +304,13 @@ final class InventoryController
                         (float) $unit['selling_price'], (bool) ($unit['is_default'] ?? false));
                 }
                 $stock = (float) ($input['initial_stock_base'] ?? 0);
-                $this->insertBalance($id, $stock);
+                $this->insertBalance($id, $stock, $location);
                 if ($stock > 0) {
-                    $this->movement($id, 'receipt', $stock, 'product_init', $id, $actor['id'], 'Opening balance on product creation', $now);
+                    $this->movement($id, 'receipt', $stock, 'product_init', $id, $actor['id'], 'Opening balance on product creation', $now, $location);
                 }
-                Api::audit($actor, 'product.created', 'product', $id, ['sku' => $input['sku']]);
+                Api::audit($actor, 'product.created', 'product', $id, ['sku' => $input['sku'], 'location_id' => $location]);
 
-                return Api::ok('Product created successfully.', $this->product($id), null, 201);
+                return Api::ok('Product created successfully.', $this->product($id, $location), null, 201);
             });
         } catch (UniqueConstraintViolationException $error) {
             if ($barcode !== null && Sql::one('SELECT id FROM products WHERE barcode = ?', [$barcode])) {
@@ -466,7 +468,8 @@ final class InventoryController
                         $item['category_id'], $barcode, trim($item['name']), trim($item['description']),
                         $item['cost_price'], $item['image_key'], $id,
                     ]);
-                    Sql::run('UPDATE inventory_balances SET quantity_base = ? WHERE product_id = ?', [$stock, $id]);
+                    $this->insertBalance($id, 0, Catalog::MAIN_LOCATION, true);
+                    Sql::run('UPDATE inventory_balances SET quantity_base = ? WHERE product_id = ? AND location_id = ?', [$stock, $id, Catalog::MAIN_LOCATION]);
                     $this->movement($id, 'adjustment_in', $stock, 'excel_import', $batch['filename'], $actor['id'], "Excel import update ({$batch['filename']})", $now);
                     $counts['updated_count']++;
                     continue;
@@ -510,18 +513,89 @@ final class InventoryController
         });
     }
 
+    public function createBranch(Request $request): JsonResponse
+    {
+        $input = $request->validate([
+            'name' => ['required', 'string', 'min:2', 'max:100'],
+            'address' => ['required', 'string', 'max:500'],
+            ...BranchStaff::accountRules('manager.'),
+        ]);
+        $name = trim($input['name']);
+        $actor = Api::actor($request);
+
+        return Sql::serialized(Sql::REGISTER_WRITES, function () use ($input, $name, $actor): JsonResponse {
+            if (DB::table('inventory_locations')->whereRaw('LOWER(name) = LOWER(?)', [$name])->exists()
+                || in_array(mb_strtolower($name), ['main branch', 'main cooperative warehouse'], true)) {
+                return Api::fail('There is already a branch with that name.', 409);
+            }
+            $branch = [
+                'id' => Api::id('loc'), 'name' => $name, 'location_type' => 'branch', 'address' => trim($input['address']),
+            ];
+            DB::table('inventory_locations')->insert($branch);
+            $this->provisionBranchManager($branch, $input['manager'], $actor);
+            Api::audit($actor, 'inventory.branch_created', 'inventory_location', $branch['id'], ['name' => $name]);
+
+            return Api::ok('Branch and manager account created.', $branch + ['has_manager' => true], null, 201);
+        });
+    }
+
+    public function updateBranch(Request $request, string $id): JsonResponse
+    {
+        $input = $request->validate([
+            'address' => ['required', 'string', 'max:500'],
+            ...($request->has('manager') ? BranchStaff::accountRules('manager.') : []),
+        ]);
+
+        return Sql::serialized(Sql::REGISTER_WRITES, function () use ($input, $id, $request): JsonResponse {
+            $branch = Sql::one('SELECT * FROM inventory_locations WHERE id = ?', [$id]);
+            if ($branch === null) {
+                return Api::fail('Branch not found.', 404);
+            }
+            $hasManager = DB::table('users')->where('location_id', $id)->where('role', 'branch_manager')->exists();
+            if (isset($input['manager'])) {
+                if ($hasManager) {
+                    return Api::fail('This branch already has a manager account.', 409);
+                }
+                $this->provisionBranchManager($branch, $input['manager'], Api::actor($request));
+                $hasManager = true;
+            }
+            $branch['address'] = trim($input['address']);
+            DB::table('inventory_locations')->where('id', $id)->update(['address' => $branch['address']]);
+            Api::audit(Api::actor($request), 'inventory.branch_updated', 'inventory_location', $id, ['name' => $branch['name']]);
+
+            return Api::ok('Branch updated.', $branch + ['has_manager' => $hasManager]);
+        });
+    }
+
+    private function provisionBranchManager(array $branch, array $manager, array $actor): void
+    {
+        BranchStaff::createAccount($manager, 'branch_manager', $branch['id'], $actor, 'manager.');
+        $terminal = BranchStaff::terminalForLocation($branch['id']);
+        DB::table('pos_terminals')->insertOrIgnore([
+            'id' => $terminal,
+            'terminal_code' => $terminal,
+            'location_id' => $branch['id'],
+            'location_name' => $branch['name'],
+        ]);
+    }
+
     public function metadata(): JsonResponse
     {
         return Api::ok('Inventory metadata retrieved.', [
             'categories' => Sql::all('SELECT * FROM categories ORDER BY name ASC'),
             'suppliers' => Sql::all('SELECT * FROM suppliers ORDER BY name ASC'),
             'units' => Sql::all('SELECT * FROM units ORDER BY name ASC'),
-            'locations' => Sql::all('SELECT * FROM inventory_locations ORDER BY name ASC'),
+            'locations' => Sql::all(<<<'SQL'
+                SELECT l.*, EXISTS (SELECT 1 FROM users u
+                    WHERE u.location_id = l.id AND u.role = 'branch_manager') AS has_manager
+                FROM inventory_locations l ORDER BY l.name ASC
+                SQL),
         ]);
     }
 
     public function balances(Request $request): JsonResponse
     {
+        $location = $this->locationId($request);
         $includeDeleted = $request->boolean('include_deleted') && (Api::actor($request)['role'] ?? '') === 'admin';
         $where = $includeDeleted ? '' : ' WHERE p.deleted_at IS NULL';
         $hasPagination = Api::hasPagination($request);
@@ -532,15 +606,15 @@ final class InventoryController
             'sku' => 'p.sku',
             'cost_price' => 'p.cost_price',
         ], 'stock_base ASC, p.id ASC');
-        $query = Catalog::SELECT_WITH_STOCK.$where.' ORDER BY '.$orderBy;
+        $query = Catalog::SELECT_WITH_LOCATION_STOCK.$where.' ORDER BY '.$orderBy;
         if (!$hasPagination) {
-            return Api::ok('Inventory balances retrieved.', Catalog::hydrate(Sql::all($query)), Api::paginationMeta(1, $total ?: 1, $total, $total));
+            return Api::ok('Inventory balances retrieved.', Catalog::hydrate(Sql::all($query, [$location])), Api::paginationMeta(1, $total ?: 1, $total, $total));
         }
 
         $perPage = Api::resolveLimit($request, 8, 50);
         $page = min(intdiv(PHP_INT_MAX, $perPage), max(1, (int) $request->query('page', 1)));
         $offset = ($page - 1) * $perPage;
-        $rows = Sql::all($query.' LIMIT ? OFFSET ?', [$perPage, $offset]);
+        $rows = Sql::all($query.' LIMIT ? OFFSET ?', [$location, $perPage, $offset]);
 
         return Api::ok('Inventory balances retrieved.', Catalog::hydrate($rows), Api::paginationMeta($page, $perPage, $total, count($rows)));
     }
@@ -548,8 +622,8 @@ final class InventoryController
     public function movements(Request $request): JsonResponse
     {
         $hasPagination = Api::hasPagination($request);
-        $clauses = [];
-        $bindings = [];
+        $clauses = ['m.location_id = ?'];
+        $bindings = [$this->locationId($request)];
         $type = trim((string) $request->query('movement_type', $request->query('status', '')));
         if ($type !== '') {
             $clauses[] = 'm.movement_type = ?';
@@ -586,6 +660,7 @@ final class InventoryController
 
     public function receive(Request $request): JsonResponse
     {
+        $location = $this->locationId($request);
         $input = $request->validate([
             'supplier_id' => ['required', 'string', 'exists:suppliers,id'],
             'product_id' => ['required', 'string'],
@@ -598,25 +673,26 @@ final class InventoryController
         $receiptNumber = 'RCPT-'.strtoupper(substr($id, 5));
         $now = Api::now();
 
-        return Sql::serialized(Sql::REGISTER_WRITES, function () use ($input, $actor, $id, $receiptNumber, $now): JsonResponse {
-            $unit = Sql::one('SELECT * FROM product_units WHERE id = ? AND product_id = ?', [$input['unit_id'], $input['product_id']]);
+        return Sql::serialized(Sql::REGISTER_WRITES, function () use ($input, $actor, $id, $receiptNumber, $now, $location): JsonResponse {
+            $unit = Sql::one(<<<'SQL'
+                SELECT u.* FROM product_units u JOIN products p ON p.id = u.product_id
+                WHERE u.id = ? AND u.product_id = ? AND p.deleted_at IS NULL
+                SQL, [$input['unit_id'], $input['product_id']]);
             if (!$unit) {
                 return Api::fail('Invalid product unit selected.', 404);
             }
             $quantityBase = round($input['quantity'] * $unit['conversion_factor'], 4);
-            $affected = Sql::run('UPDATE inventory_balances SET quantity_base = ROUND(CAST(quantity_base + ? AS NUMERIC), 4) WHERE product_id = ?',
-                [$quantityBase, $input['product_id']]);
-            if ($affected === 0) {
-                return Api::fail('Product balance not found.', 404);
-            }
-            Sql::run('INSERT INTO stock_receipts (id, supplier_id, received_by, receipt_number, created_at) VALUES (?, ?, ?, ?, ?)',
-                [$id, $input['supplier_id'], $actor['id'], $receiptNumber, $now]);
+            $this->insertBalance($input['product_id'], 0, $location, true);
+            Sql::run('UPDATE inventory_balances SET quantity_base = ROUND(CAST(quantity_base + ? AS NUMERIC), 4) WHERE product_id = ? AND location_id = ?',
+                [$quantityBase, $input['product_id'], $location]);
+            Sql::run('INSERT INTO stock_receipts (id, supplier_id, received_by, receipt_number, created_at, location_id) VALUES (?, ?, ?, ?, ?, ?)',
+                [$id, $input['supplier_id'], $actor['id'], $receiptNumber, $now, $location]);
             Sql::run('INSERT INTO stock_receipt_items (id, receipt_id, product_id, quantity, unit_id, conversion_factor) VALUES (?, ?, ?, ?, ?, ?)',
                 [Api::id('ri'), $id, $input['product_id'], $input['quantity'], $input['unit_id'], $unit['conversion_factor']]);
             $notes = $input['notes'] ?? "Received {$input['quantity']} × {$unit['unit_name']}";
-            $this->movement($input['product_id'], 'receipt', $quantityBase, 'stock_receipt', $id, $actor['id'], $notes, $now);
+            $this->movement($input['product_id'], 'receipt', $quantityBase, 'stock_receipt', $id, $actor['id'], $notes, $now, $location);
             Api::audit($actor, 'inventory.receipt_posted', 'stock_receipt', $id, [
-                'product_id' => $input['product_id'], 'quantity_base' => $quantityBase,
+                'product_id' => $input['product_id'], 'quantity_base' => $quantityBase, 'location_id' => $location,
             ]);
 
             return Api::ok("Stock receipt $receiptNumber posted (+$quantityBase base units).", [
@@ -627,9 +703,11 @@ final class InventoryController
 
     public function adjust(Request $request): JsonResponse
     {
+        $location = $this->locationId($request);
         $input = $request->validate([
             'product_id' => ['required', 'string'],
             'direction' => ['required', 'in:increase,decrease'],
+            'condition' => ['sometimes', 'required', 'in:damaged,expired'],
             'version' => ['sometimes', 'required', 'integer', 'min:1'],
             'quantity_base' => ['required', 'numeric', 'gt:0'],
             'notes' => ['required', 'string', 'min:3'],
@@ -639,37 +717,43 @@ final class InventoryController
         $now = Api::now();
         $isIncrease = $input['direction'] === 'increase';
         $delta = $input['quantity_base'] * ($isIncrease ? 1 : -1);
+        $condition = $input['condition'] ?? null;
+        if ($condition !== null && $isIncrease) {
+            return Api::fail('Damaged or expired stock must be deducted from sellable stock.', 422);
+        }
+        $type = $condition ?? ($isIncrease ? 'adjustment_in' : 'adjustment_out');
 
-        return Sql::serialized(Sql::REGISTER_WRITES, function () use ($input, $actor, $id, $now, $isIncrease, $delta): JsonResponse {
+        return Sql::serialized(Sql::REGISTER_WRITES, function () use ($input, $actor, $id, $now, $isIncrease, $delta, $location, $type): JsonResponse {
             $productId = $input['product_id'];
-            if (isset($input['version'])) {
-                $product = DB::table('products')->where('id', $productId)->whereNull('deleted_at')->first();
-                if ($product === null) {
-                    return Api::fail('Product not found.', 404);
-                }
-                if ((int) $product->version !== (int) $input['version']) {
-                    return Api::fail('This product changed. Refresh its details and try again.', 409);
-                }
+            $product = DB::table('products')->where('id', $productId)->whereNull('deleted_at')->first();
+            if ($product === null) {
+                return Api::fail('Product not found.', 404);
+            }
+            if (isset($input['version']) && (int) $product->version !== (int) $input['version']) {
+                return Api::fail('This product changed. Refresh its details and try again.', 409);
+            }
+            if ($isIncrease) {
+                $this->insertBalance($productId, 0, $location, true);
             }
             $affected = Sql::run(<<<'SQL'
                 UPDATE inventory_balances SET quantity_base = ROUND(CAST(quantity_base + ? AS NUMERIC), 4)
-                WHERE product_id = ? AND quantity_base + ? >= 0
-                SQL, [$delta, $productId, $delta]);
+                WHERE product_id = ? AND location_id = ? AND quantity_base + ? >= 0
+                SQL, [$delta, $productId, $location, $delta]);
             if ($affected === 0) {
-                $balance = Sql::one('SELECT quantity_base FROM inventory_balances WHERE product_id = ?', [$productId]);
-                if (!$balance) {
-                    return Api::fail('Product balance not found.', 404);
-                }
+                $balance = Sql::one('SELECT quantity_base FROM inventory_balances WHERE product_id = ? AND location_id = ?', [$productId, $location]);
+                $available = $balance['quantity_base'] ?? 0;
 
-                return Api::fail('Adjustment would reduce stock below zero.', 422, [
-                    'quantity_base' => ["Only {$balance['quantity_base']} base units available."],
+                return Api::fail('Adjustment would reduce branch stock below zero.', 422, [
+                    'quantity_base' => ["Only {$available} base units available."],
                 ]);
             }
 
-            Sql::run('INSERT INTO inventory_adjustments (id, product_id, direction, quantity_base, created_by, notes, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)',
-                [$id, $productId, $input['direction'], $input['quantity_base'], $actor['id'], trim($input['notes']), $now]);
-            $this->movement($productId, $isIncrease ? 'adjustment_in' : 'adjustment_out', $delta, 'inventory_adjustment', $id, $actor['id'], trim($input['notes']), $now);
-            Api::audit($actor, 'inventory.adjusted', 'product', $productId, ['delta' => $delta, 'notes' => $input['notes']]);
+            Sql::run('INSERT INTO inventory_adjustments (id, product_id, direction, quantity_base, created_by, notes, created_at, location_id) VALUES (?, ?, ?, ?, ?, ?, ?, ?)',
+                [$id, $productId, $input['direction'], $input['quantity_base'], $actor['id'], trim($input['notes']), $now, $location]);
+            $this->movement($productId, $type, $delta, 'inventory_adjustment', $id, $actor['id'], trim($input['notes']), $now, $location);
+            Api::audit($actor, 'inventory.adjusted', 'product', $productId, [
+                'delta' => $delta, 'notes' => $input['notes'], 'location_id' => $location, 'movement_type' => $type,
+            ]);
 
             return Api::ok('Auditable inventory adjustment recorded.', ['id' => $id, 'delta' => $delta], null, 201);
         });
@@ -677,6 +761,7 @@ final class InventoryController
 
     public function addSellingUnit(Request $request, string $id): JsonResponse
     {
+        $location = $this->locationId($request);
         $input = $request->validate([
             'unit_name' => ['required', 'string', 'max:80'],
             'conversion_factor' => ['required', 'numeric', 'decimal:0,4', 'min:0.0001'],
@@ -686,8 +771,8 @@ final class InventoryController
         ]);
         $actor = Api::actor($request);
 
-        return Sql::serialized(Sql::REGISTER_WRITES, function () use ($id, $input, $actor): JsonResponse {
-            $before = $this->product($id);
+        return Sql::serialized(Sql::REGISTER_WRITES, function () use ($id, $input, $actor, $location): JsonResponse {
+            $before = $this->product($id, $location);
             if ($before === null || $before['deleted_at'] !== null || $before['status'] !== 'active') {
                 return Api::fail('Active product not found.', 404);
             }
@@ -720,7 +805,7 @@ final class InventoryController
 
             $price = (float) $input['selling_price'];
             if ($weight !== null) {
-                $this->convertPackStockToKilograms($id, $base, $weight, $stock);
+                $this->convertPackStockToKilograms($id, $base, $weight);
             }
             $this->insertUnit($id, $name, $factor, $price, false);
             DB::table('products')->where('id', $id)->update([
@@ -739,16 +824,16 @@ final class InventoryController
                 ]),
             ]);
 
-            return Api::ok('Selling unit added.', $this->product($id), null, 201);
+            return Api::ok('Selling unit added.', $this->product($id, $location), null, 201);
         });
     }
 
-    private function convertPackStockToKilograms(string $id, string $base, float $weight, float $stock): void
+    private function convertPackStockToKilograms(string $id, string $base, float $weight): void
     {
         // Old ledger entries keep their recorded quantity and its unit of measure.
         DB::table('inventory_movements')->where('product_id', $id)->whereNull('original_base_unit')
             ->update(['original_base_unit' => $base]);
-        DB::table('inventory_balances')->where('product_id', $id)->update(['quantity_base' => $stock]);
+        Sql::run('UPDATE inventory_balances SET quantity_base = ROUND(CAST(quantity_base * ? AS NUMERIC), 4) WHERE product_id = ?', [$weight, $id]);
 
         // Express saved conversion factors in kg for fulfillment, refunds and cost reporting.
         foreach (['product_units', 'stock_receipt_items', 'order_items', 'sale_items'] as $table) {
@@ -758,9 +843,22 @@ final class InventoryController
         Sql::run("UPDATE products SET base_unit = 'kg', cost_price = cost_price / ? WHERE id = ?", [$weight, $id]);
     }
 
-    private function product(string $id): ?array
+    private function locationId(Request $request): string
     {
-        return Catalog::hydrate(Sql::all(Catalog::SELECT_WITH_STOCK.' WHERE p.id = ?', [$id]))[0] ?? null;
+        $actor = Api::actor($request);
+        $assigned = $actor['location_id'] ?? Catalog::MAIN_LOCATION;
+        if (!$request->has('location_id')) {
+            return $assigned;
+        }
+        $input = $request->validate(['location_id' => ['required', 'string', 'exists:inventory_locations,id']]);
+        abort_unless($input['location_id'] === $assigned || $actor['role'] === 'admin', 403);
+
+        return $input['location_id'];
+    }
+
+    private function product(string $id, string $location = Catalog::MAIN_LOCATION): ?array
+    {
+        return Catalog::hydrate(Sql::all(Catalog::SELECT_WITH_LOCATION_STOCK.' WHERE p.id = ?', [$location, $id]))[0] ?? null;
     }
 
     private function barcode(?string $barcode): ?string
@@ -792,17 +890,28 @@ final class InventoryController
             [Api::id('unit'), $id, $name, $factor, $price, (int) $default]);
     }
 
-    private function insertBalance(string $id, float $stock): void
+    private function insertBalance(string $id, float $stock, string $location = Catalog::MAIN_LOCATION, bool $ifMissing = false): void
     {
-        Sql::run('INSERT INTO inventory_balances (id, product_id, location_name, quantity_base) VALUES (?, ?, ?, ?)',
-            ['bal-'.$id, $id, self::WAREHOUSE, $stock]);
+        $row = [
+            'id' => 'bal-'.$id.($location === Catalog::MAIN_LOCATION ? '' : '-'.$location),
+            'product_id' => $id,
+            'location_id' => $location,
+            'location_name' => DB::table('inventory_locations')->where('id', $location)->value('name'),
+            'quantity_base' => $stock,
+        ];
+        $table = DB::table('inventory_balances');
+        if ($ifMissing) {
+            $table->insertOrIgnore($row);
+        } else {
+            $table->insert($row);
+        }
     }
 
-    private function movement(string $product, string $type, float $quantity, string $referenceType, string $reference, string $actor, string $notes, string $now): void
+    private function movement(string $product, string $type, float $quantity, string $referenceType, string $reference, string $actor, string $notes, string $now, string $location = Catalog::MAIN_LOCATION): void
     {
         Sql::run(<<<'SQL'
-            INSERT INTO inventory_movements (id, product_id, movement_type, quantity_base, reference_type, reference_id, created_by, notes, created_at)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-            SQL, [Api::id('mov'), $product, $type, $quantity, $referenceType, $reference, $actor, $notes, $now]);
+            INSERT INTO inventory_movements (id, product_id, movement_type, quantity_base, reference_type, reference_id, created_by, notes, created_at, location_id)
+            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+            SQL, [Api::id('mov'), $product, $type, $quantity, $referenceType, $reference, $actor, $notes, $now, $location]);
     }
 }

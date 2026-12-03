@@ -4,6 +4,7 @@ use App\Http\Controllers\AccountSecurityController;
 use App\Http\Controllers\AdminAiController;
 use App\Http\Controllers\GovernanceController;
 use App\Http\Controllers\IdentityController;
+use App\Http\Controllers\BranchStaffController;
 use App\Http\Controllers\ObservabilityController;
 use App\Http\Controllers\SecuritySettingsController;
 use App\Http\Controllers\SiteSettingsController;
@@ -37,6 +38,11 @@ Route::controller(IdentityController::class)->group(function (): void {
             Route::post('/admin/impersonation', 'startImpersonation');
         });
     });
+});
+
+Route::middleware(['argivit.auth', 'argivit.role:branch_manager'])->controller(BranchStaffController::class)->group(function (): void {
+    Route::get('/branch/cashiers', 'index');
+    Route::post('/branch/cashiers', 'store');
 });
 
 Route::middleware(['argivit.auth', 'argivit.role:admin'])->controller(UserManagementController::class)->group(function (): void {

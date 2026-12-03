@@ -23,7 +23,9 @@ export function ProfileView() {
   if (!user) return null;
 
   async function handleSignOut() {
-    await apiRequest('/auth/logout', { method: 'POST', signal: AbortSignal.timeout(4500) }).catch(() => {});
+    if (!session?.local_cashier) {
+      await apiRequest('/auth/logout', { method: 'POST', signal: AbortSignal.timeout(4500) }).catch(() => {});
+    }
     queryClient.clear();
     logout();
   }
@@ -199,7 +201,9 @@ export function ProfileView() {
         <div>
           <h3 className="font-display text-base font-semibold text-[#0F172A]">Session</h3>
           <p className="mt-0.5 text-xs text-[#64748B]">
-            Sign out to end and revoke your active session on this browser.
+            {session?.local_cashier
+              ? 'Sign out of this register.'
+              : 'Sign out to end and revoke your active session on this browser.'}
           </p>
         </div>
         <button

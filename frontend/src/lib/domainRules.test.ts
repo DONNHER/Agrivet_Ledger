@@ -10,12 +10,21 @@ import {
   evaluateLoanEligibility,
   generateInstallmentSchedule,
   validateStockAvailability,
+  wholeSellingUnits,
 } from './domainRules';
 
 test('dual-unit conversion converts sacks and kg to base kg accurately', () => {
   assert.equal(convertToBaseUnit(2, 50), 100);
   assert.equal(convertToBaseUnit(3.5, 1), 3.5);
   assert.throws(() => convertToBaseUnit(0, 50));
+});
+
+test('remaining stock fits whole packs and fractional-volume selling units', () => {
+  assert.equal(wholeSellingUnits(28, 30), 0);
+  assert.equal(wholeSellingUnits(28, 1), 28);
+  assert.equal(wholeSellingUnits(0.3, 0.1), 3);
+  assert.equal(wholeSellingUnits(0.2999, 0.1), 2);
+  assert.equal(wholeSellingUnits(12, 0), 0);
 });
 
 test('stock availability validates base quantity thresholds', () => {

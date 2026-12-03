@@ -9,10 +9,11 @@ interface QuantityStepperProps {
   increaseLabel: string;
   max?: number;
   removeAtZero?: boolean;
+  onQuantityEnter?: (quantity: number) => void;
 }
 
 export function QuantityStepper({
-  value, onChange, label, decreaseLabel, increaseLabel, max, removeAtZero = false,
+  value, onChange, label, decreaseLabel, increaseLabel, max, removeAtZero = false, onQuantityEnter,
 }: QuantityStepperProps) {
   const [draft, setDraft] = useState<string | null>(null);
   const limit = max ?? Number.MAX_SAFE_INTEGER;
@@ -54,7 +55,9 @@ export function QuantityStepper({
         onKeyDown={(event) => {
           if (event.key === 'Enter') {
             event.preventDefault();
-            event.currentTarget.blur();
+            const quantity = Number(event.currentTarget.value);
+            if (onQuantityEnter && valid(quantity)) onQuantityEnter(quantity);
+            else event.currentTarget.blur();
           }
         }}
         className="w-14 [appearance:textfield] border-x border-[#E2E8E4] bg-transparent py-1 text-center font-mono text-xs font-semibold tabular-nums focus:outline-none focus:ring-2 focus:ring-emerald-600/30 aria-invalid:text-red-700 [&::-webkit-inner-spin-button]:appearance-none [&::-webkit-outer-spin-button]:appearance-none"

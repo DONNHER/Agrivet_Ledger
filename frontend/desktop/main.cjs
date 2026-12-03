@@ -53,11 +53,21 @@ async function launch() {
     database.setSyncOrigin(await verifyApiOrigin(origin));
   });
   handle('sync-health', async () => {
-    await verifyApiOrigin(database.getSyncOrigin() || database.getApiOrigin());
+    const localOrigin = database.getApiOrigin();
+    const syncOrigin = database.getSyncOrigin();
+    try {
+      await verifyApiOrigin(syncOrigin || localOrigin);
+    } catch (error) {
+      if (!localOrigin || !syncOrigin || syncOrigin === localOrigin) throw error;
+      await verifyApiOrigin(localOrigin);
+    }
     return true;
   });
   handle('sync-catalog', () => cashier.sync('catalog'));
   handle('sync-sales', () => cashier.sync('sales'));
+  handle('receipt-history', cashier.receiptHistory);
+  handle('sales-ledger', cashier.requestSalesLedger);
+  handle('sync-receipts', cashier.syncReceiptHistory);
   handle('retrieve-order', cashier.retrieveOrder);
   handle('fulfill-order', cashier.fulfillOrder);
   handle('internet-online', async () => {

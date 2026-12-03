@@ -125,6 +125,7 @@ final class NotificationInbox
         $lowThreshold = max(1, (int) ($notifSettings['low_stock_threshold'] ?? 50));
 
         $outOfStock = DB::table('inventory_balances as i')->join('products as p', 'p.id', '=', 'i.product_id')
+            ->where('i.location_id', Catalog::MAIN_LOCATION)
             ->where('p.status', 'active')->whereNull('p.deleted_at')->where('i.quantity_base', '<=', 0)->count();
         if ($outOfStock > 0) {
             $msg = "Inventory has {$outOfStock} active products with zero available stock.";
@@ -133,6 +134,7 @@ final class NotificationInbox
         }
 
         $lowStock = DB::table('inventory_balances as i')->join('products as p', 'p.id', '=', 'i.product_id')
+            ->where('i.location_id', Catalog::MAIN_LOCATION)
             ->where('p.status', 'active')->whereNull('p.deleted_at')
             ->where('i.quantity_base', '>', 0)->where('i.quantity_base', '<=', $lowThreshold)->count();
         if ($lowStock > 0) {

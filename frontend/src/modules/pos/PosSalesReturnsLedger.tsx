@@ -19,6 +19,8 @@ import {
 import { apiRequest, ApiError } from '../../lib/api';
 import { formatDateTime, formatPHP } from '../../lib/productAssets';
 import { roundCurrency } from '../../lib/domainRules';
+import { getDesktopPosBridge } from '../../lib/posOffline';
+import { filterSavedSales, saleReference, type SavedSales, type SalesLedgerRow } from '../../lib/posSalesHistory';
 import { useAppStore } from '../../stores/app-store';
 import { toast } from '../../stores/toast-store';
 import type { PosReturnRecord, ReturnApprovalRequest, Sale, SaleItem } from '../../types/domain';
@@ -84,15 +86,29 @@ function formatCountdown(seconds: number): string {
 export function PosSalesReturnsLedger({
   offlineMode,
   onPreviewReceipt,
+  savedSales,
 }: {
   offlineMode: boolean;
   onPreviewReceipt: (sale: Sale) => void;
+  savedSales?: SavedSales;
 }) {
   const queryClient = useQueryClient();
   const session = useAppStore((s) => s.session);
   const workspaceFocus = useAppStore((s) => s.workspaceFocus);
   const clearWorkspaceFocus = useAppStore((s) => s.clearWorkspaceFocus);
   const isAdmin = session?.user.role === 'admin';
+  const register = session?.local_cashier ? getDesktopPosBridge() : undefined;
+
+  async function requestLedger<T>(path: string, options: RequestInit = {}) {
+    if (!register) return apiRequest<T>(path, options);
+    try {
+      return await register.requestSalesLedger<T>(path, options.method ?? 'GET',
+        typeof options.body === 'string' ? options.body : undefined);
+    } catch (error) {
+      if (!(error instanceof Error)) throw error;
+      throw new Error(error.message.replace(/^Error invoking remote method '[^']+': Error: /, ''));
+    }
+  }
 
   const [ledgerView, setLedgerView] = useState<'sales' | 'returns'>('sales');
 
@@ -178,8 +194,10 @@ export function PosSalesReturnsLedger({
   }, [returnsSearchInput]);
 
   const salesQuery = useQuery({
-    queryKey: ['pos-sales', salesSearch, statusFilter, paymentFilter, salesPage, salesPerPage],
+    queryKey: ['pos-sales', session?.user.id, Boolean(register), salesSearch, statusFilter, paymentFilter, salesPage, salesPerPage],
     enabled: !offlineMode && ledgerView === 'sales',
+    networkMode: register ? 'always' : undefined,
+    refetchInterval: register ? 15_000 : false,
     placeholderData: keepPreviousData,
     queryFn: async () => {
       const params = new URLSearchParams({
@@ -189,13 +207,15 @@ export function PosSalesReturnsLedger({
       if (salesSearch) params.set('q', salesSearch);
       if (statusFilter) params.set('status', statusFilter);
       if (paymentFilter) params.set('payment_method', paymentFilter);
-      return apiRequest<Sale[]>(`/pos/sales?${params.toString()}`);
+      return requestLedger<Sale[]>(`/pos/sales?${params.toString()}`);
     },
   });
 
   const returnsQuery = useQuery({
-    queryKey: ['pos-returns', returnsSearch, returnsPage, returnsPerPage],
+    queryKey: ['pos-returns', session?.user.id, Boolean(register), returnsSearch, returnsPage, returnsPerPage],
     enabled: !offlineMode && ledgerView === 'returns',
+    networkMode: register ? 'always' : undefined,
+    refetchInterval: register ? 15_000 : false,
     placeholderData: keepPreviousData,
     queryFn: async () => {
       const params = new URLSearchParams({
@@ -203,19 +223,19 @@ export function PosSalesReturnsLedger({
         per_page: String(returnsPerPage),
       });
       if (returnsSearch) params.set('q', returnsSearch);
-      return apiRequest<PosReturnRecord[]>(`/pos/returns?${params.toString()}`);
+      return requestLedger<PosReturnRecord[]>(`/pos/returns?${params.toString()}`);
     },
   });
 
   // Poll pending approval request every 2 seconds while Cashier waits for Admin approval
   const approvalPollQuery = useQuery({
-    queryKey: ['pos-return-approval-status', pendingApproval?.id],
+    queryKey: ['pos-return-approval-status', session?.user.id, pendingApproval?.id],
     enabled: Boolean(!isAdmin && pendingApproval && pendingApproval.status === 'pending' && !offlineMode),
     refetchInterval: 2000,
     refetchIntervalInBackground: true,
     staleTime: 0,
     queryFn: async () =>
-      (await apiRequest<ReturnApprovalRequest>(`/pos/returns/approvals/${pendingApproval!.id}`)).data,
+      (await requestLedger<ReturnApprovalRequest>(`/pos/returns/approvals/${pendingApproval!.id}`)).data,
   });
 
   const resumedReturn = useQuery({
@@ -224,14 +244,14 @@ export function PosSalesReturnsLedger({
     staleTime: 0,
     retry: false,
     queryFn: async ({ signal }) => {
-      const { data: approval } = await apiRequest<ReturnApprovalRequest>(
+      const { data: approval } = await requestLedger<ReturnApprovalRequest>(
         '/pos/returns/approvals/' + encodeURIComponent(resumeApprovalId!), { signal }
       );
       if (approval.status !== 'approved' || approval.consumed_at || approval.requested_by !== session?.user.id) {
         throw new Error('This approval is no longer available to finish.');
       }
       const params = new URLSearchParams({ q: approval.sale_number });
-      const { data: sales } = await apiRequest<Sale[]>('/pos/sales?' + params, { signal });
+      const { data: sales } = await requestLedger<Sale[]>('/pos/sales?' + params, { signal });
       const sale = sales.find((candidate) => candidate.id === approval.sale_id);
       if (!sale || !approval.items.length || !approval.items.every((line) =>
         sale.items.some((item) => item.id === line.sale_item_id && getRemainingQty(item) >= line.quantity)
@@ -387,7 +407,7 @@ export function PosSalesReturnsLedger({
     mutationFn: async () => {
       if (!returningSale) throw new Error('No sale selected.');
       return (
-        await apiRequest<ReturnApprovalRequest>('/pos/returns/approvals', {
+        await requestLedger<ReturnApprovalRequest>('/pos/returns/approvals', {
           method: 'POST',
           body: JSON.stringify({
             sale_id: returningSale.id,
@@ -411,7 +431,7 @@ export function PosSalesReturnsLedger({
       toast.info('Admin verification requested. All active Admin accounts have been notified.');
     },
     onError: (err) => {
-      setReturnError(err instanceof ApiError ? err.message : 'Unable to request Admin verification.');
+      setReturnError(err instanceof Error ? err.message : 'Unable to request Admin verification.');
     },
   });
 
@@ -448,7 +468,7 @@ export function PosSalesReturnsLedger({
   // Cashier cancels pending request
   const cancelApprovalMutation = useMutation({
     mutationFn: async (approvalId: string) =>
-      apiRequest(`/pos/returns/approvals/${approvalId}/cancel`, { method: 'POST' }),
+      requestLedger(`/pos/returns/approvals/${approvalId}/cancel`, { method: 'POST' }),
     onSettled: () => {
       setPendingApproval(null);
       setAdminLoginEmail('');
@@ -461,7 +481,7 @@ export function PosSalesReturnsLedger({
   const returnMutation = useMutation({
     mutationFn: async (opts: { approvalId?: string; adminPassword?: string }) => {
       if (!returningSale) throw new Error('No sale selected.');
-      const res = await apiRequest<ReturnProcessResult>('/pos/returns', {
+      const res = await requestLedger<ReturnProcessResult>('/pos/returns', {
         method: 'POST',
         body: JSON.stringify({
           sale_id: returningSale.id,
@@ -491,6 +511,7 @@ export function PosSalesReturnsLedger({
       for (const key of [
         'pos-sales',
         'pos-returns',
+        'pos-receipt-sync',
         'pos-product-search',
         'pos-catalog-cache',
         'inventory-balances',
@@ -502,7 +523,7 @@ export function PosSalesReturnsLedger({
       }
     },
     onError: (err) => {
-      const msg = err instanceof ApiError ? err.message : 'Unable to process return.';
+      const msg = err instanceof Error ? err.message : 'Unable to process return.';
       if (adminDirectModalOpen) {
         setAdminDirectError(msg);
       } else {
@@ -525,8 +546,27 @@ export function PosSalesReturnsLedger({
     returnMutation.mutate({ adminPassword: adminDirectPassword });
   }
 
-  const salesRows = salesQuery.data?.data || [];
+  const liveSales = salesQuery.data?.data ?? [];
+  const usingSavedSales = Boolean(savedSales && (offlineMode || !salesQuery.data || salesQuery.isError));
+  const savedRows = savedSales
+    ? filterSavedSales(savedSales, liveSales, salesSearch, statusFilter, paymentFilter)
+    : [];
+  const originals = new Map(
+    [...(savedSales?.originals ?? []), ...(savedSales?.queued ?? [])]
+      .map((sale) => [saleReference(sale), sale] as const),
+  );
   const salesMeta = (salesQuery.data?.meta as SalesMeta | undefined) || {};
+  const salesTotal = usingSavedSales ? savedRows.length : salesMeta.total ?? liveSales.length;
+  const salesTotalPages = usingSavedSales ? Math.max(1, Math.ceil(salesTotal / salesPerPage)) : salesMeta.total_pages ?? 1;
+  const shownSalesPage = usingSavedSales ? Math.min(salesPage, salesTotalPages) : salesPage;
+  const salesRows: SalesLedgerRow[] = usingSavedSales
+    ? savedRows.slice((shownSalesPage - 1) * salesPerPage, shownSalesPage * salesPerPage)
+    : [
+        // Prepend local sales that have no matching server receipt. Server
+        // pagination still counts only the rows returned by that server page.
+        ...(shownSalesPage === 1 ? savedRows.filter(({ localStatus }) => localStatus) : []),
+        ...liveSales.map((sale) => ({ sale })),
+      ];
   const returnsRows = returnsQuery.data?.data || [];
   const returnsMeta = (returnsQuery.data?.meta as SalesMeta | undefined) || {};
   const summary =
@@ -539,7 +579,7 @@ export function PosSalesReturnsLedger({
   return (
     <div className="space-y-5">
       {/* Live KPI Summary Cards */}
-      <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
+      {!register && !offlineMode && <div className="grid grid-cols-1 gap-3 sm:grid-cols-2 lg:grid-cols-4">
         <div className="rounded-xl border border-[#E2E8E4] bg-white p-4">
           <div className="text-xs font-medium text-[#64748B]">Gross POS Sales</div>
           <div className="mt-1 font-mono text-xl font-bold text-[#0F172A] tabular-nums">
@@ -574,7 +614,7 @@ export function PosSalesReturnsLedger({
             Credited back to warehouse balances
           </div>
         </div>
-      </div>
+      </div>}
 
       {/* Latest Processed Return Confirmation Banner */}
       {lastReturnResult ? (
@@ -625,7 +665,7 @@ export function PosSalesReturnsLedger({
         <div className="flex flex-wrap items-center justify-between gap-3 border-b border-[#E2E8E4] px-5 py-4">
           <div>
             <h2 className="font-display text-base font-semibold text-[#0F172A]">
-              POS Sales &amp; Returns Ledger
+              {register ? 'Terminal Sales & Returns' : 'POS Sales & Returns Ledger'}
             </h2>
             <p className="text-xs text-[#64748B]">
               Process full or partial returns with Administrator verification to refund customers and restore base-unit inventory balances
@@ -643,7 +683,7 @@ export function PosSalesReturnsLedger({
                   }`}
               >
                 <Receipt className="h-3.5 w-3.5" />
-                Sales Ledger ({summary?.sales_count ?? salesMeta.total ?? 0})
+                Sales Ledger ({usingSavedSales ? salesTotal : summary?.sales_count ?? salesTotal})
               </button>
               <button
                 type="button"
@@ -661,9 +701,19 @@ export function PosSalesReturnsLedger({
             <button
               type="button"
               onClick={() => {
-                if (ledgerView === 'sales') void salesQuery.refetch();
-                else void returnsQuery.refetch();
+                if (ledgerView === 'sales' && register) {
+                  void queryClient.invalidateQueries({ queryKey: ['pos-receipt-sync', session?.user.id] });
+                }
+                if (offlineMode) return;
+                if (ledgerView === 'sales') {
+                  void salesQuery.refetch().then(({ error }) => {
+                    if (savedSales && error) toast.error(error.message);
+                  });
+                } else {
+                  void returnsQuery.refetch();
+                }
               }}
+              disabled={offlineMode}
               className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] bg-white px-3 py-1.5 text-xs font-medium text-[#334155] hover:border-[#15803D]"
             >
               <RefreshCw className="h-3.5 w-3.5" />
@@ -717,18 +767,16 @@ export function PosSalesReturnsLedger({
               </select>
             </div>
 
-            {salesQuery.isLoading ? (
-              <div className="p-5">
-                <LoadingSkeleton rows={4} />
-              </div>
-            ) : salesQuery.isError ? (
+            {!savedSales && salesQuery.isLoading ? (
+              <div className="p-5"><LoadingSkeleton rows={4} /></div>
+            ) : !savedSales && salesQuery.isError ? (
               <div className="p-5">
                 <ErrorState
                   message={(salesQuery.error as Error).message}
                   onRetry={() => salesQuery.refetch()}
                 />
               </div>
-            ) : salesRows.length === 0 ? (
+            ) : !savedSales && salesRows.length === 0 ? (
               <div className="p-5">
                 <EmptyState
                   title="No POS sales recorded yet"
@@ -750,8 +798,19 @@ export function PosSalesReturnsLedger({
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E2E8E4]">
-                    {salesRows.map((sale) => {
-                      const canReturn = sale.status !== 'returned' && sale.items.some((i) => getRemainingQty(i) > 0);
+                    {salesRows.length === 0 && (
+                      <tr>
+                        <td colSpan={7} className="px-5 py-6 text-center text-sm text-[#64748B]">
+                          {salesSearch || statusFilter || paymentFilter
+                            ? 'No sales match these filters.'
+                            : usingSavedSales ? 'No saved sales to display.' : 'No sales recorded yet.'}
+                        </td>
+                      </tr>
+                    )}
+                    {salesRows.map(({ sale, localStatus }) => {
+                      const hasReturnableItems = sale.status !== 'returned' && sale.items.some((i) => getRemainingQty(i) > 0);
+                      const original = localStatus ? undefined : originals.get(saleReference(sale));
+                      const returnRequiresServer = usingSavedSales || Boolean(localStatus);
                       return (
                         <tr
                           key={sale.id}
@@ -797,13 +856,11 @@ export function PosSalesReturnsLedger({
                           <td className="px-5 py-3">
                             <StatusLabel
                               tone={
-                                sale.status === 'completed'
-                                  ? 'green'
-                                  : sale.status === 'partially_returned'
-                                    ? 'amber'
-                                    : 'neutral'
+                                localStatus || sale.status === 'partially_returned'
+                                  ? 'amber'
+                                  : sale.status === 'completed' ? 'green' : 'neutral'
                               }
-                              label={sale.status.replace('_', ' ')}
+                              label={localStatus ?? sale.status.replace('_', ' ')}
                             />
                           </td>
                           <td className="px-5 py-3 text-right font-mono text-xs tabular-nums">
@@ -827,14 +884,25 @@ export function PosSalesReturnsLedger({
                                 <Receipt className="h-3 w-3" />
                                 80mm Receipt
                               </button>
-                              {canReturn ? (
+                              {original && (
+                                <button
+                                  type="button"
+                                  onClick={() => onPreviewReceipt(original)}
+                                  className="rounded border border-[#CBD5E1] bg-white px-2.5 py-1 text-xs font-medium text-[#334155] hover:border-[#15803D]"
+                                >
+                                  Original Receipt
+                                </button>
+                              )}
+                              {hasReturnableItems ? (
                                 <button
                                   type="button"
                                   onClick={() => openReturnProcessor(sale)}
-                                  className="inline-flex items-center gap-1 rounded border border-red-200 bg-red-50/60 px-2.5 py-1 text-xs font-medium text-[#B91C1C] hover:bg-red-100"
+                                  disabled={returnRequiresServer}
+                                  title={returnRequiresServer ? 'Returns require a posted sale in the live ledger.' : undefined}
+                                  className="inline-flex items-center gap-1 rounded border border-red-200 bg-red-50/60 px-2.5 py-1 text-xs font-medium text-[#B91C1C] hover:bg-red-100 disabled:opacity-50"
                                 >
                                   <RotateCcw className="h-3 w-3" />
-                                  {sale.status === 'partially_returned' ? 'Return More' : 'Return'}
+                                  {returnRequiresServer ? 'Return online' : sale.status === 'partially_returned' ? 'Return More' : 'Return'}
                                 </button>
                               ) : (
                                 <span className="text-xs text-[#94A3B8]">Returned</span>
@@ -847,12 +915,12 @@ export function PosSalesReturnsLedger({
                   </tbody>
                 </table>
                 <PaginationBar
-                  page={salesPage}
+                  page={shownSalesPage}
                   perPage={salesPerPage}
-                  total={salesMeta.total ?? salesRows.length}
-                  totalPages={salesMeta.total_pages ?? 1}
-                  itemCount={salesRows.length}
-                  isFetching={salesQuery.isFetching}
+                  total={salesTotal}
+                  totalPages={salesTotalPages}
+                  itemCount={usingSavedSales ? salesRows.length : liveSales.length}
+                  isFetching={!savedSales && salesQuery.isFetching}
                   onPageChange={setSalesPage}
                   onPerPageChange={(next) => {
                     setSalesPerPage(next);
@@ -878,7 +946,9 @@ export function PosSalesReturnsLedger({
               </div>
             </div>
 
-            {returnsQuery.isLoading ? (
+            {offlineMode ? (
+              <p className="px-5 py-6 text-sm text-[#64748B]">Reconnect to view processed returns.</p>
+            ) : returnsQuery.isLoading ? (
               <div className="p-5">
                 <LoadingSkeleton rows={4} />
               </div>
@@ -1303,7 +1373,9 @@ export function PosSalesReturnsLedger({
                 <div>
                   <strong>Waiting for Administrator approval…</strong>
                   <p className="mt-0.5 text-[11px] text-[#166534]">
-                    All active Admin accounts have been notified with a popup. This form will close automatically once an Admin approves remotely, or an Admin can sign in right below.
+                    {register
+                      ? 'An administrator can approve the request from their own workspace.'
+                      : 'An administrator can approve the request remotely or verify it below.'}
                   </p>
                 </div>
               </div>
@@ -1315,7 +1387,13 @@ export function PosSalesReturnsLedger({
                 </div>
               ) : null}
 
-              <form onSubmit={handleLocalAdminVerifySubmit} className="space-y-3">
+              {register ? (
+                <button type="button" disabled={cancelApprovalMutation.isPending}
+                  onClick={() => cancelApprovalMutation.mutate(pendingApproval.id)}
+                  className="rounded-lg border border-[#CBD5E1] px-3.5 py-2 text-xs font-semibold text-[#475569] hover:bg-slate-50">
+                  Cancel Request
+                </button>
+              ) : <form onSubmit={handleLocalAdminVerifySubmit} className="space-y-3">
                 <div>
                   <label htmlFor="cashier-verify-admin-email" className="block text-xs font-semibold text-[#334155]">
                     Administrator Email
@@ -1370,7 +1448,7 @@ export function PosSalesReturnsLedger({
                     {localAdminVerifyMutation.isPending ? 'Verifying…' : 'Verify Admin Login'}
                   </button>
                 </div>
-              </form>
+              </form>}
             </div>
           </div>
         </div>

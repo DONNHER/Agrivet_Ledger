@@ -85,7 +85,7 @@ final class OfflineSales
             'created_at' => $now,
         ];
         $items = self::currentStockQuantities($payload['items']);
-        $conflict = Sales::stockConflict($items);
+        $conflict = Sales::stockConflict($items, BranchStaff::locationForTerminal($terminal));
         if ($conflict !== null) {
             $reason = "Insufficient central stock for {$conflict['product_name']}: needed {$conflict['requested_base_qty']} base units, available {$conflict['available_base_qty']}.";
             DB::table('sync_events')->insert($eventRow + ['status' => 'conflict', 'conflict_reason' => $reason]);
@@ -126,8 +126,9 @@ final class OfflineSales
             if ($saved['status'] !== 'conflict') {
                 throw new ConflictHttpException('The posted sale for this event could not be found.');
             }
+            $location = BranchStaff::locationForTerminal($event['terminal_id']);
             foreach (array_unique(array_column($event['payload']['items'], 'product_id')) as $productId) {
-                if (Sql::one('SELECT product_id FROM inventory_balances WHERE product_id = ?', [$productId]) === null) {
+                if (Sql::one('SELECT product_id FROM inventory_balances WHERE product_id = ? AND location_id = ?', [$productId, $location]) === null) {
                     throw new ConflictHttpException('An item in the saved sale no longer has an inventory balance. Restore it before reconciling.');
                 }
             }
@@ -179,26 +180,27 @@ final class OfflineSales
     {
         $since = $cursor ?: '1970-01-01T00:00:00.000Z';
         $nextCursor = Api::now();
+        $location = BranchStaff::locationForTerminal($terminal ?? Sales::DEFAULT_TERMINAL);
         $products = Sql::all('
             SELECT DISTINCT p.*, c.name AS category_name, COALESCE(ib.quantity_base, 0) AS stock_base
             FROM products p JOIN categories c ON c.id = p.category_id
-            LEFT JOIN inventory_balances ib ON ib.product_id = p.id
+            LEFT JOIN inventory_balances ib ON ib.product_id = p.id AND ib.location_id = ?
             WHERE (p.created_at > ? AND p.created_at <= ?)
                 OR (p.updated_at > ? AND p.updated_at <= ?)
                 OR EXISTS (SELECT 1 FROM inventory_movements m
-                    WHERE m.product_id = p.id AND m.created_at > ? AND m.created_at <= ?)
+                    WHERE m.product_id = p.id AND m.location_id = ? AND m.created_at > ? AND m.created_at <= ?)
             ORDER BY p.name
-        ', [$since, $nextCursor, $since, $nextCursor, $since, $nextCursor]);
+        ', [$location, $since, $nextCursor, $since, $nextCursor, $location, $since, $nextCursor]);
         $movements = Sql::all('
             SELECT id, product_id, movement_type, quantity_base, reference_type, reference_id, created_at
-            FROM inventory_movements WHERE created_at > ? AND created_at <= ?
+            FROM inventory_movements WHERE location_id = ? AND created_at > ? AND created_at <= ?
             ORDER BY created_at LIMIT 200
-        ', [$since, $nextCursor]);
-        $orders = Sql::all('
+        ', [$location, $since, $nextCursor]);
+        $orders = $location === Catalog::MAIN_LOCATION ? Sql::all('
             SELECT id, order_number, status, token_code, total, token_used_at, created_at
             FROM orders WHERE (created_at > ? AND created_at <= ?) OR (token_used_at > ? AND token_used_at <= ?)
             ORDER BY created_at DESC LIMIT 100
-        ', [$since, $nextCursor, $since, $nextCursor]);
+        ', [$since, $nextCursor, $since, $nextCursor]) : [];
         if ($device || $terminal) {
             self::saveCursor($terminal ?: Sales::DEFAULT_TERMINAL, $device ?: 'DEV-'.$terminal, $nextCursor, false);
         }

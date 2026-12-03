@@ -150,7 +150,9 @@ final class BirAccountingController extends Controller
 
         // 2. INVENTORY ANNEX A (RMC 57-2015 / RMC 8-2023) & PURCHASE JOURNAL
         $annexRows = Sql::all(<<<'SQL'
-            SELECT p.id, p.sku, p.name AS description, c.name AS classification,
+            SELECT CASE WHEN ib.location_id IS NULL OR ib.location_id = 'loc-main' THEN p.id
+                        ELSE p.id || ':' || ib.location_id END AS id,
+                   p.sku, p.name AS description, c.name AS classification,
                    COALESCE(ib.location_name, 'Main Cooperative Warehouse') AS location,
                    p.base_unit AS unit_of_measure,
                    COALESCE(ib.quantity_base, 0) AS quantity_on_hand,
@@ -159,7 +161,7 @@ final class BirAccountingController extends Controller
             JOIN categories c ON c.id = p.category_id
             LEFT JOIN inventory_balances ib ON ib.product_id = p.id
             WHERE p.deleted_at IS NULL
-            ORDER BY c.name ASC, p.sku ASC
+            ORDER BY c.name ASC, p.sku ASC, ib.location_name ASC
             SQL);
 
         $inventoryAnnexA = [];
@@ -448,7 +450,7 @@ final class BirAccountingController extends Controller
             'pos_z_reading' => $posZReading,
             'sales_journal' => $salesJournal,
             'inventory_annex_a' => [
-                'total_skus' => count($inventoryAnnexA),
+                'total_skus' => count(array_unique(array_column($inventoryAnnexA, 'sku'))),
                 'total_quantity_base' => round($totalInventoryQty, 4),
                 'total_valuation' => round($totalInventoryValue, 2),
                 'rows' => $inventoryAnnexA,

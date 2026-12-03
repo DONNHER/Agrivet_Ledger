@@ -4,12 +4,17 @@ namespace App\Support;
 
 final class Catalog
 {
-    public const SELECT_WITH_STOCK = <<<'SQL'
+    public const MAIN_LOCATION = 'loc-main';
+
+    private const SELECT_STOCK_COLUMNS = <<<'SQL'
         SELECT p.*, c.name AS category_name, COALESCE(ib.quantity_base, 0) AS stock_base
         FROM products p
         JOIN categories c ON c.id = p.category_id
         LEFT JOIN inventory_balances ib ON ib.product_id = p.id
         SQL;
+
+    public const SELECT_WITH_STOCK = self::SELECT_STOCK_COLUMNS." AND ib.location_id = '".self::MAIN_LOCATION."'";
+    public const SELECT_WITH_LOCATION_STOCK = self::SELECT_STOCK_COLUMNS.' AND ib.location_id = ?';
 
     public static function hydrate(array $rows): array
     {

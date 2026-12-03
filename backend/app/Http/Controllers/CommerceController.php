@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Support\Api;
+use App\Support\BranchStaff;
 use App\Support\Catalog;
 use App\Support\LegacyPassword;
 use App\Support\Membership;
@@ -273,8 +274,11 @@ final class CommerceController
         }, 3);
     }
 
-    public function scanOrder(string $token): JsonResponse
+    public function scanOrder(Request $request, string $token): JsonResponse
     {
+        if ((Api::actor($request)['location_id'] ?? Catalog::MAIN_LOCATION) !== Catalog::MAIN_LOCATION) {
+            return Api::fail('This pre-order pickup is handled at Main Branch.', 403);
+        }
         $token = strtoupper(trim($token));
         $order = Sql::one(self::ORDER_SELECT.' WHERE upper(o.token_code) = ? OR upper(o.order_number) = ?', [$token, $token]);
         if ($order === null) {
@@ -306,7 +310,10 @@ final class CommerceController
         }
         $data = $validator->validated();
         $actor = Api::actor($request);
-        $terminal = $data['terminal_id'] ?? Sales::DEFAULT_TERMINAL;
+        $terminal = BranchStaff::terminalForSale($actor, $data['terminal_id'] ?? null);
+        if (BranchStaff::locationForTerminal($terminal) !== Catalog::MAIN_LOCATION) {
+            return Api::fail('This pre-order pickup is handled at Main Branch.', 403);
+        }
         $saleId = Sales::saleId($data['client_sale_id'] ?? null);
 
         return Sql::serialized(Sql::REGISTER_WRITES, function () use ($id, $data, $actor, $terminal, $saleId): JsonResponse {
@@ -363,10 +370,11 @@ final class CommerceController
             'shareholder_id' => 'nullable|string',
         ], ['items.required' => 'POS cart cannot be empty.', 'items.min' => 'POS cart cannot be empty.']);
         $actor = Api::actor($request);
-        $terminal = $data['terminal_id'] ?? Sales::DEFAULT_TERMINAL;
+        $terminal = BranchStaff::terminalForSale($actor, $data['terminal_id'] ?? null);
+        $location = BranchStaff::locationForTerminal($terminal);
         $saleId = Sales::saleId($data['client_sale_id'] ?? null);
 
-        return Sql::serialized(Sql::REGISTER_WRITES, function () use ($data, $actor, $terminal, $saleId): JsonResponse {
+        return Sql::serialized(Sql::REGISTER_WRITES, function () use ($data, $actor, $terminal, $saleId, $location): JsonResponse {
             if (isset($data['client_sale_id'])) {
                 $existing = Sql::one('SELECT * FROM sales WHERE id = ?', [$saleId]);
                 if ($existing !== null) {
@@ -381,8 +389,8 @@ final class CommerceController
                 && Sql::one('SELECT id FROM shareholder_profiles WHERE id = ?', [$data['shareholder_id']]) === null) {
                 return Api::fail('Shareholder not found.', 404);
             }
-            $items = $this->resolveCart($data['items'], false);
-            $this->checkStock($items, 'Insufficient stock for');
+            $items = $this->resolveCart($data['items'], false, $location);
+            $this->checkStock($items, 'Insufficient stock for', $location);
             $now = Api::now();
             $number = Sales::saleNumber($saleId);
             $total = round(array_sum(array_column($items, 'line_total')), 2);
@@ -406,8 +414,8 @@ final class CommerceController
 
     public function sales(Request $request): JsonResponse
     {
-        $clauses = [];
-        $bindings = [];
+        [$scope, $bindings] = $this->registerSaleScope($request);
+        $clauses = [$scope];
         $status = trim((string) $request->query('status', ''));
         if (in_array($status, ['completed', 'partially_returned', 'returned'], true)) {
             $clauses[] = 's.status = ?';
@@ -433,11 +441,15 @@ final class CommerceController
             'status' => 's.status',
             'sale_number' => 's.sale_number',
         ], 's.created_at DESC, s.id DESC');
-        $base = "SELECT s.*, u.name AS cashier_name FROM sales s JOIN users u ON u.id = s.cashier_id{$where} ORDER BY {$orderBy}";
+        $columns = $request->attributes->has('argivit.register_terminal')
+            ? 's.id, s.sale_number, s.terminal_id, s.cashier_id, s.total, s.payment_method, s.status, s.source, s.created_at'
+            : 's.*';
+        $base = "SELECT {$columns}, u.name AS cashier_name FROM sales s JOIN users u ON u.id = s.cashier_id{$where} ORDER BY {$orderBy}";
         if (!$hasPagination) {
             $sales = Sql::all($base.' LIMIT 40', $bindings);
 
-            return Api::ok('Sales retrieved.', array_map([Sales::class, 'withItems'], $sales));
+            return Api::ok('Sales retrieved.', array_map([Sales::class, 'withItems'], $sales))
+                ->header('Cache-Control', 'private, no-store');
         }
 
         $total = (int) (Sql::one("SELECT COUNT(*) AS count FROM sales s JOIN users u ON u.id = s.cashier_id{$where}", $bindings)['count'] ?? 0);
@@ -446,17 +458,19 @@ final class CommerceController
         $offset = ($page - 1) * $perPage;
         $sales = Sql::all($base.' LIMIT ? OFFSET ?', [...$bindings, $perPage, $offset]);
 
+        $summary = $request->attributes->has('argivit.register_terminal') ? [] : ['summary' => $this->salesLedgerSummary()];
+
         return Api::ok(
             'Sales retrieved.',
             array_map([Sales::class, 'withItems'], $sales),
-            Api::paginationMeta($page, $perPage, $total, count($sales), ['summary' => $this->salesLedgerSummary()])
-        );
+            Api::paginationMeta($page, $perPage, $total, count($sales), $summary)
+        )->header('Cache-Control', 'private, no-store');
     }
 
     public function returns(Request $request): JsonResponse
     {
-        $clauses = [];
-        $bindings = [];
+        [$scope, $bindings] = $this->registerSaleScope($request);
+        $clauses = [$scope];
         $q = trim((string) $request->query('q', ''));
         if ($q !== '') {
             $like = '%'.mb_strtolower($q).'%';
@@ -508,11 +522,13 @@ final class CommerceController
             $ret['items'] = $items;
         }
 
+        $summary = $request->attributes->has('argivit.register_terminal') ? [] : ['summary' => $this->salesLedgerSummary()];
+
         return Api::ok(
             'POS returns ledger retrieved.',
             $rows,
-            Api::paginationMeta($page, $perPage, $total, count($rows), ['summary' => $this->salesLedgerSummary()])
-        );
+            Api::paginationMeta($page, $perPage, $total, count($rows), $summary)
+        )->header('Cache-Control', 'private, no-store');
     }
 
     public function createReturnApproval(Request $request): JsonResponse
@@ -530,8 +546,8 @@ final class CommerceController
         $data = $validator->validated();
         $actor = Api::actor($request);
 
-        return Sql::serialized(Sql::REGISTER_WRITES, function () use ($data, $actor): JsonResponse {
-            $sale = Sql::one('SELECT * FROM sales WHERE id = ?', [$data['sale_id']]);
+        return Sql::serialized(Sql::REGISTER_WRITES, function () use ($request, $data, $actor): JsonResponse {
+            $sale = $this->returnableSale($request, $data['sale_id']);
             if ($sale === null) {
                 return Api::fail('Original sale not found.', 404);
             }
@@ -608,7 +624,7 @@ final class CommerceController
     {
         $this->expireStaleReturnApprovals();
         $actor = Api::actor($request);
-        $row = Sql::one('SELECT * FROM return_approval_requests WHERE id = ?', [$id]);
+        $row = $this->returnApprovalForRegister($request, $id);
         if ($row === null) {
             return Api::fail('Return approval request not found.', 404);
         }
@@ -740,8 +756,8 @@ final class CommerceController
     {
         $actor = Api::actor($request);
 
-        return Sql::serialized(Sql::REGISTER_WRITES, function () use ($id, $actor): JsonResponse {
-            $row = Sql::one('SELECT * FROM return_approval_requests WHERE id = ?', [$id]);
+        return Sql::serialized(Sql::REGISTER_WRITES, function () use ($request, $id, $actor): JsonResponse {
+            $row = $this->returnApprovalForRegister($request, $id);
             if ($row === null) {
                 return Api::fail('Return approval request not found.', 404);
             }
@@ -779,7 +795,7 @@ final class CommerceController
         $actor = Api::actor($request);
         $isAdmin = ($actor['role'] ?? '') === 'admin';
 
-        return Sql::serialized(Sql::REGISTER_WRITES, function () use ($data, $actor, $isAdmin): JsonResponse {
+        return Sql::serialized(Sql::REGISTER_WRITES, function () use ($request, $data, $actor, $isAdmin): JsonResponse {
             $this->expireStaleReturnApprovals();
 
             $approvedByName = null;
@@ -837,7 +853,7 @@ final class CommerceController
                 }
             }
 
-            $sale = Sql::one('SELECT * FROM sales WHERE id = ?', [$data['sale_id']]);
+            $sale = $this->returnableSale($request, $data['sale_id']);
             if ($sale === null) {
                 return Api::fail('Original sale not found.', 404);
             }
@@ -855,6 +871,7 @@ final class CommerceController
             $returnId = Api::id('ret');
             $now = Api::now();
             $reason = trim($data['reason']);
+            $location = BranchStaff::locationForTerminal($sale['terminal_id']);
 
             DB::table('returns')->insert([
                 'id' => $returnId,
@@ -881,6 +898,7 @@ final class CommerceController
                     $actor['id'],
                     "Return {$returnId} from {$sale['sale_number']} ({$line['quantity']} × {$line['unit_name']}, verified by {$approvedByName}): {$reason}",
                     $now,
+                    $location,
                 );
             }
 
@@ -923,6 +941,33 @@ final class CommerceController
                 'restored_items' => $lines,
             ], null, 201);
         }, 3);
+    }
+
+    private function registerSaleScope(Request $request): array
+    {
+        $terminal = $request->attributes->get('argivit.register_terminal');
+
+        return is_string($terminal) ? [
+            's.terminal_id = ? AND s.cashier_id = ?',
+            [$terminal, Api::actor($request)['id']],
+        ] : ['1 = 1', []];
+    }
+
+    private function returnableSale(Request $request, string $id): ?array
+    {
+        [$scope, $bindings] = $this->registerSaleScope($request);
+
+        return Sql::one("SELECT s.* FROM sales s WHERE s.id = ? AND {$scope}", [$id, ...$bindings]);
+    }
+
+    private function returnApprovalForRegister(Request $request, string $id): ?array
+    {
+        [$scope, $bindings] = $this->registerSaleScope($request);
+
+        return Sql::one(
+            "SELECT ra.* FROM return_approval_requests ra JOIN sales s ON s.id = ra.sale_id WHERE ra.id = ? AND {$scope}",
+            [$id, ...$bindings]
+        );
     }
 
     private function validateReturnLines(string $saleId, array $rawItems): array|JsonResponse
@@ -1024,16 +1069,16 @@ final class CommerceController
         ];
     }
 
-    private function resolveCart(array $cart, bool $onlineOrder): array
+    private function resolveCart(array $cart, bool $onlineOrder, string $location = Catalog::MAIN_LOCATION): array
     {
         $items = [];
         foreach ($cart as $line) {
             $product = Sql::one(
                 "SELECT p.id, p.name, p.sku, u.id AS unit_id, u.unit_name, u.conversion_factor, u.selling_price
                 FROM products p JOIN product_units u ON u.product_id = p.id
-                JOIN inventory_balances b ON b.product_id = p.id
+                JOIN inventory_balances b ON b.product_id = p.id AND b.location_id = ?
                 WHERE p.id = ? AND u.id = ? AND p.status = 'active'",
-                [$line['product_id'], $line['unit_id']],
+                [$location, $line['product_id'], $line['unit_id']],
             );
             if ($product === null) {
                 $message = $onlineOrder ? 'One or more products in cart are unavailable.' : 'Product or selling unit not found.';
@@ -1064,9 +1109,9 @@ final class CommerceController
         return $items;
     }
 
-    private function checkStock(array $items, string $messagePrefix): void
+    private function checkStock(array $items, string $messagePrefix, string $location = Catalog::MAIN_LOCATION): void
     {
-        $conflict = Sales::stockConflict($items);
+        $conflict = Sales::stockConflict($items, $location);
         if ($conflict !== null) {
             $name = $conflict['product_name'];
             throw new HttpResponseException(Api::fail("{$messagePrefix} {$name}.", 422, [

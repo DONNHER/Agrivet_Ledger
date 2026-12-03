@@ -39,6 +39,8 @@ export function formatRoleLabel(role?: string | null): string {
       return 'Admin';
     case 'manager':
       return 'Loan Processor';
+    case 'branch_manager':
+      return 'Branch Manager';
     case 'cashier':
       return 'Cashier';
     case 'shareholder':

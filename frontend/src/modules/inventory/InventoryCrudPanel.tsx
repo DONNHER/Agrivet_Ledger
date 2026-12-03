@@ -1,6 +1,6 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react';
 import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
-import { Edit3, Eye, RotateCcw, Trash2, X } from 'lucide-react';
+import { Edit3, Eye, RefreshCw, RotateCcw, Trash2, X } from 'lucide-react';
 import { apiRequest, ApiError } from '../../lib/api';
 import { formatDateTime, formatPHP } from '../../lib/productAssets';
 import { useUnsavedChangesWarning } from '../../lib/formUx';
@@ -14,7 +14,16 @@ import { RecordDetailDialog, type RecordDetailSpec } from '../../components/ui/R
 import { LoadingSkeleton, StatusLabel } from '../../components/ui/StateViews';
 import { ProductStockActions } from './ProductStockActions';
 
+function stockStatus(product: Product): { label: string; tone: 'red' | 'amber' | 'green'; value: string } {
+  if (product.deleted_at) return { label: 'Deleted', tone: 'red', value: 'deleted' };
+  if (product.status === 'inactive') return { label: 'Inactive', tone: 'red', value: 'inactive' };
+  if (product.stock_base <= 0) return { label: 'Out of stock', tone: 'red', value: 'out_of_stock' };
+  if (product.stock_base < 200) return { label: 'Low stock', tone: 'amber', value: 'low_stock' };
+  return { label: 'In stock', tone: 'green', value: 'active' };
+}
+
 export function InventoryCrudPanel({
+  location,
   categories,
   suppliers,
   canEdit,
@@ -22,6 +31,7 @@ export function InventoryCrudPanel({
   headerActions,
   onShowBarcode,
 }: {
+  location: { id: string; name: string };
   categories: Category[];
   suppliers: Supplier[];
   canEdit: boolean;
@@ -84,10 +94,7 @@ export function InventoryCrudPanel({
     setReadonlyDetail({
       title: p.name,
       subtitle: `SKU ${p.sku}${p.barcode ? ` · Barcode ${p.barcode}` : ''}`,
-      badge: {
-        label: p.deleted_at ? 'Deleted' : p.status === 'inactive' ? 'Inactive' : p.stock_base < 200 ? 'Low Stock' : 'In Stock',
-        tone: p.deleted_at || p.status === 'inactive' ? 'red' : p.stock_base < 200 ? 'amber' : 'green',
-      },
+      badge: stockStatus(p),
       fields: [
         { label: 'SKU', value: p.sku, mono: true },
         { label: 'Barcode', value: p.barcode || '—', mono: true },
@@ -128,13 +135,15 @@ export function InventoryCrudPanel({
   useUnsavedChangesWarning(editDirty);
 
   const productsQuery = useQuery({
-    queryKey: ['products-catalog-full', includeDeleted, categoryFilter, statusFilter, debouncedSearch, page, perPage],
+    queryKey: ['products-catalog-full', location.id, includeDeleted, categoryFilter, statusFilter, debouncedSearch, page, perPage],
     placeholderData: keepPreviousData,
+    refetchInterval: 30_000,
     queryFn: async () => {
       const params = new URLSearchParams({
         page: String(page),
         per_page: String(perPage),
       });
+      params.set('location_id', location.id);
       if (includeDeleted) params.set('include_deleted', '1');
       if (categoryFilter) params.set('category_id', categoryFilter);
       if (statusFilter) params.set('status', statusFilter);
@@ -144,10 +153,10 @@ export function InventoryCrudPanel({
   });
 
   const historyQuery = useQuery({
-    queryKey: ['product-history', detailId],
+    queryKey: ['product-history', detailId, location.id],
     enabled: Boolean(detailId),
     queryFn: async () =>
-      (await apiRequest<{ product: Product; audit_logs: AuditLog[] }>(`/products/${detailId}/history`)).data,
+      (await apiRequest<{ product: Product; audit_logs: AuditLog[] }>(`/products/${detailId}/history?location_id=${encodeURIComponent(location.id)}`)).data,
   });
 
   const updateMutation = useMutation({
@@ -370,13 +379,11 @@ export function InventoryCrudPanel({
       key: 'status',
       label: 'Status',
       align: 'right',
-      exportValue: (p) => (p.deleted_at ? 'deleted' : p.stock_base < 200 ? 'low_stock' : p.status),
-      render: (p) => (
-        <StatusLabel
-          tone={p.deleted_at || p.status === 'inactive' ? 'red' : p.stock_base < 200 ? 'amber' : 'green'}
-          label={p.deleted_at ? 'Deleted' : p.status === 'inactive' ? 'Inactive' : p.stock_base < 200 ? 'Low Stock' : 'In Stock'}
-        />
-      ),
+      exportValue: (p) => stockStatus(p).value,
+      render: (p) => {
+        const { tone, label } = stockStatus(p);
+        return <StatusLabel tone={tone} label={label} />;
+      },
     },
     ...(canEdit
       ? [
@@ -443,14 +450,23 @@ export function InventoryCrudPanel({
         </div>
       ) : null}
 
+      {productsQuery.isError && <p role="alert" className="rounded-lg border border-amber-200 bg-amber-50 px-4 py-3 text-sm text-amber-950">
+        Could not refresh branch stock. {productsQuery.error.message}
+      </p>}
       <AdvancedDataTable
         tableId="inventory_balances"
-        title="Dual-Unit Warehouse Inventory"
-        subtitle="Central stock balances with sorting, column filters, visibility preferences, bulk actions, and soft-delete recovery"
+        title="Products & Inventory"
+        subtitle={location.name}
         rows={filtered}
         columns={columns}
         exportFilename="argivit-inventory-view"
-        headerActions={headerActions}
+        headerActions={<>
+          {headerActions}
+          <button type="button" onClick={() => productsQuery.refetch()} disabled={productsQuery.isFetching}
+            className="inline-flex items-center gap-1.5 rounded-lg border border-[#CBD5E1] px-2.5 py-1.5 text-xs font-medium text-slate-700 disabled:opacity-50">
+            <RefreshCw aria-hidden="true" className={productsQuery.isFetching ? 'h-3.5 w-3.5 motion-safe:animate-spin' : 'h-3.5 w-3.5'} /> Refresh stock
+          </button>
+        </>}
         hideExportButtons
         onRowClick={handleProductRowClick}
         rowClassName={(p) => (p.deleted_at ? 'bg-red-50/40' : 'hover:bg-[#F7F9F8]/70')}
@@ -498,7 +514,7 @@ export function InventoryCrudPanel({
               <option value="">All Statuses</option>
               <option value="active">Active</option>
               <option value="inactive">Inactive</option>
-              <option value="low">Low Stock (&lt;200 kg)</option>
+              <option value="low">Low or out of stock (&lt;200 base units)</option>
             </select>
             {isAdmin ? (
               <label className="inline-flex items-center gap-1.5 text-xs text-[#475569]">
@@ -562,7 +578,12 @@ export function InventoryCrudPanel({
                         { label: 'Products Soft-Deleted', value: String(sel.length) },
                         {
                           label: 'Combined Stock on Hand',
-                          value: `${sel.reduce((sum, p) => sum + p.stock_base, 0).toLocaleString()} kg`,
+                          value: Array.from(sel.reduce((totals, product) => {
+                            totals.set(product.base_unit, (totals.get(product.base_unit) ?? 0) + product.stock_base);
+                            return totals;
+                          }, new Map<string, number>()), ([unit, quantity]) =>
+                            quantity.toLocaleString('en-PH', { maximumFractionDigits: 4 }) + ' ' + unit,
+                          ).join(' · '),
                         },
                       ],
                       requirePassword: true,
@@ -613,7 +634,7 @@ export function InventoryCrudPanel({
                   </div>
                 </div>
 
-                <ProductStockActions key={detailId} product={historyQuery.data.product} suppliers={suppliers} />
+                <ProductStockActions key={detailId} product={historyQuery.data.product} suppliers={suppliers} location={location} />
 
                 <div className="space-y-2">
                   <div className="font-semibold text-[#334155]">Audit Trail ({historyQuery.data.audit_logs.length})</div>

@@ -633,7 +633,7 @@ test('online order draft -> confirm -> POS scan & fulfill, plus ownership guard'
     client_sale_id: '4aa87eed-c781-4df2-966e-a20774cab2f3',
     items: [{ product_id: 'prod-1', unit_id: 'unit-1-sack', quantity: 1 }],
   };
-  const fulfill = (body: typeof checkout) => api<{ id: string; total: number; items: unknown[] }>(
+  const fulfill = (body: typeof checkout) => api<{ id: string; total: number; items: Array<{ id: string; quantity_base: number }> }>(
     '/pos/orders/' + draftRes.json.data.id + '/fulfill', { method: 'POST', token: deviceToken, body },
   );
   assert.equal((await fulfill({ ...checkout, terminal_id: 'OTHER-TERMINAL' })).status, 403);
@@ -656,6 +656,81 @@ test('online order draft -> confirm -> POS scan & fulfill, plus ownership guard'
   assert.equal(replay.json.data.id, complete.json.data.id);
   assert.equal(balance(), beforeStock - 100);
   assert.equal((await api(lookup, { token: deviceToken })).status, 409);
+
+  const receiptPath = '/pos/sync/receipts';
+  assert.equal((await api(receiptPath, { token: cashier.token })).status, 403);
+  assert.equal((await api('/pos/returns/approvals/pending', { token: deviceToken })).status, 403);
+  const excluded = [
+    ['receipt-other-terminal', 'TERMINAL-OTHER', 'usr-cashier'],
+    ['receipt-other-cashier', 'TERMINAL-001', 'usr-admin'],
+  ];
+  try {
+    for (const [id, terminal, cashierId] of excluded) {
+      db.query(
+        "INSERT INTO sales (id, sale_number, terminal_id, cashier_id, total, payment_method, created_at) VALUES (?, ?, ?, ?, 10, 'cash', ?)",
+        id, id, terminal, cashierId, new Date().toISOString(),
+      );
+    }
+    const history = await api<Array<{ id: string; terminal_id: string; cashier_id: string; items: unknown[] }>>(
+      receiptPath + '?terminal_id=TERMINAL-OTHER&cashier_id=usr-admin', { token: deviceToken },
+    );
+    const ledger = await api<typeof history.json.data>('/pos/sales?page=1&per_page=10', { token: deviceToken });
+    assert.equal(ledger.status, 200);
+    assert.ok(ledger.json.data.some(({ id }) => id === complete.json.data.id));
+    assert.ok(ledger.json.data.every(({ terminal_id, cashier_id }) =>
+      terminal_id === 'TERMINAL-001' && cashier_id === 'usr-cashier'
+    ));
+    assert.equal((ledger.json.meta as { summary?: unknown }).summary, undefined);
+    for (const [id] of excluded) {
+      const approval = await api('/pos/returns/approvals', {
+        method: 'POST', token: deviceToken,
+        body: { sale_id: id, reason: 'Scope check', items: [{ sale_item_id: 'unused', quantity: 1 }] },
+      });
+      assert.equal(approval.status, 404);
+    }
+    assert.equal(history.status, 200);
+    assert.equal(history.json.data.find(({ id }) => id === complete.json.data.id)?.items.length, 2);
+    assert.ok(history.json.data.some(({ id }) => id === 'sale-seed-1'));
+    assert.ok(history.json.data.every(({ terminal_id, cashier_id }) =>
+      terminal_id === 'TERMINAL-001' && cashier_id === 'usr-cashier'
+    ));
+
+    const line = complete.json.data.items[0];
+    const returnBody = {
+      sale_id: complete.json.data.id,
+      reason: 'Test partial refund',
+      items: [{ sale_item_id: line.id, quantity: 1 }],
+    };
+    const request = await api<{ id: string }>('/pos/returns/approvals', {
+      method: 'POST', token: deviceToken, body: returnBody,
+    });
+    assert.equal(request.status, 201, request.json.message);
+    const approvalId = request.json.data.id;
+    const refund = () => api<{ sale_status: string }>('/pos/returns', {
+      method: 'POST', token: deviceToken, body: { ...returnBody, approval_id: approvalId },
+    });
+    assert.equal((await refund()).status, 403);
+
+    const admin = await api<{ token: string }>('/auth/login', {
+      method: 'POST', body: { email: 'admin@argivitstore.com', password: 'Argivit2026!' },
+    });
+    assert.equal(admin.status, 200);
+    const approvalPath = '/pos/returns/approvals/' + approvalId;
+    const verify = { method: 'POST', body: { password: 'Argivit2026!' } };
+    assert.equal((await api(approvalPath + '/verify', { ...verify, token: deviceToken })).status, 403);
+    assert.equal((await api(approvalPath + '/verify', { ...verify, token: admin.json.data.token })).status, 200);
+    const decision = await api<{ status: string }>(approvalPath, { token: deviceToken });
+    assert.equal(decision.json.data.status, 'approved');
+    const beforeRefund = balance();
+    const finalized = await refund();
+    assert.equal(finalized.status, 201, finalized.json.message);
+    assert.equal(finalized.json.data.sale_status, 'partially_returned');
+    assert.equal(balance(), beforeRefund + Number(line.quantity_base));
+    assert.equal((await refund()).status, 409);
+    assert.equal(balance(), beforeRefund + Number(line.quantity_base));
+  } finally {
+    for (const [id] of excluded) db.query('DELETE FROM sales WHERE id = ?', id);
+  }
 });
 
 test('loan applications/me, review, disbursement, schedule, payment allocation, and history', async () => {
@@ -1571,4 +1646,174 @@ test('product stock converts confirmed packs to kg and blocks a full sack after 
   assert.equal(movements.status, 200);
   const opening = movements.json.data.find((movement) => movement.reference_type === 'product_init');
   assert.deepEqual([opening?.quantity_base, opening?.base_unit], [1, 'pack']);
+});
+
+test('branch managers create local cashiers whose sales and sync use only their branch stock', async () => {
+  const admin = await api<{ token: string }>('/auth/login', {
+    method: 'POST',
+    body: { email: 'admin@argivitstore.com', password: 'Argivit2026!', portal_role: 'admin' },
+  });
+  assert.equal(admin.status, 200);
+  const token = admin.json.data.token;
+
+  const manager = {
+    name: 'Sample Branch Manager',
+    email: 'branch-manager-test@example.com',
+    password: 'BranchTest2026!',
+  };
+  const fixture = { name: 'Branch Inventory Test', address: '123 Sample Road, Cabanatuan City', manager };
+  const incomplete = await api('/inventory/branches', {
+    method: 'POST', token, body: { name: 'Incomplete Branch', address: fixture.address },
+  });
+  assert.equal(incomplete.status, 422);
+  const branch = await api<{ id: string; address: string }>('/inventory/branches', {
+    method: 'POST', token, body: fixture,
+  });
+  assert.equal(branch.status, 201);
+  assert.equal(branch.json.data.address, fixture.address);
+  const location_id = branch.json.data.id;
+  const query = '?location_id=' + encodeURIComponent(location_id);
+  const duplicate = await api('/inventory/branches', {
+    method: 'POST', token, body: { ...fixture, name: 'branch inventory test' },
+  });
+  assert.equal(duplicate.status, 409);
+  const duplicateManager = await api('/inventory/branches', {
+    method: 'POST', token, body: { ...fixture, name: 'Branch With Duplicate Manager' },
+  });
+  assert.equal(duplicateManager.status, 422);
+  const metadata = await api<{ locations: Array<{ name: string }> }>('/inventory/meta', { token });
+  assert.ok(!metadata.json.data.locations.some(({ name }) => name === 'Branch With Duplicate Manager'));
+
+  const managerLogin = await api<{ token: string; user: { role: string; location_id: string } }>('/auth/login', {
+    method: 'POST',
+    body: { email: manager.email, password: manager.password, portal_role: 'branch_manager' },
+  });
+  assert.equal(managerLogin.status, 200);
+  assert.equal(managerLogin.json.data.user.role, 'branch_manager');
+  assert.equal(managerLogin.json.data.user.location_id, location_id);
+  const managerToken = managerLogin.json.data.token;
+  const cashierDetails = { name: 'Sample Branch Cashier', email: 'branch-cashier-test@example.com', password: 'CashierTest2026!' };
+  const escalation = await api('/branch/cashiers', {
+    method: 'POST', token: managerToken, body: { ...cashierDetails, role: 'admin', location_id: 'loc-main' },
+  });
+  assert.equal(escalation.status, 422);
+  assert.equal((await api('/users', { token: managerToken })).status, 403);
+  const cashierAccount = await api<{ role: string; location_id: string }>('/branch/cashiers', {
+    method: 'POST', token: managerToken, body: cashierDetails,
+  });
+  assert.equal(cashierAccount.status, 201);
+  assert.equal(cashierAccount.json.data.role, 'cashier');
+  assert.equal(cashierAccount.json.data.location_id, location_id);
+  const staff = await api<{ cashiers: { email: string }[] }>('/branch/cashiers', { token: managerToken });
+  assert.deepEqual(staff.json.data.cashiers.map(({ email }) => email), [cashierDetails.email]);
+
+  const created = await api<{ id: string; units: { id: string; unit_name: string }[] }>('/products', {
+    method: 'POST',
+    token,
+    body: {
+      category_id: 'cat-fert',
+      sku: 'TEST-BRANCH-STOCK',
+      name: 'Branch stock test',
+      description: 'Stock kept in two branches during the inventory check.',
+      cost_price: 5,
+      base_unit: 'kg',
+      initial_stock_base: 10,
+      units: [
+        { unit_name: '30 kg sack', conversion_factor: 30, selling_price: 150 },
+        { unit_name: 'kg', conversion_factor: 1, selling_price: 5 },
+      ],
+    },
+  });
+  assert.equal(created.status, 201);
+  const { id: product_id, units } = created.json.data;
+  const sack = units.find((unit) => unit.unit_name === '30 kg sack')!;
+  const kilo = units.find((unit) => unit.unit_name === 'kg')!;
+  const productPath = '/products/' + product_id;
+
+  const received = await api('/inventory/receipts', {
+    method: 'POST', token, body: { location_id, supplier_id: 'sup-1', product_id, unit_id: sack.id, quantity: 1 },
+  });
+  assert.equal(received.status, 201);
+  const adjust = (quantity_base: number, condition: 'damaged' | 'expired') =>
+    api('/inventory/adjustments', {
+      method: 'POST',
+      token,
+      body: { location_id, product_id, quantity_base, direction: 'decrease', condition, notes: 'Removed from sellable inventory' },
+    });
+  assert.equal((await adjust(2, 'damaged')).status, 201);
+  assert.equal((await adjust(29, 'expired')).status, 422);
+
+  const stock = async (suffix = '') => {
+    const response = await api<{ stock_base: number }>(productPath + suffix, { token });
+    assert.equal(response.status, 200);
+    return response.json.data.stock_base;
+  };
+  assert.equal(await stock(query), 28);
+  assert.equal(await stock(), 10);
+
+  const ledger = await api<{ movement_type: string; quantity_base: number; location_id: string }[]>(
+    '/inventory/movements' + query, { token },
+  );
+  assert.equal(ledger.status, 200);
+  assert.ok(ledger.json.data.some((row) => row.movement_type === 'damaged' && Number(row.quantity_base) === -2 && row.location_id === location_id));
+
+  const cashier = await cashierSignIn();
+  assert.equal((await api(productPath + query, { token: cashier.token })).status, 403);
+  const checkout = await api('/pos/checkout', {
+    method: 'POST',
+    token: cashier.token,
+    body: { payment_method: 'cash', items: [{ product_id, unit_id: kilo.id, quantity: 12 }] },
+  });
+  assert.equal(checkout.status, 422);
+  assert.match(checkout.json.message, /Insufficient stock/);
+  assert.equal(await stock(query), 28);
+  assert.equal(await stock(), 10);
+
+  const cashierLogin = await api<{ token: string; user: { id: string; terminal_id: string } }>('/auth/login', {
+    method: 'POST',
+    body: { email: cashierDetails.email, password: cashierDetails.password, portal_role: 'cashier' },
+  });
+  assert.equal(cashierLogin.status, 200);
+  const { token: cashierToken, user } = cashierLogin.json.data;
+  assert.ok(user.terminal_id && user.terminal_id !== 'TERMINAL-001');
+  const otherBranch = await api(productPath + '?location_id=loc-main', { token: cashierToken });
+  assert.equal(otherBranch.status, 403);
+  const branchCheckout = await api('/pos/checkout', {
+    method: 'POST', token: cashierToken,
+    body: { payment_method: 'cash', items: [{ product_id, unit_id: kilo.id, quantity: 2 }] },
+  });
+  assert.equal(branchCheckout.status, 201);
+
+  const enrollment = await api<{ token: string; user: { terminal_id: string } }>('/pos/enroll', {
+    method: 'POST', token: cashierToken, body: { password: cashierDetails.password },
+  });
+  assert.equal(enrollment.status, 200);
+  assert.equal(enrollment.json.data.user.terminal_id, user.terminal_id);
+  const syncToken = enrollment.json.data.token;
+  const catalog = await api<{ id: string; stock_base: number }[]>('/pos/sync/catalog', { token: syncToken });
+  assert.equal(catalog.json.data.find(({ id }) => id === product_id)?.stock_base, 26);
+  const event_id = '46bb8593-40d0-4a4c-9999-3215ef622192';
+  const event = {
+    event_id, event_type: 'pos.sale.completed', terminal_id: user.terminal_id,
+    cashier_id: user.id, occurred_at: new Date().toISOString(),
+    payload: {
+      sale_id: event_id, payment_method: 'cash', total: 5,
+      items: [{
+        product_id, unit_id: kilo.id, product_name: 'Branch stock test', sku: 'TEST-BRANCH-STOCK',
+        unit_name: 'kg', quantity: 1, conversion_factor: 1, quantity_base: 1, unit_price: 5, line_total: 5,
+      }],
+    },
+  };
+  const sync = (terminal_id: string) => api<{ results: { status: string }[] }>('/sync/batches', {
+    method: 'POST', token: syncToken, body: { terminal_id, events: [event] },
+  });
+  assert.equal((await sync('TERMINAL-001')).status, 403);
+  assert.equal((await sync(user.terminal_id)).json.data.results[0].status, 'processed');
+  assert.equal((await sync(user.terminal_id)).json.data.results[0].status, 'duplicate_ignored');
+  assert.equal(await stock(query), 25);
+  assert.equal(await stock(), 10);
+  const receipts = await api<{ terminal_id: string }[]>('/pos/sync/receipts', { token: syncToken });
+  assert.equal(receipts.status, 200);
+  assert.equal(receipts.json.data.length, 2);
+  assert.ok(receipts.json.data.every(({ terminal_id }) => terminal_id === user.terminal_id));
 });

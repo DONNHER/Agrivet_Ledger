@@ -14,7 +14,8 @@ export default {
     const allowsHealth = request.method === 'GET' && url.pathname === '/api/v1/health';
     const allowsCatalog = request.method === 'GET' && url.pathname === '/api/v1/pos/sync/catalog';
     const allowsSaleSync = request.method === 'POST' && url.pathname === '/api/v1/sync/batches';
-    if (!allowsHealth && !allowsCatalog && !allowsSaleSync) {
+    const allowsReceiptHistory = request.method === 'GET' && url.pathname === '/api/v1/pos/sync/receipts';
+    if (!allowsHealth && !allowsCatalog && !allowsSaleSync && !allowsReceiptHistory) {
       return errorResponse(404, 'POS sync route not found.');
     }
 

@@ -2,7 +2,7 @@ import { useState } from 'react';
 import { ArrowRight, CalendarClock, ChevronDown, ChevronLeft, ChevronRight, FileText, History, Landmark, LockKeyhole } from 'lucide-react';
 import { EmptyState, StatusLabel } from '../../components/ui/StateViews';
 import { roundCurrency } from '../../lib/domainRules';
-import { getLoanHistoryDateString, queryShareholderLoanHistory, type LoanHistorySortOrder, type LoanHistoryStatusFilter } from '../../lib/loanHistory';
+import { getLoanHistoryDateString, installmentBalance, outstandingInstallments, queryShareholderLoanHistory, type LoanHistorySortOrder, type LoanHistoryStatusFilter } from '../../lib/loanHistory';
 import { formatInterestRate, formatPHP, formatShortDate } from '../../lib/productAssets';
 import { useAppStore } from '../../stores/app-store';
 import type { Loan, LoanApplication, LoanEligibilityEvaluation } from '../../types/domain';
@@ -85,7 +85,7 @@ function LoanAccount({ loan, expanded, history, onToggle }: {
                       <p className="mt-1 text-xs text-slate-600">Installment {installment.installment_number} · Paid {formatPHP(installment.amount_paid)}</p>
                     </div>
                     <div className="text-right">
-                      <p className="mb-1 text-sm font-semibold tabular-nums text-slate-900">{formatPHP(installment.amount_due)}</p>
+                      <p className="mb-1 text-sm font-semibold tabular-nums text-slate-900">{formatPHP(installmentBalance(installment))} remaining</p>
                       <StatusLabel tone={installment.status === 'paid' ? 'green' : installment.status === 'overdue' ? 'red' : 'amber'} label={installment.status} />
                     </div>
                     <p className="col-span-2 text-xs text-slate-600">
@@ -124,10 +124,11 @@ export function MemberLoansOverview({ evaluation, loans, applications, section, 
   const [historySort, setHistorySort] = useState<LoanHistorySortOrder>('desc');
   const [historyPage, setHistoryPage] = useState(1);
   const openLoans = loans.filter((loan) => loan.status !== 'fully_paid');
-  const nextPayment = openLoans.flatMap((loan) => loan.installments
-    .filter((installment) => installment.status !== 'paid' && installment.amount_due > installment.amount_paid)
-    .map((installment) => ({ loan, installment })))
-    .sort((a, b) => a.installment.due_date.localeCompare(b.installment.due_date))[0];
+  const outstandingPayments = openLoans.flatMap((loan) => outstandingInstallments(loan).map((installment) => ({ loan, installment })))
+    .sort((a, b) => a.installment.due_date.localeCompare(b.installment.due_date));
+  const overduePayments = outstandingPayments.filter(({ installment }) => installment.status === 'overdue');
+  const overdueTotal = roundCurrency(overduePayments.reduce((total, { installment }) => total + installmentBalance(installment), 0));
+  const nextPayment = overduePayments[0] ?? outstandingPayments[0];
   const history = queryShareholderLoanHistory(loans, { status: historyStatus, sortOrder: historySort, page: historyPage, pageSize: 5 });
   const accounts = section === 'history' ? history.items : openLoans;
   const outstanding = roundCurrency(openLoans.reduce((sum, loan) => sum + loan.computed_balance, 0));
@@ -181,10 +182,10 @@ export function MemberLoansOverview({ evaluation, loans, applications, section, 
         <section data-loan-guide="next-payment" aria-labelledby="member-next-payment" className={`${CARD} flex flex-col p-5 sm:p-6`}>
           <div className="flex items-start justify-between gap-3">
             <div>
-              <h2 id="member-next-payment" className="text-sm font-semibold text-slate-600">{nextPayment?.installment.status === 'overdue' ? 'Overdue payment' : 'Next payment'}</h2>
+              <h2 id="member-next-payment" className="text-sm font-semibold text-slate-600">{nextPayment?.installment.status === 'overdue' ? 'Oldest overdue payment' : 'Next payment'}</h2>
               {nextPayment ? (
                 <p className="mt-2 break-words text-[clamp(1.65rem,5vw,2.6rem)] leading-tight font-bold tracking-tight tabular-nums text-slate-950">
-                  {formatPHP(roundCurrency(nextPayment.installment.amount_due - nextPayment.installment.amount_paid))}
+                  {formatPHP(installmentBalance(nextPayment.installment))}
                 </p>
               ) : <p className="mt-2 text-xl font-bold text-slate-950">No payment scheduled</p>}
             </div>
@@ -195,6 +196,9 @@ export function MemberLoansOverview({ evaluation, loans, applications, section, 
           {nextPayment && (
             <>
               <p className="mt-2 text-sm text-slate-600">Due {formatShortDate(nextPayment.installment.due_date)} · {nextPayment.loan.loan_number}</p>
+              {overduePayments.length > 1 && <p className="mt-2 text-sm font-medium text-red-700">
+                Total overdue across {overduePayments.length} installments · {formatPHP(overdueTotal)}
+              </p>}
               <button type="button" onClick={() => showSchedule(nextPayment.loan.id)} className={`${SECONDARY_ACTION} mt-5 self-start`}>
                 View payment schedule <ChevronRight aria-hidden="true" className="h-4 w-4" />
               </button>

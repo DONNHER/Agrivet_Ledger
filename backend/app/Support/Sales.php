@@ -52,13 +52,13 @@ final class Sales
         return $sale;
     }
 
-    public static function stockConflict(array $items): ?array
+    public static function stockConflict(array $items, string $location = Catalog::MAIN_LOCATION): ?array
     {
         $required = [];
         foreach ($items as $item) {
             $id = $item['product_id'];
             $required[$id] = round(($required[$id] ?? 0) + $item['quantity_base'], 4);
-            $balance = Sql::one('SELECT quantity_base FROM inventory_balances WHERE product_id = ?', [$id]);
+            $balance = Sql::one('SELECT quantity_base FROM inventory_balances WHERE product_id = ? AND location_id = ?', [$id, $location]);
             $available = (float) ($balance['quantity_base'] ?? 0);
 
             if ($balance === null || $required[$id] > round($available, 4)) {
@@ -94,6 +94,7 @@ final class Sales
             'created_at' => $now,
         ]);
 
+        $location = BranchStaff::locationForTerminal($sale['terminal_id']);
         foreach ($items as $item) {
             $line = [
                 'id' => Api::id('si'),
@@ -124,6 +125,7 @@ final class Sales
                 $sale['cashier_id'],
                 $note,
                 $now,
+                $location,
             );
         }
 
@@ -139,12 +141,14 @@ final class Sales
         string $actorId,
         string $notes,
         string $now,
+        string $location = Catalog::MAIN_LOCATION,
     ): void {
-        Sql::run('UPDATE inventory_balances SET quantity_base = ROUND(CAST(quantity_base + ? AS NUMERIC), 4) WHERE product_id = ?', [$quantity, $productId]);
+        Sql::run('UPDATE inventory_balances SET quantity_base = ROUND(CAST(quantity_base + ? AS NUMERIC), 4) WHERE product_id = ? AND location_id = ?', [$quantity, $productId, $location]);
         DB::table('inventory_movements')->insert([
             'id' => Api::id('mov'),
             'product_id' => $productId,
             'movement_type' => $movementType,
+            'location_id' => $location,
             'quantity_base' => $quantity,
             'reference_type' => $referenceType,
             'reference_id' => $referenceId,

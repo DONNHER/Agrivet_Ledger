@@ -1,8 +1,13 @@
-import type { AuthSession, OfflineSyncEventPayload, Order, Product, Sale, SaleItem } from '../types/domain';
+import type { ApiResponse, AuthSession, OfflineSyncEventPayload, Order, Product, Sale, SaleItem } from '../types/domain';
 
 interface DesktopPosSnapshot {
   catalog: Product[] | null;
   outbox: OfflineSyncEventPayload[];
+}
+
+export interface RegisterReceiptHistory {
+  receipts: Sale[] | null;
+  originals: OfflineSyncEventPayload[];
 }
 
 export interface PickupCheckout {
@@ -17,11 +22,14 @@ interface DesktopPosBridge {
   syncHealth: () => Promise<boolean>;
   syncCatalog: () => Promise<Product[]>;
   syncSales: () => Promise<{ results: Array<{ event_id: string; status: string; reason?: string }> }>;
+  receiptHistory: () => Promise<RegisterReceiptHistory>;
+  requestSalesLedger: <T>(path: string, method: string, body?: string) => Promise<ApiResponse<T>>;
+  syncReceiptHistory: () => Promise<void>;
   retrieveOrder: (token: string) => Promise<Order>;
   fulfillOrder: (orderId: string, checkout: PickupCheckout) => Promise<Sale>;
   internetOnline?: () => Promise<boolean>;
-  snapshot: () => Promise<DesktopPosSnapshot>;
-  saveCatalog: (products: Product[]) => Promise<void>;
+  snapshot: (terminalId?: string) => Promise<DesktopPosSnapshot>;
+  saveCatalog: (products: Product[], terminalId?: string) => Promise<void>;
   queueSale: (event: OfflineSyncEventPayload) => Promise<OfflineSyncEventPayload[]>;
   acknowledgeSales: (ids: string[]) => Promise<OfflineSyncEventPayload[]>;
 }
@@ -34,7 +42,6 @@ declare global {
 
 const CATALOG_KEY = 'argivit_pos_catalog_v1';
 const SESSION_KEY = 'argivit_pos_cashier_v1';
-let desktopCatalog: Product[] | undefined;
 
 export function getDesktopPosBridge(): DesktopPosBridge | undefined {
   return typeof window === 'undefined' ? undefined : window.argivitDesktop;
@@ -42,7 +49,6 @@ export function getDesktopPosBridge(): DesktopPosBridge | undefined {
 
 export async function initializeDesktopPos(bridge: DesktopPosBridge): Promise<OfflineSyncEventPayload[]> {
   const snapshot = await bridge.snapshot();
-  desktopCatalog = snapshot.catalog ?? undefined;
   return snapshot.outbox;
 }
 
@@ -55,25 +61,28 @@ export function createPosSaleId(): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
-export function loadPosCatalog(): Product[] | undefined {
-  if (getDesktopPosBridge()) return desktopCatalog;
+function catalogKey(terminalId: string): string {
+  return terminalId === 'TERMINAL-001' ? CATALOG_KEY : CATALOG_KEY + ':' + terminalId;
+}
+
+export function loadPosCatalog(terminalId: string): Product[] | undefined {
+  if (getDesktopPosBridge()) return undefined;
   try {
-    const value = JSON.parse(localStorage.getItem(CATALOG_KEY) ?? 'null');
+    const value = JSON.parse(localStorage.getItem(catalogKey(terminalId)) ?? 'null');
     return Array.isArray(value) ? value : undefined;
   } catch {
     return undefined;
   }
 }
 
-export async function savePosCatalog(products: Product[]): Promise<void> {
+export async function savePosCatalog(products: Product[], terminalId: string): Promise<void> {
   const desktop = getDesktopPosBridge();
   if (desktop) {
-    await desktop.saveCatalog(products);
-    desktopCatalog = products;
+    await desktop.saveCatalog(products, terminalId);
     return;
   }
   try {
-    localStorage.setItem(CATALOG_KEY, JSON.stringify(products));
+    localStorage.setItem(catalogKey(terminalId), JSON.stringify(products));
   } catch {
     // The online register can still use the in-memory catalog.
   }

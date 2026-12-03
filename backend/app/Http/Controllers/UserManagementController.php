@@ -38,7 +38,7 @@ final class UserManagementController extends Controller
             $clauses[] = 'deleted_at IS NULL';
         }
         $role = trim((string) $request->query('role', ''));
-        if (in_array($role, ['admin', 'manager', 'cashier', 'shareholder'], true)) {
+        if (in_array($role, ['admin', 'manager', 'branch_manager', 'cashier', 'shareholder'], true)) {
             $clauses[] = 'role = ?';
             $bindings[] = $role;
         }
@@ -62,7 +62,7 @@ final class UserManagementController extends Controller
             'role' => 'role',
             'status' => 'account_status',
         ], 'created_at DESC, id DESC');
-        $base = "SELECT id, auth_user_id, name, email, phone, role, account_status, permissions_json, version, last_active_at, deleted_at, created_at, updated_at FROM users{$where} ORDER BY {$orderBy}";
+        $base = "SELECT id, auth_user_id, name, email, phone, role, account_status, permissions_json, version, last_active_at, deleted_at, created_at, updated_at, location_id FROM users{$where} ORDER BY {$orderBy}";
 
         $meta = null;
         if ($hasPagination) {
@@ -166,6 +166,9 @@ final class UserManagementController extends Controller
             $before = $this->findUser($id);
             if (!$before || !empty($before['deleted_at'])) {
                 return Api::fail('User not found.', 404);
+            }
+            if ($before['location_id'] !== null && isset($input['role']) && $input['role'] !== $before['role']) {
+                return Api::fail('Branch staff accounts keep their assigned role.', 422);
             }
             if ($actor['role'] !== 'admin' && $before['role'] === 'admin') {
                 return Api::fail('Loan Processors cannot modify Administrator accounts.', 403);
@@ -391,10 +394,15 @@ final class UserManagementController extends Controller
                     continue;
                 }
                 $email = mb_strtolower(trim($row['email']));
-                $existing = Sql::one('SELECT id, name, role FROM users WHERE lower(email) = lower(?)', [$email]);
+                $existing = Sql::one('SELECT id, name, role, location_id FROM users WHERE lower(email) = lower(?)', [$email]);
                 if ($existing) {
                     if ($mode === 'skip') {
                         $skipped++;
+                        continue;
+                    }
+                    if ($existing['location_id'] !== null && $row['role'] !== $existing['role']) {
+                        $failed++;
+                        $failures[] = ['rowNumber' => $rowNum, 'email' => $email, 'reason' => 'Branch staff accounts keep their assigned role.'];
                         continue;
                     }
                     if ($actor['role'] !== 'admin' && $existing['role'] === 'admin') {
@@ -502,7 +510,7 @@ final class UserManagementController extends Controller
     private function findUser(string $id): ?array
     {
         $row = Sql::one(
-            'SELECT id, auth_user_id, name, email, phone, role, account_status, permissions_json, version, last_active_at, deleted_at, created_at, updated_at FROM users WHERE id = ?',
+            'SELECT id, auth_user_id, name, email, phone, role, account_status, permissions_json, version, last_active_at, deleted_at, created_at, updated_at, location_id FROM users WHERE id = ?',
             [$id]
         );
         if (!$row) {

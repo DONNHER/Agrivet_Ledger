@@ -539,6 +539,10 @@ export function BirAccountingReportPanel() {
           </div>
         </div>
 
+        <p className="rounded-lg border border-amber-200 bg-amber-50 px-3 py-2 text-xs text-amber-950">
+          Verify taxpayer details, tax treatment, and invoice registration with your accountant before using these reports for filing.
+        </p>
+
         {/* Date Period Controls */}
         <div className="flex flex-wrap items-center justify-between gap-3 border-t border-[#E2E8E4] pt-3">
           <div className="flex flex-wrap items-center gap-2 text-xs">
@@ -766,8 +770,12 @@ export function BirAccountingReportPanel() {
                 <div className="flex justify-between py-2"><span>Gross Sales</span><span className="font-mono">{formatPHP(is.gross_sales)}</span></div>
                 <div className="flex justify-between py-2 text-[#B45309]"><span>Less: Sales Returns</span><span className="font-mono">({formatPHP(is.sales_returns)})</span></div>
                 <div className="flex justify-between py-2 font-semibold"><span>Net Sales</span><span className="font-mono">{formatPHP(is.net_sales)}</span></div>
-                <div className="flex justify-between py-2 text-[#B45309]"><span>Less: Cost of Goods Sold (COGS)</span><span className="font-mono">({formatPHP(is.cost_of_goods_sold)})</span></div>
-                <div className="flex justify-between py-2 font-semibold"><span>Gross Profit</span><span className="font-mono">{formatPHP(is.gross_profit)}</span></div>
+                <div className="flex justify-between py-2 text-[#B45309]"><span>Less: Estimated cost of goods sold</span><span className="font-mono">({formatPHP(is.cost_of_goods_sold)})</span></div>
+                <div className="flex justify-between py-2 font-semibold"><span>Estimated gross profit</span><span className="font-mono">{formatPHP(is.gross_profit)}</span></div>
+                {is.net_sales > 0 && <div className="flex justify-between py-2">
+                  <span>Estimated gross margin</span>
+                  <span className="font-mono">{(is.gross_profit / is.net_sales).toLocaleString('en-PH', { style: 'percent', maximumFractionDigits: 1 })}</span>
+                </div>}
                 <div className="flex justify-between py-2 text-[#15803D]"><span>Add: Loan Interest Income Collected</span><span className="font-mono">{formatPHP(is.loan_interest_income)}</span></div>
                 {is.percentage_tax > 0 ? (
                   <div className="flex justify-between py-2 text-[#B45309]"><span>Less: 3% Percentage Tax</span><span className="font-mono">({formatPHP(is.percentage_tax)})</span></div>
@@ -777,6 +785,7 @@ export function BirAccountingReportPanel() {
                   <span className="font-mono">{formatPHP(is.net_surplus)}</span>
                 </div>
               </div>
+              <p className="text-xs text-slate-600">Product costs use the current catalog. Changes to catalog costs can change the estimated margins for past sales.</p>
             </div>
 
             <div className="rounded-xl border border-[#E2E8E4] bg-white p-5 space-y-3">

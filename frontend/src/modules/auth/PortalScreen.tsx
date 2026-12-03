@@ -1,7 +1,7 @@
 import { ArrowRight, Briefcase, ShieldCheck, ShoppingBag, Store } from 'lucide-react';
 import { AuthShowcasePanel } from './AuthShowcasePanel';
 
-export type PortalRoute = '/admin-login' | '/manager' | '/online-shop' | '/cashier';
+export type PortalRoute = '/admin-login' | '/manager' | '/online-shop' | '/cashier' | '/branch-manager';
 
 interface Portal {
   route: PortalRoute;
@@ -17,8 +17,16 @@ const ADMIN_PORTAL: Portal = {
   icon: ShieldCheck,
 };
 
+const BRANCH_MANAGER_PORTAL: Portal = {
+  route: '/branch-manager',
+  label: 'Branch Manager',
+  description: 'Create and view cashier accounts for your branch.',
+  icon: Store,
+};
+
 const WEB_PORTALS: Portal[] = [
   ADMIN_PORTAL,
+  BRANCH_MANAGER_PORTAL,
   {
     route: '/manager',
     label: 'Loan Processor',
@@ -34,6 +42,7 @@ const WEB_PORTALS: Portal[] = [
 ];
 
 const DESKTOP_PORTALS: Portal[] = [
+  BRANCH_MANAGER_PORTAL,
   {
     route: '/cashier',
     label: 'Cashier POS',

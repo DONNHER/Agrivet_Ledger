@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react';
-import { keepPreviousData, useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query';
 import {
   ArrowLeft,
   FileSpreadsheet,
@@ -20,12 +20,17 @@ import { PaginationBar, type PaginationMeta } from '../../components/ui/Paginati
 import { RecordDetailDialog, type RecordDetailSpec } from '../../components/ui/RecordDetailDialog';
 import { ErrorState, LoadingSkeleton } from '../../components/ui/StateViews';
 import { InventoryCrudPanel } from './InventoryCrudPanel';
+import { EMPTY_STAFF_ACCOUNT, StaffAccountFields, staffFormError, type StaffAccountInput } from './BranchStaffView';
 
 const INVENTORY_PAGE_SIZE = 8;
+type InventoryLocation = { id: string; name: string; location_type: string; address: string | null; has_manager: boolean };
+
+const MAIN_BRANCH: InventoryLocation = { id: 'loc-main', name: 'Main Branch', location_type: 'warehouse', address: null, has_manager: false };
 
 export function InventoryView() {
   const queryClient = useQueryClient();
   const role = useAppStore((s) => s.session?.user.role);
+  const assignedLocation = useAppStore((s) => s.session?.user.location_id);
   const navigateToWorkspace = useAppStore((s) => s.navigateToWorkspace);
   const [selectedMovementDetail, setSelectedMovementDetail] = useState<RecordDetailSpec | null>(null);
   const canViewBalances = role === 'admin' || role === 'cashier';
@@ -47,8 +52,18 @@ export function InventoryView() {
   const setTab = (next: 'balances' | 'movements' | 'import-export') =>
     setWorkspaceSubTab('inventory', next);
   const [createOpen, setCreateOpen] = useState(false);
+  const [branch, setBranch] = useState(MAIN_BRANCH);
+  const [branchForm, setBranchForm] = useState<'create' | 'edit' | null>(null);
+  const [branchName, setBranchName] = useState('');
+  const [branchAddress, setBranchAddress] = useState('');
+  const [managerDetails, setManagerDetails] = useState(EMPTY_STAFF_ACCOUNT);
+  const locationId = role === 'admin' ? branch.id : (assignedLocation ?? MAIN_BRANCH.id);
+  const locationQuery = locationId === MAIN_BRANCH.id ? '' : '&location_id=' + encodeURIComponent(locationId);
   const [balancePage] = useState(1);
   const [movementsPage, setMovementsPage] = useState(1);
+  const [movementType, setMovementType] = useState('');
+  const [movementSearch, setMovementSearch] = useState('');
+  const [movementQuery, setMovementQuery] = useState('');
   const [movementsPerPage, setMovementsPerPage] = useState(10);
   const setFeedback = (next: { tone: 'green' | 'red'; text: string } | null) => {
     if (next) toast.feedback(next.tone, next.text);
@@ -76,18 +91,35 @@ export function InventoryView() {
   }, [labelProduct]);
   const [newCatId, setNewCatId] = useState('cat-fert');
   const [newDesc, setNewDesc] = useState('');
-  const [newCost, setNewCost] = useState('22');
-  const [newSackFactor, setNewSackFactor] = useState('50');
-  const [newSackPrice, setNewSackPrice] = useState('1300');
-  const [newKgPrice, setNewKgPrice] = useState('29');
-  const [newOpeningStock, setNewOpeningStock] = useState('500');
+  const [newBaseUnit, setNewBaseUnit] = useState('kg');
+  const [newCost, setNewCost] = useState('');
+  const [newRetailPrice, setNewRetailPrice] = useState('');
+  const [newOpeningStock, setNewOpeningStock] = useState('0');
+  const [includeBulk, setIncludeBulk] = useState(false);
+  const [bulkName, setBulkName] = useState('');
+  const [bulkFactor, setBulkFactor] = useState('');
+  const [bulkPrice, setBulkPrice] = useState('');
+  const newUnits = [
+    {
+      unit_name: newBaseUnit,
+      conversion_factor: 1,
+      selling_price: Number(newRetailPrice),
+      is_default: !includeBulk,
+    },
+    ...(includeBulk ? [{
+      unit_name: bulkName.trim(),
+      conversion_factor: Number(bulkFactor),
+      selling_price: Number(bulkPrice),
+      is_default: true,
+    }] : []),
+  ];
 
   const balancesQuery = useQuery({
-    queryKey: ['inventory-balances', balancePage],
+    queryKey: ['inventory-balances', locationId, balancePage],
     enabled: canViewBalances && tab === 'balances',
     queryFn: async () =>
       apiRequest<Product[]>(
-        `/inventory/balances?page=${balancePage}&per_page=${INVENTORY_PAGE_SIZE}`
+        `/inventory/balances?page=${balancePage}&per_page=${INVENTORY_PAGE_SIZE}${locationQuery}`
       ),
   });
 
@@ -100,17 +132,44 @@ export function InventoryView() {
   const metaQuery = useQuery({
     queryKey: ['inventory-meta'],
     queryFn: async () =>
-      (await apiRequest<{ categories: Category[]; suppliers: Supplier[] }>('/inventory/meta')).data,
+      (await apiRequest<{ categories: Category[]; suppliers: Supplier[]; locations: InventoryLocation[] }>('/inventory/meta')).data,
   });
 
   const movementsQuery = useQuery({
-    queryKey: ['inventory-movements', movementsPage, movementsPerPage],
+    queryKey: ['inventory-movements', locationId, movementsPage, movementsPerPage, movementType, movementQuery],
     enabled: canViewMovements && tab === 'movements',
-    placeholderData: keepPreviousData,
+    placeholderData: (previous, query) => query?.queryKey[1] === locationId ? previous : undefined,
     queryFn: async () =>
       apiRequest<InventoryMovement[]>(
-        `/inventory/movements?page=${movementsPage}&per_page=${movementsPerPage}`
+        `/inventory/movements?page=${movementsPage}&per_page=${movementsPerPage}${locationQuery}&movement_type=${encodeURIComponent(movementType)}&q=${encodeURIComponent(movementQuery)}`
       ),
+  });
+
+  const locations = metaQuery.data?.locations ?? [];
+  const branches = [
+    { ...MAIN_BRANCH, ...locations.find((location) => location.id === MAIN_BRANCH.id), name: MAIN_BRANCH.name },
+    ...locations.filter((location) => location.location_type === 'branch'),
+  ];
+  const selectedBranch = branches.find((location) => location.id === locationId)
+    ?? (role === 'admin' ? branch : { ...MAIN_BRANCH, id: locationId, name: 'Assigned branch' });
+  const needsManager = branchForm === 'create' || !selectedBranch.has_manager;
+  const saveBranch = useMutation({
+    mutationFn: ({ id, ...input }: { id?: string; name?: string; address: string; manager?: StaffAccountInput }) =>
+      apiRequest<InventoryLocation>(id ? '/inventory/branches/' + encodeURIComponent(id) : '/inventory/branches', {
+        method: id ? 'PATCH' : 'POST',
+        body: JSON.stringify(input),
+      }),
+    onSuccess: async ({ data, message }) => {
+      await queryClient.invalidateQueries({ queryKey: ['inventory-meta'] });
+      setBranch(data);
+      setSelectedMovementDetail(null);
+      setMovementsPage(1);
+      setBranchName('');
+      setBranchAddress('');
+      setManagerDetails(EMPTY_STAFF_ACCOUNT);
+      setBranchForm(null);
+      toast.success(message);
+    },
   });
 
   const createProductMutation = useMutation({
@@ -123,24 +182,12 @@ export function InventoryView() {
           barcode: newBarcode.trim() || null,
           name: newName,
           description: newDesc,
-          base_unit: 'kg',
+          base_unit: newBaseUnit,
           cost_price: Number(newCost),
           image_key: newCatId === 'cat-seed' ? 'seeds' : newCatId === 'cat-feed' ? 'feed' : 'fertilizer',
           initial_stock_base: Number(newOpeningStock),
-          units: [
-            {
-              unit_name: `sack (${newSackFactor} kg)`,
-              conversion_factor: Number(newSackFactor),
-              selling_price: Number(newSackPrice),
-              is_default: true,
-            },
-            {
-              unit_name: 'kg',
-              conversion_factor: 1,
-              selling_price: Number(newKgPrice),
-              is_default: false,
-            },
-          ],
+          ...(locationId !== MAIN_BRANCH.id ? { location_id: locationId } : {}),
+          units: newUnits,
         }),
       }),
     onSuccess: (res) => {
@@ -150,6 +197,14 @@ export function InventoryView() {
       setNewSku('');
       setNewBarcode('');
       setNewDesc('');
+      setNewBaseUnit('kg');
+      setNewCost('');
+      setNewRetailPrice('');
+      setNewOpeningStock('0');
+      setIncludeBulk(false);
+      setBulkName('');
+      setBulkFactor('');
+      setBulkPrice('');
       setCreateOpen(false);
       queryClient.invalidateQueries({ queryKey: ['products-catalog-full'] });
       queryClient.invalidateQueries({ queryKey: ['inventory-balances'] });
@@ -210,6 +265,10 @@ export function InventoryView() {
   const balanceHasMore = Boolean(balanceMeta.has_more);
   function handleCreateSubmit(e: FormEvent) {
     e.preventDefault();
+    if (includeBulk && (!bulkName.trim() || bulkName.trim().toLowerCase() === newBaseUnit.toLowerCase())) {
+      toast.warning('Enter a pack name distinct from the stock unit.');
+      return;
+    }
     setConfirmCreate(true);
   }
 
@@ -228,13 +287,16 @@ export function InventoryView() {
   if (confirmCreate) {
     confirmConfig = {
       title: 'Confirm New Product Creation',
-      description: 'Add this dual-unit cooperative product to the catalog and warehouse balances.',
+      description: 'Review the selling prices and opening stock before creating the product.',
       details: [
         { label: 'Product', value: `${newName} (${newSku})` },
         { label: 'Category', value: selectedCatName },
-        { label: 'Sack Price', value: `${formatPHP(Number(newSackPrice))} / ${newSackFactor} kg` },
-        { label: 'Per kg Price', value: formatPHP(Number(newKgPrice)) },
-        { label: 'Opening Stock', value: `${newOpeningStock} kg` },
+        { label: 'Location', value: selectedBranch.name },
+        ...newUnits.map((unit) => ({
+          label: unit.unit_name,
+          value: formatPHP(unit.selling_price) + ' · ' + unit.conversion_factor + ' ' + newBaseUnit,
+        })),
+        { label: 'Opening stock', value: newOpeningStock + ' ' + newBaseUnit },
       ],
       confirmLabel: 'Confirm & Create Product',
       tone: 'green',
@@ -278,6 +340,75 @@ export function InventoryView() {
 
   return (
     <div className="space-y-5">
+      {role === 'admin' && tab !== 'import-export' && (
+        <section className="flex flex-wrap items-end gap-3 rounded-xl border border-[#E2E8E4] bg-white px-4 py-3">
+          <label className="grid gap-1 text-sm font-medium text-slate-700">
+            Inventory branch
+            <select
+              value={branch.id}
+              disabled={Boolean(branchForm)}
+              onChange={(event) => {
+                const next = branches.find((option) => option.id === event.target.value);
+                if (next) setBranch(next);
+                setSelectedMovementDetail(null);
+                setMovementsPage(1);
+              }}
+              className="min-w-48 rounded-lg border border-[#CBD5E1] bg-white px-3 py-2"
+            >
+              {branches.map((option) => <option key={option.id} value={option.id}>{option.name}</option>)}
+            </select>
+          </label>
+          <div className="flex flex-wrap gap-2">
+            <button type="button" disabled={saveBranch.isPending} onClick={() => {
+              saveBranch.reset();
+              setBranchName('');
+              setBranchAddress('');
+              setManagerDetails(EMPTY_STAFF_ACCOUNT);
+              setBranchForm('create');
+            }} className="rounded-lg border border-[#CBD5E1] px-3 py-2 text-sm font-medium text-[#14532D]">Add Branch</button>
+            <button type="button" disabled={saveBranch.isPending || !metaQuery.data} onClick={() => {
+              saveBranch.reset();
+              setBranchAddress(selectedBranch.address ?? '');
+              setManagerDetails(EMPTY_STAFF_ACCOUNT);
+              setBranchForm('edit');
+            }} className="rounded-lg border border-[#CBD5E1] px-3 py-2 text-sm font-medium text-[#14532D]">Edit Branch</button>
+          </div>
+          {selectedBranch.address && <p className="w-full text-sm text-slate-600">{selectedBranch.address}</p>}
+          {branchForm && (
+            <form onSubmit={(event) => {
+              event.preventDefault();
+              saveBranch.mutate({
+                ...(branchForm === 'create' ? { name: branchName.trim() } : { id: selectedBranch.id }),
+                address: branchAddress.trim(),
+                ...(needsManager ? { manager: managerDetails } : {}),
+              });
+            }} className="w-full max-w-2xl space-y-3 border-t border-[#E2E8E4] pt-3">
+              <h2 className="font-semibold">{branchForm === 'create' ? 'New branch' : 'Edit ' + selectedBranch.name}</h2>
+              {branchForm === 'create' && <label className="grid gap-1 text-sm text-slate-700">
+                Branch name
+                <input required minLength={2} maxLength={100} value={branchName} onChange={(event) => setBranchName(event.target.value)}
+                  className="rounded-lg border border-[#CBD5E1] px-3 py-2" />
+              </label>}
+              <label className="grid gap-1 text-sm text-slate-700">
+                Branch address
+                <textarea required maxLength={500} rows={2} value={branchAddress} onChange={(event) => setBranchAddress(event.target.value)}
+                  className="rounded-lg border border-[#CBD5E1] px-3 py-2" />
+              </label>
+              {needsManager && <div className="space-y-2">
+                <h3 className="font-medium">Branch manager account</h3>
+                <StaffAccountFields value={managerDetails} onChange={setManagerDetails} disabled={saveBranch.isPending} />
+              </div>}
+              {saveBranch.error && <p role="alert" className="text-sm text-red-700">{staffFormError(saveBranch.error)}</p>}
+              <div className="flex flex-wrap gap-2">
+                <button type="submit" disabled={saveBranch.isPending || !branchAddress.trim()}
+                  className="rounded-lg bg-[#15803D] px-3 py-2 text-sm font-medium text-white disabled:opacity-50">Save Branch</button>
+                <button type="button" disabled={saveBranch.isPending} onClick={() => { setManagerDetails(EMPTY_STAFF_ACCOUNT); setBranchForm(null); }}
+                  className="rounded-lg border border-[#CBD5E1] px-3 py-2 text-sm">Cancel</button>
+              </div>
+            </form>
+          )}
+        </section>
+      )}
       {(tab === 'balances' || tab === 'movements') && labelProduct?.barcode && (
         <section className="flex flex-wrap items-center justify-between gap-4 rounded-xl border border-emerald-200 bg-white p-4">
           <div ref={labelRef} className="w-full max-w-sm text-center text-sm text-slate-900">
@@ -296,6 +427,8 @@ export function InventoryView() {
 
       {tab === 'balances' && canViewBalances ? (
         <InventoryCrudPanel
+          key={locationId}
+          location={selectedBranch}
           categories={metaQuery.data?.categories || []}
           suppliers={metaQuery.data?.suppliers || []}
           canEdit={canEdit}
@@ -320,7 +453,46 @@ export function InventoryView() {
               <div className="flex flex-wrap items-center gap-2">{inventoryActionButtons}</div>
             ) : null}
           </div>
-          {movementsQuery.isLoading ? (
+          <form className="flex flex-wrap items-end gap-2 border-b border-[#E2E8E4] px-5 py-3"
+            onSubmit={(event) => {
+              event.preventDefault();
+              setMovementsPage(1);
+              setMovementQuery(movementSearch.trim());
+            }}>
+            <label className="grid gap-1 text-xs font-medium text-slate-700">
+              Movement type
+              <select value={movementType} onChange={(event) => {
+                setMovementsPage(1);
+                setMovementType(event.target.value);
+              }} className="rounded-lg border border-[#CBD5E1] bg-white px-3 py-2">
+                <option value="">All movements</option>
+                <option value="receipt">Stock receipts</option>
+                <option value="damaged">Damaged stock</option>
+                <option value="expired">Expired stock</option>
+                <option value="adjustment_out">Stock reductions</option>
+                <option value="adjustment_in">Stock increases</option>
+                <option value="sale">Sales</option>
+                <option value="sync_sale">Synced sales</option>
+                <option value="return">Returns</option>
+              </select>
+            </label>
+            <label className="grid flex-1 gap-1 text-xs font-medium text-slate-700 sm:max-w-sm">
+              Product, SKU, or movement notes
+              <input type="search" value={movementSearch} onChange={(event) => {
+                const value = event.target.value;
+                setMovementSearch(value);
+                if (!value) {
+                  setMovementsPage(1);
+                  setMovementQuery('');
+                }
+              }} placeholder="Search by product or delivery reference"
+                className="rounded-lg border border-[#CBD5E1] px-3 py-2" />
+            </label>
+            <button type="submit" className="min-h-8 rounded-lg border border-[#CBD5E1] px-3 text-xs font-semibold text-[#14532D]">Search</button>
+          </form>
+          {movementsQuery.isError ? (
+            <div className="p-5"><ErrorState message={movementsQuery.error.message} onRetry={() => movementsQuery.refetch()} /></div>
+          ) : movementsQuery.isLoading ? (
             <div className="p-5">
               <LoadingSkeleton rows={5} />
             </div>
@@ -339,6 +511,9 @@ export function InventoryView() {
                     </tr>
                   </thead>
                   <tbody className="divide-y divide-[#E2E8E4]">
+                    {movementsQuery.data?.data.length === 0 && (
+                      <tr><td colSpan={6} className="px-5 py-6 text-sm text-slate-600">No matching stock movements.</td></tr>
+                    )}
                     {(movementsQuery.data?.data || []).map((m) => (
                       <tr
                         key={m.id}
@@ -368,10 +543,11 @@ export function InventoryView() {
                             },
                             fields: [
                               { label: 'Product', value: m.product_name || m.product_id },
+                              { label: 'Branch', value: selectedBranch.name },
                               { label: 'Movement Type', value: m.movement_type.replace('_', ' ') },
                               {
                                 label: 'Base Quantity Change',
-                                value: `${m.quantity_base >= 0 ? `+${m.quantity_base}` : m.quantity_base} ${m.base_unit || 'kg'}`,
+                                value: `${m.quantity_base >= 0 ? `+${m.quantity_base}` : m.quantity_base} ${m.base_unit || 'base units'}`,
                                 mono: true,
                               },
                               { label: 'Recorded By', value: m.created_by_name || 'System' },
@@ -393,7 +569,7 @@ export function InventoryView() {
                           }`}
                         >
                           {m.quantity_base >= 0 ? `+${m.quantity_base}` : m.quantity_base}{' '}
-                          {m.base_unit || 'kg'}
+                          {m.base_unit || 'base units'}
                         </td>
                         <td className="px-5 py-3 text-xs text-[#475569]">{m.created_by_name}</td>
                         <td className="px-5 py-3 text-xs text-[#64748B]">{m.notes || '—'}</td>
@@ -465,10 +641,10 @@ export function InventoryView() {
                   id="new-product-modal-title"
                   className="font-display text-base font-semibold text-[#0F172A]"
                 >
-                  Add Dual-Unit Cooperative Product
+                  New Product
                 </h2>
                 <p className="text-xs text-[#64748B]">
-                  Define base kilogram tracking alongside bulk sack and retail per-kilogram selling prices
+                  Set the stock unit, retail price, and optional pack size.
                 </p>
               </div>
               <button
@@ -568,7 +744,7 @@ export function InventoryView() {
                 </div>
                 <div>
                   <label htmlFor="np-cost" className="block text-xs font-medium text-[#334155]">
-                    Cost / kg (₱)
+                    Cost per {newBaseUnit} (₱)
                   </label>
                   <input
                     id="np-cost"
@@ -605,64 +781,64 @@ export function InventoryView() {
                 />
               </div>
 
-              <div className="grid grid-cols-2 gap-4 sm:grid-cols-4">
-                <div>
-                  <label htmlFor="np-sfac" className="block text-xs font-medium text-[#334155]">
-                    Sack Weight (kg)
-                  </label>
-                  <input
-                    id="np-sfac"
-                    type="number"
-                    min="1"
-                    required
-                    value={newSackFactor}
-                    onChange={(e) => setNewSackFactor(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-sm"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="np-sprice" className="block text-xs font-medium text-[#334155]">
-                    Sack Price (₱)
-                  </label>
-                  <input
-                    id="np-sprice"
-                    type="number"
-                    min="1"
-                    required
-                    value={newSackPrice}
-                    onChange={(e) => setNewSackPrice(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-sm"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="np-kgprice" className="block text-xs font-medium text-[#334155]">
-                    Per kg Price (₱)
-                  </label>
-                  <input
-                    id="np-kgprice"
-                    type="number"
-                    min="1"
-                    required
-                    value={newKgPrice}
-                    onChange={(e) => setNewKgPrice(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-sm"
-                  />
-                </div>
-                <div>
-                  <label htmlFor="np-open" className="block text-xs font-medium text-[#334155]">
-                    Opening Stock (kg)
-                  </label>
-                  <input
-                    id="np-open"
-                    type="number"
-                    min="0"
-                    required
-                    value={newOpeningStock}
-                    onChange={(e) => setNewOpeningStock(e.target.value)}
-                    className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-sm"
-                  />
-                </div>
+              <div className="grid gap-4 text-xs font-medium text-slate-700 sm:grid-cols-3">
+                <label>
+                  Stock unit
+                  <select value={newBaseUnit} onChange={(event) => {
+                    setNewBaseUnit(event.target.value);
+                    setNewCost('');
+                    setNewRetailPrice('');
+                    setNewOpeningStock('0');
+                    setBulkName('');
+                    setBulkFactor('');
+                    setBulkPrice('');
+                  }} className="mt-1 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-sm">
+                    <option value="kg">Kilogram (kg)</option>
+                    <option value="L">Liter (L)</option>
+                    <option value="piece">Piece</option>
+                    <option value="vial">Vial</option>
+                    <option value="tablet">Tablet</option>
+                    <option value="pack">Pack</option>
+                  </select>
+                </label>
+                <label>
+                  Retail price per {newBaseUnit} (₱)
+                  <input required type="number" min="0" step="0.01" value={newRetailPrice}
+                    onChange={(event) => setNewRetailPrice(event.target.value)}
+                    className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-sm" />
+                </label>
+                <label>
+                  Opening stock ({newBaseUnit})
+                  <input required type="number" min="0" step={newBaseUnit === 'kg' || newBaseUnit === 'L' ? '0.0001' : '1'} value={newOpeningStock}
+                    onChange={(event) => setNewOpeningStock(event.target.value)}
+                    className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-sm" />
+                </label>
               </div>
+              <label className="flex items-center gap-2 text-sm font-medium text-slate-700">
+                <input type="checkbox" checked={includeBulk} onChange={(event) => setIncludeBulk(event.target.checked)} />
+                Also sell by sack, bottle, box, or other pack
+              </label>
+              {includeBulk && <div className="grid gap-4 rounded-lg border border-[#E2E8E4] p-3 text-xs font-medium text-slate-700 sm:grid-cols-3">
+                <label>
+                  Pack name
+                  <input required maxLength={80} value={bulkName} onChange={(event) => setBulkName(event.target.value)}
+                    placeholder="e.g. 30 kg sack" className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 text-sm" />
+                </label>
+                <label>
+                  {newBaseUnit} per pack
+                  <input required type="number"
+                    min={newBaseUnit === 'kg' || newBaseUnit === 'L' ? '0.0001' : '1'}
+                    step={newBaseUnit === 'kg' || newBaseUnit === 'L' ? '0.0001' : '1'}
+                    value={bulkFactor} onChange={(event) => setBulkFactor(event.target.value)}
+                    className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-sm" />
+                </label>
+                <label>
+                  Price per pack (₱)
+                  <input required type="number" min="0" step="0.01" value={bulkPrice}
+                    onChange={(event) => setBulkPrice(event.target.value)}
+                    className="mt-1 w-full rounded-lg border border-[#CBD5E1] px-3 py-2 font-mono text-sm" />
+                </label>
+              </div>}
             </div>
 
             <div className="flex shrink-0 items-center justify-end gap-2 border-t border-[#E2E8E4] bg-[#F7F9F8] px-5 py-3.5">

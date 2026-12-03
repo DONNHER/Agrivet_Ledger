@@ -114,6 +114,7 @@ const NAV_ITEMS: NavItem[] = [
       { id: 'data', label: 'Data & Backups', roles: ['admin'] },
     ],
   },
+  { id: 'branch-staff', label: 'Branch Staff', icon: Users },
   { id: 'profile', label: 'Profile', icon: UserIcon },
 ];
 
@@ -196,7 +197,10 @@ export function AppShell({
   const loanPortal = import.meta.env.VITE_ARGIVET_ENTRY === 'loan';
   const connectionOffline = offlineMode || internetOffline;
   const offlineLabel = getDesktopPosBridge() ? 'Offline' : 'Offline · Cash only';
-  const connectionLabel = t(connectionOffline ? offlineLabel : checkingServer ? 'Checking server' : 'Server connected');
+  const connectionLabel = t(connectionOffline
+    ? offlineLabel
+    : syncing ? 'Syncing register' : checkingServer ? 'Checking server' : 'Server connected');
+  const syncGlow = syncing ? ' pos-sync-glow' : '';
   const totalCartQty = cartItems.reduce((sum, i) => sum + i.quantity, 0);
   const navItems = user.role === 'shareholder'
     ? NAV_ITEMS.map((item) => item.id === 'shareholders' ? { ...item, label: 'Membership' as const } : item.id === 'loans' ? { ...item, label: 'Loans' as const } : item)
@@ -240,7 +244,7 @@ export function AppShell({
               item.id === 'reports' ||
               item.id === 'settings'
         )
-      : loanPortal
+      : loanPortal && user.role !== 'branch_manager'
       ? baseAllowedItems.filter((item) => item.id === 'loans' || item.id === 'shareholders' || item.id === 'settings')
       : baseAllowedItems.filter((item) => item.id !== 'profile');
   const activeItem = navItems.find((i) => i.id === activeWorkspace) || allowedItems[0];
@@ -557,7 +561,7 @@ export function AppShell({
       <div className="shrink-0 border-t border-white/10 p-4 space-y-3">
         {!loanPortal && canAccessWorkspace(user.role, 'pos') ? (
           <div
-            className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-xs font-medium ${
+            className={`flex w-full items-center justify-between rounded-lg border px-3 py-2 text-xs font-medium${syncGlow} ${
               connectionOffline
                 ? 'border-red-300/70 bg-red-950 text-red-200'
                 : 'border-white/15 bg-white/5 text-emerald-100'
@@ -738,16 +742,16 @@ export function AppShell({
       <div className="shrink-0 flex flex-col items-center gap-2 border-t border-white/10 py-3">
         {!loanPortal && canAccessWorkspace(user.role, 'pos') ? (
           <div
-            role="img"
-            aria-label={connectionLabel}
+            role="status"
             title={connectionLabel}
-            className={`flex h-9 w-9 items-center justify-center rounded-lg border ${
+            className={`flex h-9 w-9 items-center justify-center rounded-lg border${syncGlow} ${
               connectionOffline
                 ? 'border-red-300/70 bg-red-950 text-red-200'
                 : 'border-white/15 bg-white/5 text-emerald-100'
             }`}
           >
             {connectionOffline ? <WifiOff className="h-4 w-4" /> : <Wifi className="h-4 w-4" />}
+            <span className="sr-only">{connectionLabel}</span>
           </div>
         ) : null}
 
@@ -948,10 +952,6 @@ export function AppShell({
         ) : null}
 
         <header className="sticky top-0 z-30 flex h-14 shrink-0 items-center justify-between gap-4 border-b border-[#E2E8E4] bg-white px-4 sm:px-6">
-          {syncing && (
-            <div role="progressbar" aria-label={t('Syncing register')}
-              className="pointer-events-none absolute inset-x-0 top-0 h-0.5 bg-blue-500 motion-safe:animate-pulse" />
-          )}
           <div className="flex items-center gap-3 min-w-0">
             <button
               type="button"

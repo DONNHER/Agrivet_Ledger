@@ -283,7 +283,10 @@ final class ReportsController
             'inventory' => (function () use ($input) {
                 $q = DB::table('products as p')
                     ->join('categories as c', 'c.id', '=', 'p.category_id')
-                    ->leftJoin('inventory_balances as ib', 'ib.product_id', '=', 'p.id')
+                    ->leftJoinSub(
+                        DB::table('inventory_balances')->selectRaw('product_id, SUM(quantity_base) AS quantity_base')->groupBy('product_id'),
+                        'ib', 'ib.product_id', '=', 'p.id',
+                    )
                     ->whereNull('p.deleted_at');
                 if (!empty($input['status'])) {
                     $q->where('p.status', $input['status']);

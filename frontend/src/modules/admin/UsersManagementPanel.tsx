@@ -139,7 +139,7 @@ export function UsersManagementPanel() {
           name: formName,
           email: formEmail,
           phone: formPhone,
-          role: formRole,
+          ...(!editingUser?.location_id ? { role: formRole } : {}),
           account_status: formStatus,
           version: editingUser?.version ?? 1,
           ...(formPassword.trim() ? { password: formPassword } : {}),
@@ -503,6 +503,7 @@ export function UsersManagementPanel() {
               className="rounded-lg border border-[#CBD5E1] bg-white px-2.5 py-1.5 text-xs"
             >
               <option value="">All Roles</option>
+              <option value="branch_manager">Branch Manager</option>
               <option value="admin">Admin</option>
               <option value="manager">Loan Processor</option>
               <option value="cashier">Cashier</option>
@@ -805,9 +806,11 @@ export function UsersManagementPanel() {
                 </label>
                 <select
                   value={formRole}
+                  disabled={Boolean(editingUser?.location_id)}
                   onChange={(e) => setFormRole(e.target.value as UserRole)}
                   className="mt-1 w-full rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-sm"
                 >
+                  {editingUser?.role === 'branch_manager' && <option value="branch_manager">Branch Manager</option>}
                   {isAdmin ? <option value="admin">Admin</option> : null}
                   <option value="manager">Loan Processor</option>
                   <option value="cashier">Cashier</option>

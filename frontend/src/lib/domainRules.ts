@@ -26,6 +26,12 @@ export function convertToBaseUnit(quantity: number, conversionFactor: number): n
   return roundQuantity(quantity * conversionFactor);
 }
 
+export function wholeSellingUnits(availableBase: number, conversionFactor: number): number {
+  if (!Number.isFinite(availableBase) || availableBase <= 0 || !Number.isFinite(conversionFactor) || conversionFactor <= 0) return 0;
+  const units = availableBase / conversionFactor;
+  return Math.min(Number.MAX_SAFE_INTEGER, Math.floor(units + Number.EPSILON * Math.max(1, units)));
+}
+
 export function validateStockAvailability(
   requestedBaseQty: number,
   availableBaseQty: number

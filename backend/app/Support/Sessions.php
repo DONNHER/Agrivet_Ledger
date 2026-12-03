@@ -21,15 +21,20 @@ final class Sessions
         return app()->environment('local', 'testing') && DB::connection()->getName() === 'pgsql_docker';
     }
 
-    private const USER_FIELDS = 'id, auth_user_id, name, email, role, account_status, created_at';
+    private const USER_FIELDS = 'id, auth_user_id, name, email, role, account_status, created_at, location_id';
 
     public static function userBy(string $field, string $value): ?array
     {
-        return match ($field) {
+        $user = match ($field) {
             'id' => Sql::one('SELECT '.self::USER_FIELDS.' FROM users WHERE id = ?', [$value]),
             'auth_user_id' => Sql::one('SELECT '.self::USER_FIELDS.' FROM users WHERE auth_user_id = ?', [$value]),
             'email' => Sql::one('SELECT '.self::USER_FIELDS.' FROM users WHERE lower(email) = lower(?)', [$value]),
         };
+        if ($user !== null && $user['role'] === 'cashier' && isset($user['location_id'])) {
+            $user['terminal_id'] = BranchStaff::terminalForLocation($user['location_id']);
+        }
+
+        return $user;
     }
 
     public static function permissions(string $role): array

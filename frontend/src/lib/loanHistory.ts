@@ -1,4 +1,15 @@
-import type { Loan, LoanStatus } from '../types/domain';
+import type { Loan, LoanInstallment, LoanStatus } from '../types/domain';
+import { roundCurrency } from './domainRules';
+
+export function installmentBalance(installment: LoanInstallment): number {
+  return roundCurrency(Math.max(0, installment.amount_due - installment.amount_paid));
+}
+
+export function outstandingInstallments(loan: Loan): LoanInstallment[] {
+  return loan.installments
+    .filter((installment) => installment.status !== 'paid' && installmentBalance(installment) > 0)
+    .sort((a, b) => a.due_date.localeCompare(b.due_date) || a.installment_number - b.installment_number);
+}
 
 export type LoanHistoryStatusFilter = 'all' | LoanStatus;
 export type LoanHistorySortOrder = 'desc' | 'asc';
