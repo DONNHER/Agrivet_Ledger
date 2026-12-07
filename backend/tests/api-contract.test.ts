@@ -1817,3 +1817,135 @@ test('branch managers create local cashiers whose sales and sync use only their 
   assert.equal(receipts.json.data.length, 2);
   assert.ok(receipts.json.data.every(({ terminal_id }) => terminal_id === user.terminal_id));
 });
+
+test('marketplace seller ownership, pickup reservations, and customer profile updates stay scoped', async () => {
+  db.query("DELETE FROM api_rate_limits WHERE tier = 'auth'");
+  async function registerCustomer(slug: string) {
+    const response = await api<{ token: string }>('/auth/register', {
+      method: 'POST',
+      body: {
+        email: 'marketplace-' + slug + '@example.test',
+        password: 'MarketplaceTest2026!',
+        first_name: slug,
+        last_name: 'Marketplace',
+      },
+    });
+    assert.equal(response.status, 201, response.json.message);
+    return response.json.data.token;
+  }
+
+  const seller = await registerCustomer('Seller');
+  const buyer = await registerCustomer('Buyer');
+  const other = await registerCustomer('Other');
+  const patchProfile = await api<{ display_name: string }>('/shareholders/me', {
+    token: buyer, method: 'PATCH', body: { first_name: 'Ana', contact_number: '+63 917 555 0123' },
+  });
+  assert.equal(patchProfile.status, 200, patchProfile.json.message);
+  assert.equal(patchProfile.json.data.display_name, 'Ana Marketplace');
+  const profile = await api<{ profile: { first_name: string; last_name: string; contact_number: string } }>('/shareholders/me', { token: buyer });
+  assert.equal(profile.json.data.profile.last_name, 'Marketplace');
+  assert.equal(profile.json.data.profile.contact_number, '+63 917 555 0123');
+
+  const openStore = (token: string, name: string) => api<{ id: string }>('/marketplace/store', {
+    token, method: 'POST', body: { name, address: 'Test pickup site, Cabanatuan City' },
+  });
+  assert.equal((await openStore(seller, 'Agrivit Store')).status, 422);
+  const store = await openStore(seller, 'Sample Growers Supply');
+  assert.equal(store.status, 201, store.json.message);
+  assert.equal((await openStore(seller, 'Second Store')).status, 409);
+  assert.equal((await openStore(other, 'Second Growers Supply')).status, 201);
+
+  const updatePickupPin = (body: Record<string, string | number | null>) =>
+    api<{ latitude: number | null; longitude: number | null }>('/marketplace/store', {
+      token: seller, method: 'PATCH', body,
+    });
+  assert.equal((await updatePickupPin({ latitude: 15.4859 })).status, 422);
+  assert.equal((await updatePickupPin({ latitude: 15.4859, longitude: 181 })).status, 422);
+  const pin = { latitude: 15.4859, longitude: 120.9676 };
+  const savedPin = await updatePickupPin(pin);
+  assert.equal(savedPin.status, 200, savedPin.json.message);
+  assert.equal(savedPin.json.data.latitude, pin.latitude);
+  assert.equal(savedPin.json.data.longitude, pin.longitude);
+  const renamed = await updatePickupPin({ name: 'Sample Growers Supply' });
+  assert.equal(renamed.json.data.latitude, pin.latitude);
+
+  const newListing = await api<{ id: string }>('/marketplace/listings', {
+    token: seller, method: 'POST',
+    body: { name: 'Test feed', unit_name: 'bag', price: 85.25, stock: 3 },
+  });
+  assert.equal(newListing.status, 201, newListing.json.message);
+  const listingId = newListing.json.data.id;
+  const getStock = async () => {
+    const visible = await api<Array<{ id: string; store_name: string; stock: number; store_latitude: number; store_longitude: number }>>(
+      '/marketplace/listings?store_id=' + store.json.data.id, { token: buyer }
+    );
+    assert.equal(visible.status, 200, visible.json.message);
+    assert.equal(visible.json.data[0].store_name, 'Sample Growers Supply');
+    assert.equal(visible.json.data[0].store_latitude, pin.latitude);
+    assert.equal(visible.json.data[0].store_longitude, pin.longitude);
+    return visible.json.data.find((row) => row.id === listingId)?.stock;
+  };
+  assert.equal(await getStock(), 3);
+  assert.equal((await api('/marketplace/listings/' + listingId, {
+    token: other, method: 'PATCH', body: { price: 1 },
+  })).status, 404);
+
+  type Pickup = { id: string; total: number; status: string; store_latitude: number | null; store_longitude: number | null };
+  const pickup = (token: string, requestId: string, quantity = 2, price = 85.25) => api<Pickup>('/marketplace/orders', {
+    token, method: 'POST', body: { listing_id: listingId, request_id: requestId, expected_unit_price: price, quantity },
+  });
+  const change = (token: string, id: string, status: string) => api<Pickup>('/marketplace/orders/' + id, {
+    token, method: 'PATCH', body: { status },
+  });
+
+  assert.equal((await pickup(seller, crypto.randomUUID())).status, 422);
+  assert.equal((await pickup(buyer, crypto.randomUUID(), 2, 80)).status, 409);
+  const requestId = crypto.randomUUID();
+  const order = await pickup(buyer, requestId);
+  assert.equal(order.status, 201, order.json.message);
+  assert.equal(order.json.data.total, 170.5);
+  assert.equal(order.json.data.store_latitude, pin.latitude);
+  assert.equal(order.json.data.store_longitude, pin.longitude);
+  const replay = await pickup(buyer, requestId);
+  assert.equal(replay.status, 200, replay.json.message);
+  assert.equal(replay.json.data.id, order.json.data.id);
+  assert.equal(await getStock(), 3);
+
+  const orderId = order.json.data.id;
+  assert.equal((await change(other, orderId, 'accepted')).status, 404);
+  assert.equal((await change(buyer, orderId, 'accepted')).status, 403);
+  assert.equal((await change(seller, orderId, 'accepted')).status, 200);
+  assert.equal((await change(seller, orderId, 'accepted')).status, 200);
+  assert.equal(await getStock(), 1);
+  assert.equal((await api('/marketplace/listings/' + listingId, {
+    token: seller, method: 'PATCH', body: { stock: 5, expected_stock: 3 },
+  })).status, 409);
+  assert.equal((await change(buyer, orderId, 'cancelled')).status, 200);
+  assert.equal((await change(buyer, orderId, 'cancelled')).status, 200);
+  assert.equal(await getStock(), 3);
+
+  const next = await pickup(buyer, crypto.randomUUID(), 3);
+  assert.equal(next.status, 201, next.json.message);
+  assert.equal((await change(seller, next.json.data.id, 'accepted')).status, 200);
+  assert.equal((await change(seller, next.json.data.id, 'completed')).status, 200);
+  assert.equal((await change(buyer, next.json.data.id, 'cancelled')).status, 409);
+  assert.equal(await getStock(), 0);
+  const otherHistory = await api<Pickup[]>('/marketplace/orders', { token: other });
+  assert.equal(otherHistory.status, 200);
+  assert.deepEqual(otherHistory.json.data, []);
+
+  const relocated = await updatePickupPin({ address: 'New pickup address' });
+  assert.equal(relocated.status, 200, relocated.json.message);
+  assert.equal(relocated.json.data.latitude, null);
+  assert.equal(relocated.json.data.longitude, null);
+  const currentOrders = await api<Pickup[]>('/marketplace/orders', { token: buyer });
+  const updatedPickup = currentOrders.json.data.find(({ id }) => id === orderId);
+  assert.equal(updatedPickup?.store_latitude, null);
+  assert.equal(updatedPickup?.store_longitude, null);
+
+  assert.equal((await updatePickupPin({ latitude: 0, longitude: 0 })).json.data.latitude, 0);
+  const removed = await updatePickupPin({ latitude: null, longitude: null });
+  assert.equal(removed.status, 200, removed.json.message);
+  assert.equal(removed.json.data.latitude, null);
+  assert.equal(removed.json.data.longitude, null);
+});

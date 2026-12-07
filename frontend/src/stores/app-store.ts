@@ -8,6 +8,7 @@ export type WorkspaceId =
   | 'dashboard'
   | 'pos'
   | 'shop'
+  | 'seller'
   | 'orders'
   | 'inventory'
   | 'shareholders'
@@ -41,7 +42,7 @@ export function canAccessWorkspace(role: UserRole, workspace: WorkspaceId): bool
     manager: ['loans', 'shareholders', 'profile'],
     branch_manager: ['branch-staff', 'profile'],
     cashier: ['pos', 'inventory', 'profile'],
-    shareholder: ['shop', 'orders', 'shareholders', 'loans', 'profile'],
+    shareholder: ['shop', 'seller', 'orders', 'shareholders', 'loans', 'profile'],
   };
   return matrix[role].includes(workspace);
 }

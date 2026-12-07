@@ -10,6 +10,7 @@ const FILIPINO = {
   'POS Register': 'Kaha ng POS',
   'Sales & Returns': 'Benta at Pagsasauli',
   'Online Shop': 'Tindahan Online',
+  'My Store': 'Aking Tindahan',
   'All Supplies': 'Lahat ng Suplay',
   'Crop Care & Inputs': 'Pangangalaga sa Pananim',
   'Fertilizers & Soil': 'Pataba at Lupa',

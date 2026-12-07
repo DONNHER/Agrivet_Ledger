@@ -7,6 +7,7 @@ import {
   ChevronRight,
   Search,
   Sparkles,
+  Store,
   Trash2,
   X,
 } from 'lucide-react';
@@ -21,6 +22,7 @@ import { ConfirmDialog } from '../../components/ui/ConfirmDialog';
 import { QuantityStepper } from '../../components/ui/QuantityStepper';
 import { ProductSelectionDialog } from '../../components/ui/ProductSelectionDialog';
 import { EmptyState, ErrorState, LoadingSkeleton } from '../../components/ui/StateViews';
+import { MarketplaceCatalog, MarketplaceOrders } from './MarketplaceView';
 
 interface ShopCatalogMeta {
   page?: number;
@@ -41,13 +43,14 @@ interface ShopAssistance {
 
 const SHOP_PAGE_SIZE = 8;
 type CatalogSort = 'name' | 'newest' | 'oldest' | 'price_asc' | 'price_desc';
+type ShopView = 'agrivit' | 'marketplace' | 'seller-orders';
 const SELECT_STYLE = 'w-full min-w-0 rounded-lg border border-[#CBD5E1] bg-white px-3 py-2 text-sm text-[#334155] focus:border-[#15803D] focus:outline-none focus:ring-2 focus:ring-[#15803D]/20';
 
 function bagLineKey(item: ShopCartLine) {
   return `${item.product_id}:${item.unit_id}`;
 }
 
-export function OnlineShopView() {
+export function OnlineShopView({ onOpenSellerStore }: { onOpenSellerStore?: () => void }) {
   const queryClient = useQueryClient();
   const {
     items: cartItems,
@@ -61,7 +64,15 @@ export function OnlineShopView() {
   } = useCartStore();
 
   const selectedCategory = useAppStore((s) => s.subTabs.shop);
-  const userRole = useAppStore((s) => s.session?.user.role);
+  const session = useAppStore((s) => s.session);
+  const userRole = session?.user.role;
+  const canUseMarketplace = userRole === 'shareholder' && !session?.impersonated_by;
+  const [shopView, setShopView] = useState<ShopView>('agrivit');
+  const shopTabs: { id: ShopView; label: string }[] = [
+    { id: 'agrivit', label: 'Agrivit Store' },
+    { id: 'marketplace', label: 'Marketplace' },
+    ...(canUseMarketplace ? [{ id: 'seller-orders' as const, label: 'Seller Orders' }] : []),
+  ];
   const isAdmin = userRole === 'admin';
   const canAsk = userRole === 'shareholder' || userRole === 'admin';
   const setWorkspaceSubTab = useAppStore((s) => s.setWorkspaceSubTab);
@@ -145,6 +156,7 @@ export function OnlineShopView() {
 
   const productsQuery = useQuery({
     queryKey: ['shop-products', page, selectedCategory, debouncedSearch, sort],
+    enabled: shopView === 'agrivit',
     queryFn: async () => {
       const params = new URLSearchParams({
         page: String(page),
@@ -159,7 +171,7 @@ export function OnlineShopView() {
 
   const assistanceQuery = useQuery({
     queryKey: ['shop-assistance', submittedQuestion],
-    enabled: aiSearch && submittedQuestion !== null,
+    enabled: shopView === 'agrivit' && aiSearch && submittedQuestion !== null,
     queryFn: async ({ signal }) => (await apiRequest<ShopAssistance>('/shop/assistance', {
       method: 'POST',
       signal,
@@ -238,8 +250,29 @@ export function OnlineShopView() {
   const bagRemovalItems = confirmBagRemoval === 'all' ? cartItems : selectedBagItems;
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
+      <div className="flex flex-wrap items-center justify-between gap-3">
+        <nav aria-label="Shop sections" className="flex flex-wrap items-center gap-1 rounded-xl border border-[#E2E8E4] bg-white p-1">
+          {shopTabs.map((tab) => <button key={tab.id} type="button" aria-pressed={shopView === tab.id}
+            onClick={() => setShopView(tab.id)}
+            className={'min-h-10 rounded-lg px-3 py-1.5 text-sm font-semibold ' + (shopView === tab.id
+              ? 'bg-[#14532D] text-white'
+              : 'text-slate-700 hover:bg-emerald-50 hover:text-emerald-900')}>
+            {tab.label}
+          </button>)}
+        </nav>
+        {onOpenSellerStore && <button type="button" onClick={onOpenSellerStore}
+          className="inline-flex min-h-10 items-center gap-2 rounded-lg border border-[#CBD5E1] bg-white px-3.5 py-2 text-sm font-semibold text-emerald-800 hover:bg-emerald-50">
+          <Store aria-hidden="true" className="h-4 w-4" /> My Store
+        </button>}
+      </div>
+      {shopView === 'marketplace' && <MarketplaceCatalog canOrder={canUseMarketplace} onOrderPlaced={() => setShopView('seller-orders')} />}
+      {shopView === 'seller-orders' && canUseMarketplace && session && (
+        <MarketplaceOrders userId={session.user.id} onBrowse={() => setShopView('marketplace')} />
+      )}
 
+      {shopView === 'agrivit' && (
+      <div className="space-y-6">
       {/* Search Bar & Category Filter Toolbar */}
       <div className="flex flex-col gap-3 rounded-xl border border-[#E2E8E4] bg-white p-4 lg:flex-row lg:items-center lg:justify-between">
         <form onSubmit={handleSearch} className="w-full space-y-1.5 lg:max-w-lg">
@@ -402,6 +435,7 @@ export function OnlineShopView() {
                       <h3 className="line-clamp-2 font-display text-sm font-semibold text-[#0F172A]">
                         {product.name}
                       </h3>
+                      <p className="mt-1 text-xs font-medium text-emerald-800">Sold by Agrivit Store</p>
                       {showingRecommendations && <p className="mt-1 text-xs text-[#475569]">{product.stock_base.toLocaleString('en-PH')} {product.base_unit} in stock</p>}
                     </div>
                   </button>
@@ -500,6 +534,9 @@ export function OnlineShopView() {
         />
       )}
 
+      </div>
+      )}
+
       {/* Slide-Over Pre-Order Bag Drawer */}
       {cartOpen ? (
         <div className="fixed inset-0 z-50 flex justify-end">
@@ -508,7 +545,7 @@ export function OnlineShopView() {
             className="relative z-10 flex h-full w-full max-w-md flex-col justify-between bg-white shadow-xl">
             <div className="flex items-center justify-between border-b border-[#E2E8E4] px-5 py-4">
               <h2 id="pre-order-bag-title" className="font-display text-base font-semibold text-[#0F172A]">
-                Pre-Order Bag ({totalCartQty})
+                Agrivit Pre-Order Bag ({totalCartQty})
               </h2>
               <div className="flex items-center gap-2">
                 {cartItems.length > 0 && (

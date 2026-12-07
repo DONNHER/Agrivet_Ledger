@@ -66,14 +66,18 @@ interface CaptchaChallenge {
 
 export function AuthScreen({
   portal = 'online-shop',
+  sellerSignup = false,
+  onSellerSignup,
   onBackToPortal,
 }: {
   portal?: AuthPortal;
+  sellerSignup?: boolean;
+  onSellerSignup?: () => void;
   onBackToPortal?: () => void;
 }) {
   const setSession = useAppStore((s) => s.setSession);
   const allowRegistration = portal === 'online-shop';
-  const [mode, setMode] = useState<'login' | 'register'>('login');
+  const [mode, setMode] = useState<'login' | 'register'>(sellerSignup ? 'register' : 'login');
   const [email, setEmail] = useState('');
   const [password, setPassword] = useState('');
   const desktopRegister = Boolean(getDesktopPosBridge());
@@ -266,7 +270,7 @@ export function AuthScreen({
         method: 'POST',
         body: JSON.stringify({ ...profile, email, password }),
       });
-      completePasswordStep(res.data, email);
+      await completePasswordStep(res.data, email);
     } catch (err) {
       showError(err);
     } finally {
@@ -384,7 +388,7 @@ export function AuthScreen({
                       : 'text-[#475569] hover:text-[#0F172A]'
                   }`}
                 >
-                  Register Shareholder
+                  {sellerSignup ? 'Register as Seller' : 'Register Customer'}
                 </button>
               </div>
             ) : null}
@@ -392,12 +396,23 @@ export function AuthScreen({
 
           <div>
             <h2 className="font-display text-2xl font-bold text-[#0F172A]">
-              {portalMeta.title}
+              {sellerSignup
+                ? mode === 'register' ? 'Register as a seller' : 'Sign in to manage your store'
+                : mode === 'register' ? 'Create an online shop account' : portalMeta.title}
             </h2>
             <p className="mt-1 text-sm text-[#475569]">
-              {portalMeta.subtitle}
+              {sellerSignup
+                ? 'Use your Agrivit account to set up a store, publish products, and manage pickup requests.'
+                : portalMeta.subtitle}
             </p>
           </div>
+
+          {onSellerSignup && (
+            <button type="button" onClick={onSellerSignup}
+              className="inline-flex rounded-lg border border-emerald-200 px-3 py-2 text-sm font-semibold text-[#166534] hover:bg-emerald-50">
+              Register as Seller
+            </button>
+          )}
 
           {errorMsg ? (
             <div
@@ -613,7 +628,7 @@ export function AuthScreen({
               disabled={loading}
               className="flex w-full items-center justify-center gap-2 rounded-lg bg-[#15803D] px-4 py-2.5 text-sm font-medium text-white transition-colors hover:bg-[#166534] disabled:opacity-50"
             >
-              <span>{loading ? 'Authenticating...' : mode === 'login' ? 'Sign In' : 'Create Shareholder Account'}</span>
+              <span>{loading ? 'Authenticating...' : mode === 'login' ? 'Sign In' : sellerSignup ? 'Create Seller Account' : 'Create Account'}</span>
               <ArrowRight className="h-4 w-4" />
             </button>
             {rememberCashier && (

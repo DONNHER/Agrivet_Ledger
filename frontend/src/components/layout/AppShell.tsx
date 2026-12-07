@@ -15,6 +15,7 @@ import {
   Settings,
   ShoppingBag,
   ShoppingCart,
+  Store,
   User as UserIcon,
   Users,
   Wifi,
@@ -73,6 +74,7 @@ const NAV_ITEMS: NavItem[] = [
       { id: 'Seeds & Planting', label: 'Seeds & Planting' },
     ],
   },
+  { id: 'seller', label: 'My Store', icon: Store },
   {
     id: 'orders',
     label: 'Orders',
@@ -207,6 +209,7 @@ export function AppShell({
     : NAV_ITEMS;
   const baseAllowedItems = navItems.filter((item) => canAccessWorkspace(user.role, item.id) &&
     (!session.local_cashier || item.id === 'pos') &&
+    (item.id !== 'seller' || !session.impersonated_by) &&
     (item.id !== 'loans' || loanAccess) &&
     (!offlineMode || user.role !== 'cashier' || item.id === 'pos')
   );
@@ -215,7 +218,7 @@ export function AppShell({
   const effectiveSidebarMode: 'shop' | 'loan' =
     isLoanWorkspace
       ? 'loan'
-      : activeWorkspace === 'shop' || activeWorkspace === 'orders'
+      : activeWorkspace === 'shop' || activeWorkspace === 'orders' || activeWorkspace === 'seller'
       ? 'shop'
       : sidebarMode;
   const effectiveAdminMode: 'pos' | 'loan' =
@@ -231,7 +234,7 @@ export function AppShell({
     user.role === 'shareholder'
       ? baseAllowedItems.filter((item) =>
           effectiveSidebarMode === 'shop'
-            ? item.id === 'shop' || item.id === 'orders'
+            ? item.id === 'shop' || item.id === 'orders' || item.id === 'seller'
             : item.id === 'loans' || item.id === 'shareholders'
         )
       : user.role === 'admin' && !loanPortal

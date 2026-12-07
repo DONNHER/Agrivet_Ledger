@@ -153,17 +153,40 @@ class ShareholdersController extends Controller
 
     public function update(Request $request): JsonResponse
     {
-        $profile = Membership::forUser(Api::actor($request)['id']);
-        if ($profile === null) {
-            return Api::fail('Shareholder profile not found.', 404);
+        $actor = Api::actor($request);
+        if ($actor['role'] !== 'shareholder' || $request->attributes->has('argivit.impersonator')) {
+            return Api::fail('Sign in to your own customer account to edit this profile.', 403);
         }
-        $fields = $this->profileFields($request);
 
-        return DB::transaction(function () use ($profile, $fields) {
-            DB::table('shareholder_profiles')->where('id', $profile['id'])->update($fields);
-            return Api::ok('Shareholder profile updated.', [
-                'id' => $profile['id'],
-                'verification_status' => DB::table('shareholder_profiles')->where('id', $profile['id'])->value('verification_status'),
+        $fields = $request->validate([
+            'first_name' => ['sometimes', 'required', 'string', 'max:80'],
+            'middle_name' => ['sometimes', 'nullable', 'string', 'max:80'],
+            'last_name' => ['sometimes', 'required', 'string', 'max:80'],
+            'birth_date' => ['sometimes', 'nullable', 'string', 'max:32'],
+            'contact_number' => ['sometimes', 'nullable', 'string', 'min:5', 'max:40'],
+            'address' => ['sometimes', 'nullable', 'string', 'min:5', 'max:500'],
+        ]);
+        if ($fields === []) {
+            return Api::fail('Enter at least one profile field to update.', 422);
+        }
+
+        return DB::transaction(function () use ($actor, $fields): JsonResponse {
+            $profile = DB::table('shareholder_profiles')->where('user_id', $actor['id'])->lockForUpdate()->first();
+            if ($profile === null) {
+                return Api::fail('Shareholder profile not found.', 404);
+            }
+            DB::table('shareholder_profiles')->where('id', $profile->id)->update($fields);
+
+            $displayName = trim(($fields['first_name'] ?? $profile->first_name).' '.($fields['last_name'] ?? $profile->last_name));
+            if (isset($fields['first_name']) || isset($fields['last_name'])) {
+                DB::table('users')->where('id', $actor['id'])->update(['name' => $displayName]);
+            }
+            Api::audit($actor, 'shareholder.profile_updated', 'shareholder_profile', $profile->id, ['fields' => array_keys($fields)]);
+
+            return Api::ok('Profile updated.', [
+                'id' => $profile->id,
+                'verification_status' => $profile->verification_status,
+                'display_name' => $displayName,
             ]);
         }, 3);
     }

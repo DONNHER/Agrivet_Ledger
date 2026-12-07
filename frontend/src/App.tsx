@@ -23,6 +23,7 @@ import { ReportsView } from './modules/reports/ReportsView';
 import { ShareholdersView } from './modules/shareholders/ShareholdersView';
 import { membershipQuery } from './modules/shareholders/membershipQuery';
 import { OnlineShopView } from './modules/shop/OnlineShopView';
+import { SellerStoreView } from './modules/shop/SellerStoreView';
 import { canAccessWorkspace, getDefaultWorkspaceForRole, useAppStore } from './stores/app-store';
 import type { AuthSession } from './types/domain';
 
@@ -48,6 +49,7 @@ const ROUTE_PORTALS: Record<string, AuthPortal> = {
   '/online-shop': 'online-shop',
   '/login': 'online-shop',
   '/register': 'online-shop',
+  '/sell': 'online-shop',
 };
 
 function ArgivitRouter() {
@@ -55,8 +57,9 @@ function ArgivitRouter() {
   const [booting, setBooting] = useState(Boolean(getStoredToken()));
   const [resetToken, setResetToken] = useState(readPasswordResetToken);
   const [pathname, setPathname] = useState(() => window.location.pathname || '/');
+  const setActiveWorkspace = useAppStore((state) => state.setActiveWorkspace);
 
-  const navigate = useCallback((to: '/' | PortalRoute) => {
+  const navigate = useCallback((to: '/' | '/sell' | PortalRoute) => {
     if (window.location.pathname !== to) {
       window.history.pushState(null, '', to);
     }
@@ -68,6 +71,12 @@ function ArgivitRouter() {
     window.addEventListener('popstate', onPopState);
     return () => window.removeEventListener('popstate', onPopState);
   }, []);
+
+  const canManageStore = session?.user.role === 'shareholder' && !session.impersonated_by && !getDesktopPosBridge();
+
+  useEffect(() => {
+    if (canManageStore && pathname === '/sell') setActiveWorkspace('seller');
+  }, [canManageStore, pathname, session?.user.id, setActiveWorkspace]);
 
   const expireSession = useCallback(() => {
     queryClient.clear();
@@ -204,13 +213,18 @@ function ArgivitRouter() {
 
   if (!session) {
     const desktop = Boolean(getDesktopPosBridge());
-    const selectedPortal = !desktop || pathname === '/cashier' || pathname === '/admin-login' || pathname === '/branch-manager'
-      ? ROUTE_PORTALS[pathname]
+    const route = pathname;
+    const selectedPortal = !desktop || route === '/cashier' || route === '/admin-login' || route === '/branch-manager'
+      ? ROUTE_PORTALS[route]
       : undefined;
     if (!selectedPortal) {
       return <PortalScreen desktop={desktop} onSelectPortal={navigate} />;
     }
-    return <AuthScreen key={selectedPortal} portal={selectedPortal} onBackToPortal={() => navigate('/')} />;
+    return (
+      <AuthScreen key={route} portal={selectedPortal} sellerSignup={route === '/sell'}
+        onSellerSignup={!desktop && selectedPortal === 'online-shop' && route !== '/sell' ? () => navigate('/sell') : undefined}
+        onBackToPortal={() => navigate('/')} />
+    );
   }
 
   const loanAccess = session.user.role !== 'shareholder' || (!membership.isError && membership.data?.loan_access === true);
@@ -220,7 +234,7 @@ function ArgivitRouter() {
   const loanPortal = import.meta.env.VITE_ARGIVET_ENTRY === 'loan';
   const restrictCashierWorkspace = session.local_cashier || (offlineMode && session.user.role === 'cashier');
   let workspace = restrictCashierWorkspace && activeWorkspace !== 'profile' ? 'pos' : activeWorkspace;
-  if (!canAccessWorkspace(session.user.role, workspace)) {
+  if (!canAccessWorkspace(session.user.role, workspace) || (workspace === 'seller' && !canManageStore)) {
     workspace = getDefaultWorkspaceForRole(session.user.role);
   }
   if (loanPortal && !session.local_cashier && session.user.role !== 'shareholder' && session.user.role !== 'branch_manager' && !['loans', 'shareholders', 'settings', 'profile', 'notification'].includes(workspace)) {
@@ -270,7 +284,12 @@ function ArgivitRouter() {
           />
         </div>
       )}
-      {workspace === 'shop' && <OnlineShopView />}
+      {workspace === 'shop' && (
+        <OnlineShopView onOpenSellerStore={canManageStore ? () => setActiveWorkspace('seller') : undefined} />
+      )}
+      {workspace === 'seller' && (offlineMode
+        ? <EmptyState title="Store management requires a connection" description="Reconnect to edit listings and review pickup requests." />
+        : <SellerStoreView key={session.user.id} />)}
       {workspace === 'orders' && <OrdersView />}
       {workspace === 'inventory' && <InventoryView />}
       {workspace === 'branch-staff' && <BranchStaffView />}
