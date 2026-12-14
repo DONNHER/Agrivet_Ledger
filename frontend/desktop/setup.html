@@ -11,12 +11,19 @@
     <main>
       <p class="brand">Agrivit Cashier</p>
       <h1>Server connection</h1>
-      <p>Enter the Kali LAN address for enrollment and the HTTPS address for online sync.</p>
+      <p>Enter your cashier server address. Leave the online sync URL blank when both use the same server.</p>
       <form>
         <label for="server">Laravel server URL</label>
         <input id="server" type="url" placeholder="http://192.168.95.128:8081" required autocomplete="url" />
         <label for="sync">Online sync URL</label>
-        <input id="sync" type="url" placeholder="https://agrivet-pos-api.example.workers.dev" autocomplete="url" />
+        <input id="sync" type="url" placeholder="https://sync.example.com" autocomplete="url" />
+        <div id="migration" hidden>
+          <label>
+            <input id="migrate" type="checkbox" aria-describedby="migration-help" />
+            Move this enrolled register to a new HTTPS address
+          </label>
+          <p id="migration-help">Sign in and sync pending cash sales first. Use the new address for the same ledger. This also changes the sync address.</p>
+        </div>
         <div class="actions">
           <button type="submit">Save and connect</button>
           <a href="/" hidden>Back to register</a>

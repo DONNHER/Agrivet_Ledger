@@ -135,6 +135,20 @@ function openCashierDatabase(filename, jsonFilename, legacyFilename) {
         return true;
       });
     },
+    migrateApiOrigin({ fromOrigin, toOrigin, enrollmentToken }) {
+      return transaction(() => {
+        const enrolled = getSetting('local_cashier');
+        if (getSetting('api_origin') !== fromOrigin || !enrolled || enrolled.token !== enrollmentToken) {
+          throw new Error('The register enrollment changed. Open Server connection again.');
+        }
+        if (database.prepare('SELECT 1 FROM pending_sales LIMIT 1').get()) {
+          throw new Error('Sync the pending cash sales before switching servers.');
+        }
+        setSetting.run('api_origin', JSON.stringify(toOrigin));
+        setSetting.run('sync_origin', JSON.stringify(toOrigin));
+        return true;
+      });
+    },
     snapshot: (terminal = MAIN_TERMINAL) => ({ catalog: getSetting(catalogSetting(terminal)), outbox: readOutbox() }),
     saveCatalog(products, terminal = MAIN_TERMINAL) {
       if (!Array.isArray(products) || products.some((product) => typeof product?.id !== 'string')) {

@@ -40,3 +40,16 @@ RUN npm run build
 FROM nginx:alpine AS loan
 COPY backend/deploy/loan.conf /etc/nginx/conf.d/default.conf
 COPY --from=frontend /build/dist /usr/share/nginx/html
+
+FROM api AS render
+RUN apt-get update \
+    && apt-get install -y --no-install-recommends supervisor \
+    && a2enmod headers \
+    && rm -rf /var/lib/apt/lists/*
+COPY --from=frontend /build/dist/ /srv/argivet/public/
+COPY backend/deploy/render.conf /etc/apache2/sites-available/000-default.conf
+COPY backend/deploy/render-supervisor.conf /etc/supervisor/argivet.conf
+COPY backend/deploy/render-start.sh /usr/local/bin/argivet-render-start
+ENV PORT=10000 ARGIVIT_ENABLE_SCHEDULER=false
+EXPOSE 10000
+CMD ["sh", "/usr/local/bin/argivet-render-start"]

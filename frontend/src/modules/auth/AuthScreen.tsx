@@ -635,7 +635,7 @@ export function AuthScreen({
               <button type="button" disabled={loading || !email.trim() || !password}
                 onClick={() => void handleLogin(email.trim(), password, true)}
                 className="text-sm font-medium text-emerald-800 underline">
-                Enroll or renew on the local network
+                Enroll or renew while connected
               </button>
             )}
           </form>

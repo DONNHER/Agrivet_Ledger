@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   keep-tunnel-alive:
-    if: github.repository == 'DONNHER/Agrivet_Ledger'
+    if: github.repository == 'DONNHER/Agrivet_Ledger' && vars.AGRIVET_DEPLOY_TARGET != 'render'
     runs-on: [self-hosted, Linux, X64, agrivet-deploy]
     concurrency:
       group: agrivet-tunnel-watchdog

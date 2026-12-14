@@ -21,4 +21,5 @@ contextBridge.exposeInMainWorld('argivitDesktop', {
   fulfillOrder: (orderId, checkout) => ipcRenderer.invoke('cashier:fulfill-order', orderId, checkout),
   internetOnline: () => ipcRenderer.invoke('cashier:internet-online'),
   setServerOrigin: (origin) => ipcRenderer.invoke('cashier:set-server-origin', origin),
+  migrateServer: (origin) => ipcRenderer.invoke('cashier:migrate-server', origin),
 });

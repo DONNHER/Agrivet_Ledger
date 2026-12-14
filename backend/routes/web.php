@@ -1,6 +1,7 @@
 <?php
 
 use App\Support\Api;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/api/health', fn () => response()->json([
@@ -10,6 +11,19 @@ Route::get('/api/health', fn () => response()->json([
     'version' => config('argivit.version'),
     'timestamp' => Api::now(),
 ]));
+
+Route::get('/api/ready', function () {
+    try {
+        if (!DB::table('public.argivit_migrations')->exists()) {
+            return Api::fail('Database is not ready.', 503);
+        }
+        DB::table('users')->exists();
+    } catch (\Throwable) {
+        return Api::fail('Database is not ready.', 503);
+    }
+
+    return response()->json(['status' => 'ready'])->header('Cache-Control', 'no-store');
+});
 
 Route::get('/api/docs/openapi.yaml', function () {
     $candidates = [

@@ -23,6 +23,9 @@
 !backend/deploy/
 !backend/deploy/Dockerfile
 !backend/deploy/loan.conf
+!backend/deploy/render.conf
+!backend/deploy/render-supervisor.conf
+!backend/deploy/render-start.sh
 !frontend/
 !frontend/package.json
 !frontend/package-lock.json

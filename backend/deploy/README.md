@@ -1,5 +1,7 @@
 # Deploy Agrivet Ledger on Kali
 
+For the hosted web app and desktop API, see [the Render and Neon migration guide](RENDER.md).
+
 `ci-cd.yml` runs Laravel and React checks on GitHub for pushes and pull requests targeting `main`. A passing push to the canonical repository deploys on the Linux x64 runner labeled `agrivet-deploy`. The app images and both health responses identify the exact commit.
 
 ## VM and GitHub

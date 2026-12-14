@@ -1,4 +1,5 @@
 const { randomBytes, scryptSync, timingSafeEqual } = require('node:crypto');
+const { normalizeApiOrigin, verifyApiOrigin } = require('./loopback.cjs');
 
 function openLocalCashier(database, safeStorage) {
   let activeUser = null;
@@ -13,12 +14,12 @@ function openLocalCashier(database, safeStorage) {
       signal: AbortSignal.timeout(12000),
     });
     if (response.status === 404 && path === '/api/v1/pos/enroll') {
-      throw new Error('The configured server does not support cashier enrollment. Update the Kali backend, then check the LAN address under Register → Server connection.');
+      throw new Error('The configured server does not support cashier enrollment. Check the backend and address under Register → Server connection.');
     }
     const result = await response.json().catch(() => null);
     if (!response.ok || result?.success !== true) {
       if (response.status === 401 && token.startsWith('pos-sync-')) {
-        throw new Error('Sync enrollment expired. Renew the register on the local network.');
+        throw new Error('Sync enrollment expired. Connect to the cashier server and renew enrollment.');
       }
       throw Object.assign(new Error(result?.message || 'Cashier service unavailable.'), { status: response.status });
     }
@@ -50,7 +51,7 @@ function openLocalCashier(database, safeStorage) {
       return await call(database.getApiOrigin(), path, token, options);
     } catch (error) {
       if (error instanceof TypeError || error.name === 'TimeoutError') {
-        throw new Error('Connect to the Kali server on the local network to use pre-order pickup.');
+        throw new Error('Connect to the cashier server to use pre-order pickup.');
       }
       throw error;
     }
@@ -58,6 +59,39 @@ function openLocalCashier(database, safeStorage) {
 
   return {
     getActiveUser: () => activeUser,
+    async migrateServer(value) {
+      const toOrigin = normalizeApiOrigin(value);
+      const fromOrigin = database.getApiOrigin();
+      if (toOrigin === fromOrigin) return false;
+      if (!toOrigin.startsWith('https://')) {
+        throw new Error('Use the new HTTPS cashier server address to move this register.');
+      }
+
+      const user = activeUser;
+      const enrollment = database.getCashier();
+      const token = enrolledToken();
+      if (database.snapshot().outbox.length) {
+        throw new Error('Sync the pending cash sales before switching servers.');
+      }
+
+      await verifyApiOrigin(toOrigin);
+      function verifyEnrollment() {
+        if (activeUser !== user || database.getApiOrigin() !== fromOrigin ||
+          database.getCashier()?.token !== enrollment.token) {
+          throw new Error('The register enrollment changed. Open Server connection again.');
+        }
+      }
+      verifyEnrollment();
+
+      const { data, meta } = await call(toOrigin, '/api/v1/pos/sales?limit=1', token, { method: 'GET' }, true);
+      if (!Array.isArray(data) || data.length > 1 || meta?.limit !== 1 ||
+        data.some((sale) => sale?.cashier_id !== user.id || sale.terminal_id !== terminalFor(user))) {
+        throw new Error('The new server did not confirm the enrolled cashier ledger.');
+      }
+
+      verifyEnrollment();
+      return database.migrateApiOrigin({ fromOrigin, toOrigin, enrollmentToken: enrollment.token });
+    },
     async enroll(sessionToken, password) {
       if (typeof sessionToken !== 'string' || typeof password !== 'string' || password.length > 1024) {
         throw new Error('Enter valid cashier credentials.');

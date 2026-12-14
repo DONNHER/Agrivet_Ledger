@@ -22,11 +22,12 @@ async function launch() {
   });
   app.on('before-quit', () => { server.close(); database.close(); });
 
-  function handle(channel, action) {
+  function handle(channel, action, page) {
     ipcMain.handle(`cashier:${channel}`, (event, ...args) => {
       const sender = event.senderFrame;
+      const caller = sender && new URL(sender.url);
       if (event.sender !== mainWindow?.webContents || sender !== event.sender.mainFrame ||
-          new URL(sender.url).origin !== ORIGIN) {
+          caller?.origin !== ORIGIN || (page && caller.pathname !== page)) {
         throw new Error('The register denied this request.');
       }
       return action(...args);
@@ -43,6 +44,7 @@ async function launch() {
   });
   handle('acknowledge-sales', database.acknowledgeSales);
   handle('server-origin', database.getApiOrigin);
+  handle('migrate-server', cashier.migrateServer, '/setup.html');
   handle('local-sign-in', cashier.signIn);
   handle('local-sign-out', cashier.signOut);
   handle('local-enroll', cashier.enroll);

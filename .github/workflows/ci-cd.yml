@@ -69,7 +69,7 @@ jobs:
 
       - name: Build and package deployment images
         id: package_images
-        if: github.repository == 'DONNHER/Agrivet_Ledger' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.repository == 'DONNHER/Agrivet_Ledger' && github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AGRIVET_DEPLOY_TARGET != 'render'
         run: |
           set -o pipefail
           docker build --target api --build-arg APP_VERSION="$GITHUB_SHA" -f backend/deploy/Dockerfile -t "agrivet-ledger-api:$GITHUB_SHA" .
@@ -80,7 +80,7 @@ jobs:
           archive_hash="$(sha256sum agrivet-images.tar.gz)"
           printf 'sha256=%s\n' "${archive_hash%% *}" >> "$GITHUB_OUTPUT"
       - uses: actions/upload-artifact@v4
-        if: github.repository == 'DONNHER/Agrivet_Ledger' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+        if: github.repository == 'DONNHER/Agrivet_Ledger' && github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AGRIVET_DEPLOY_TARGET != 'render'
         with:
           name: agrivet-images
           path: agrivet-images.tar.gz
@@ -90,7 +90,7 @@ jobs:
 
   deploy:
     needs: test
-    if: github.repository == 'DONNHER/Agrivet_Ledger' && github.event_name == 'push' && github.ref == 'refs/heads/main'
+    if: github.repository == 'DONNHER/Agrivet_Ledger' && github.event_name == 'push' && github.ref == 'refs/heads/main' && vars.AGRIVET_DEPLOY_TARGET != 'render'
     runs-on: [self-hosted, Linux, X64, agrivet-deploy]
     permissions:
       contents: write

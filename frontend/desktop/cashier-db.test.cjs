@@ -264,6 +264,73 @@ test('an enrolled cashier can sign in locally after the register is reopened', a
   assert.deepEqual(reopened.signIn(user.email, password), user);
 });
 
+test('moving an enrolled cashier to a new HTTPS address preserves its local records', async (t) => {
+  const directory = mkdtempSync(join(tmpdir(), 'argivit-register-move-'));
+  const register = openCashierDatabase(join(directory, 'register.sqlite'));
+  t.after(() => {
+    register.close();
+    rmSync(directory, { recursive: true, force: true });
+  });
+
+  const source = 'http://192.168.95.128:8081';
+  const originalSync = 'https://sync.example.test';
+  const destination = 'https://store.example.test';
+  const user = { id: sale.cashier_id, terminal_id: sale.terminal_id, email: 'cashier@example.test', role: 'cashier' };
+  const token = 'pos-sync-migration-fixture';
+  const password = 'test-only-password';
+  const cachedReceipt = {
+    id: 'receipt-id', sale_number: 'SALE-001', cashier_id: sale.cashier_id,
+    terminal_id: sale.terminal_id, total: sale.payload.total, created_at: sale.occurred_at, items: sale.payload.items,
+  };
+
+  register.setApiOrigin(source);
+  register.setSyncOrigin(originalSync);
+  register.saveCatalog([{ id: 'grain' }]);
+  register.saveReceiptHistory(user.id, [cachedReceipt]);
+  const cashier = openLocalCashier(register, {
+    isEncryptionAvailable: () => true,
+    encryptString: (value) => Buffer.from(value),
+    decryptString: (value) => value.toString(),
+  });
+
+  let targetReceipt = { ...cachedReceipt, terminal_id: 'OTHER-TERMINAL' };
+  const network = t.mock.method(globalThis, 'fetch', async (url, options) => {
+    assert.equal(options.redirect, 'error');
+    if (url === source + '/api/v1/pos/enroll') return Response.json({ success: true, data: { user, token } });
+    if (url === destination + '/api/v1/health') return Response.json({ success: true, status: 'online' });
+    assert.equal(url, destination + '/api/v1/pos/sales?limit=1');
+    assert.equal(options.headers.Authorization, 'Bearer ' + token);
+    return Response.json({ success: true, data: [targetReceipt], meta: { limit: 1 } });
+  });
+
+  await cashier.enroll('test-session', password);
+  const savedCashier = register.getCashier();
+  assert.throws(() => register.setApiOrigin(destination), /already enrolled/);
+  cashier.signOut();
+  await assert.rejects(cashier.migrateServer(destination), /Sign in to the enrolled register/);
+  assert.deepEqual(cashier.signIn(user.email, password), user);
+  register.queueSale(sale);
+  await assert.rejects(cashier.migrateServer(destination), /Sync the pending cash sales/);
+  assert.equal(network.mock.callCount(), 1);
+  assert.deepEqual(register.snapshot().outbox, [sale]);
+
+  register.acknowledgeSales([sale.event_id]);
+  await assert.rejects(cashier.migrateServer(destination), /did not confirm the enrolled cashier ledger/);
+  assert.equal(register.getApiOrigin(), source);
+  assert.equal(register.getSyncOrigin(), originalSync);
+
+  targetReceipt = cachedReceipt;
+  assert.equal(await cashier.migrateServer(destination), true);
+  assert.equal(register.getApiOrigin(), destination);
+  assert.equal(register.getSyncOrigin(), destination);
+  assert.deepEqual(register.snapshot(), { catalog: [{ id: 'grain' }], outbox: [] });
+  assert.deepEqual(register.getOriginalSales(user.id, user.terminal_id), [sale]);
+  assert.deepEqual(register.getReceiptHistory(user.id, user.terminal_id), [cachedReceipt]);
+  assert.deepEqual(register.getCashier(), { ...savedCashier, failures: 0, retryAt: 0 });
+  cashier.signOut();
+  assert.deepEqual(cashier.signIn(user.email, password), user);
+});
+
 test('a branch register keeps its catalog and original sale separate from Main Branch', (t) => {
   const directory = mkdtempSync(join(tmpdir(), 'argivit-branch-register-'));
   const path = join(directory, 'register.sqlite');
